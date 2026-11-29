@@ -358,7 +358,7 @@ export const MCP_TOOLS: McpToolDef[] = [
       platform: {
         type: 'string',
         description: '题库来源平台',
-        enum: ['codeforces', 'luogu', 'nowcoder', 'leetcode', 'atcoder', 'daimayuan', 'dashoj', 'jisuanke', 'pta'],
+        enum: ['codeforces', 'luogu', 'nowcoder', 'leetcode', 'atcoder', 'daimayuan', 'dashoj', 'shumeng', 'jisuanke', 'pta'],
       },
       max: { type: 'number', description: '最多拉取条数（可省略）' },
       luoguMinDifficulty: { type: 'number', description: '洛谷最低难度过滤（可省略）' },

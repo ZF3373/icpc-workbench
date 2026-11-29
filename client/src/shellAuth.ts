@@ -2,7 +2,7 @@
  * 桌面壳凭据桥（桌面壳 ⇄ 核心）：设置页侧的封装。
  *
  * 桌面壳用内嵌 WebView 让用户像在普通浏览器里一样输账号密码登录 Cookie 类平台
- * （QOJ/洛谷/代码源/LeetCode/计蒜客/AtCoder），登录完成后 Cookie 自动推回设置；
+ * （QOJ/洛谷/代码源/曙梦 OJ/LeetCode/计蒜客/AtCoder），登录完成后 Cookie 自动推回设置；
  * QOJ 额外由壳每 20 分钟静默续签 cf_clearance（约 30 分钟过期）。
  * 前端不直接与壳通信（远程页面的 Tauri IPC 被 ACL 拒绝，见壳 src/shell_auth.rs 头注），
  * 全部经由核心的 /api/settings/shell-auth/* 中转：

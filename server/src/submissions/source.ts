@@ -85,7 +85,7 @@ export function extractSourceFromHtml(platform: PlatformId, html: string): Extra
     return source.trim() === '' ? null : { source, language: null };
   }
 
-  if (platform === 'luogu' || platform === 'dashoj' || platform === 'daimayuan') {
+  if (platform === 'luogu' || platform === 'dashoj' || platform === 'daimayuan' || platform === 'shumeng') {
     const code = extractJsonStringField(html, 'code');
     if (code == null || code.trim() === '') return null;
     return { source: code, language: null };
@@ -106,6 +106,7 @@ export const SOURCE_FETCH_MIN_INTERVAL_MS: Partial<Record<PlatformId, number>> =
   qoj: 2000,
   dashoj: 800,
   daimayuan: 800,
+  shumeng: 800,
   vjudge: 1500,
   nowcoder: 1200,
 };

@@ -371,8 +371,9 @@ export function parseNativeDifficulty(platform: PlatformId, raw: unknown): Diffi
         native: nativeText,
       };
     }
-    // DashOJ 与代码源同为 Hydro 系、共用 1-10 难度域与映射表（见 HYDRO_LEVEL_TO_RATING）
-    case 'dashoj': {
+    // DashOJ / 曙梦 OJ 与代码源同为 Hydro 系、共用 1-10 难度域与映射表（见 HYDRO_LEVEL_TO_RATING）
+    case 'dashoj':
+    case 'shumeng': {
       const n = toNumber(raw);
       if (n === null || n <= 0 || n > 10) return { rating: null, label: null, scale: 'hydro-1-10', native: nativeText };
       const level = Math.round(n);

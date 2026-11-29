@@ -4,7 +4,7 @@
 // 仅类型引用：本模块反向 re-export difficulty.ts，用 import type 避免运行时循环依赖
 import type { DifficultyScale } from './difficulty.ts';
 
-export type PlatformId = 'codeforces' | 'atcoder' | 'luogu' | 'nowcoder' | 'daimayuan' | 'leetcode' | 'jisuanke' | 'qoj' | 'dashoj' | 'pta' | 'vjudge';
+export type PlatformId = 'codeforces' | 'atcoder' | 'luogu' | 'nowcoder' | 'daimayuan' | 'leetcode' | 'jisuanke' | 'qoj' | 'dashoj' | 'shumeng' | 'pta' | 'vjudge';
 
 export type PlatformSync = 'auto' | 'cookie' | 'manual';
 
@@ -58,6 +58,13 @@ export const PLATFORMS: PlatformMeta[] = [
   // 故同步无需登录 Cookie（sync=auto，2026-10-22 实测确认）。题库 /p 公开、含 Hydro 1-10 难度字段，
   // 复用 hydro-1-10 标度（与代码源同源映射表）。
   { id: 'dashoj', name: 'DashOJ', nameEn: 'DashOJ', hasOfficialApi: false, homepage: 'https://dashoj.com', sync: 'auto', hasBank: true, difficultyScale: 'hydro-1-10', syncSources: ['none'] },
+  // 曙梦 OJ（oj.shumeng.tech，基于 Hydro OJ 搭建）：面向清华 826 考研、CSP/CCSP、各校机试真题。
+  // 公开题库匿名可读（GET /p?page=N + Accept:application/json，实测 450 题 / 9 页）；
+  // 评测记录与代码源同为 Hydro 口径：游客访问 /record 一律跳登录，因此 sync=cookie（会话 sid 一项）。
+  // 题目键用站点 pid（如 AAA1000 / thu1001），不是内部 docId —— /p/{pid} 才是稳定可访问的题目页。
+  // identify: true —— Hydro 任意页面都内嵌 window.UserContext（游客 _id=0/uname=Guest，
+  // 登录后为真实 uid/uname），因此应用内登录后能直接反查账号并自动绑定，用户不必手填用户名。
+  { id: 'shumeng', name: '曙梦OJ', nameEn: 'Shumeng OJ', hasOfficialApi: false, homepage: 'https://oj.shumeng.tech', sync: 'cookie', hasBank: true, difficultyScale: 'hydro-1-10', syncSources: ['none'], identify: true },
   // PTA（拼题A / pintia.cn，浙江大学在线判题与题集平台，PAT 甲乙级、天梯赛、浙大教材题目集都在这里）：
   // 无官方公开 API 文档，但 Web 端 API（/api/problem-sets/...）**对游客开放**：
   //   · 公开题集清单 GET /api/problem-sets/always-available（23 套：PAT 甲/乙/顶级、天梯赛练习集、

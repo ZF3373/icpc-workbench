@@ -38,8 +38,10 @@ test('只需提交号的平台：模板正确，形态不符时 null', () => {
   assert.equal(submissionUrlOf('qoj', '2924293'), 'https://qoj.ac/submission/2924293');
   assert.equal(submissionUrlOf('vjudge', '777'), 'https://vjudge.net/solution/777');
   assert.equal(submissionUrlOf('dashoj', '65f1c2d3e4b5a69788776655'), 'https://dashoj.com/record/65f1c2d3e4b5a69788776655');
+  assert.equal(submissionUrlOf('shumeng', '65f1c2d3e4b5a69788776655'), 'https://oj.shumeng.tech/record/65f1c2d3e4b5a69788776655');
   assert.equal(submissionUrlOf('luogu', 'abc'), null);
   assert.equal(submissionUrlOf('dashoj', 'not-an-objectid'), null);
+  assert.equal(submissionUrlOf('shumeng', 'not-an-objectid'), null);
   // 路由未知的平台不猜：计蒜客 / PTA / 力扣
   assert.equal(submissionUrlOf('jisuanke', '4zoBj7'), null);
   assert.equal(submissionUrlOf('pta', '1234567'), null);

@@ -23,7 +23,7 @@ import {
   requestBackfillStop,
   setBackfillProgress,
 } from '../analysis/backfillRun.ts';
-import { fetchLuoguBank, fetchNowcoderBank, fetchCodeforcesBank, fetchLeetcodeBank, fetchAtcoderBank, fetchDaimayuanBank, fetchDashojBank, fetchJisuankeBank, fetchPtaBank } from '../adapters/problemBank.ts';
+import { fetchLuoguBank, fetchNowcoderBank, fetchCodeforcesBank, fetchLeetcodeBank, fetchAtcoderBank, fetchDaimayuanBank, fetchDashojBank, fetchShumengBank, fetchJisuankeBank, fetchPtaBank } from '../adapters/problemBank.ts';
 import type { LuoguProblemType } from '../adapters/problemBank.ts';
 import { upsertBankProblems } from '../import/bankService.ts';
 import { problemKeypointsCte, knowledgeTagsJoinSql, knowledgeTagsCoalesceSql, knowledgeTagsExpr, appendAnnotations, effectiveDataDir, tombstoneLine } from '../knowledge/store.ts';
@@ -504,7 +504,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
   });
 
   // POST /api/problems/bank
-  // body: { platform: 'luogu' | 'nowcoder' | 'codeforces' | 'leetcode' | 'atcoder' | 'daimayuan' | 'jisuanke',
+  // body: { platform: 'luogu' | 'nowcoder' | 'codeforces' | 'leetcode' | 'atcoder' | 'daimayuan' | 'jisuanke' | 'dashoj' | 'shumeng' | 'pta',
   //         max?, luoguMinDifficulty?, luoguTypes?, atcoderTags? }
   // 拉取公开题库入库（匿名可访问），扩充待选题目池（不产生提交记录）。
   // codeforces / atcoder 为单次 API 调用（全量），通常仅在刷新内置快照后的新题时使用。
@@ -524,9 +524,9 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       platform !== 'luogu' && platform !== 'nowcoder' &&
       platform !== 'codeforces' && platform !== 'leetcode' &&
       platform !== 'atcoder' && platform !== 'daimayuan' &&
-      platform !== 'jisuanke' && platform !== 'dashoj' && platform !== 'pta'
+      platform !== 'jisuanke' && platform !== 'dashoj' && platform !== 'shumeng' && platform !== 'pta'
     ) {
-      return res.status(400).json({ error: 'platform 需为 luogu / nowcoder / codeforces / leetcode / atcoder / daimayuan / jisuanke / dashoj / pta' });
+      return res.status(400).json({ error: 'platform 需为 luogu / nowcoder / codeforces / leetcode / atcoder / daimayuan / jisuanke / dashoj / shumeng / pta' });
     }
     // luoguTypes 校验：非法类型直接拒绝，不静默回退默认 ['P']
     // （静默回退会让「我要 CF 镜像题」变成一次普通题拉取，调用方无从察觉）
@@ -546,7 +546,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     if (atcoderTags !== undefined && typeof atcoderTags !== 'boolean') {
       return res.status(400).json({ error: 'atcoderTags 需为布尔值' });
     }
-    const maxCap = platform === 'codeforces' ? 20000 : platform === 'atcoder' ? 10000 : platform === 'dashoj' ? 20000 : platform === 'pta' ? 20000 : 5000;
+    const maxCap = platform === 'codeforces' ? 20000 : platform === 'atcoder' ? 10000 : platform === 'dashoj' ? 20000 : platform === 'shumeng' ? 5000 : platform === 'pta' ? 20000 : 5000;
     const maxN =
       typeof max === 'number' && Number.isFinite(max)
         ? Math.min(maxCap, Math.max(50, Math.floor(max)))
@@ -556,7 +556,9 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
             ? 5000
             : platform === 'dashoj'
               ? 20000 // DashOJ 题库约 2034 题且持续新增，缺省即拉全量（蓝桥杯/考研真题排在最高 docId）
-              : platform === 'pta'
+              : platform === 'shumeng'
+                ? 5000 // 曙梦 OJ 题库实测 450 题（9 页），缺省拉全量并预留增长空间
+                : platform === 'pta'
                 ? 20000 // PTA 公开题集合计约 4700 题（ZOJ 一套就 3179），缺省即拉全量
                 : 2000;
     const minDiff =
@@ -577,12 +579,14 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
               ? fetchDaimayuanBank
               : platform === 'dashoj'
                 ? fetchDashojBank
-                : platform === 'jisuanke'
-                  ? fetchJisuankeBank
-                  : platform === 'pta'
-                    ? fetchPtaBank
-                    : fetchCodeforcesBank;
-      // 增量游标（docId 升序平台专用，目前仅 DashOJ 的 fetcher 会读取/产出）：
+                : platform === 'shumeng'
+                  ? fetchShumengBank
+                  : platform === 'jisuanke'
+                    ? fetchJisuankeBank
+                    : platform === 'pta'
+                      ? fetchPtaBank
+                      : fetchCodeforcesBank;
+      // 增量游标（docId 升序平台专用，目前 DashOJ / 曙梦 OJ 的 Hydro fetcher 会读取/产出）：
       // 从 settings 读上次游标传给 fetcher → 只拉尾部新增题；full=true 时跳过游标强制全量重扫。
       // 其它平台的 fetcher 忽略 incrementalFrom、也不产出 cursor，故此处按平台泛化处理即可。
       const cursorKey = `bank.cursor.${String(platform)}`;
@@ -610,7 +614,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
         ...(atcoderTags === true ? { atcoderTagsFromLuogu: true } : {}),
       });
       const imported = upsertBankProblems(db, result.problems);
-      // 持久化本次游标供下次增量（仅产出 cursor 的平台，如 DashOJ）
+      // 持久化本次游标供下次增量（仅产出 cursor 的平台，如 DashOJ / 曙梦 OJ）
       if (result.cursor) {
         db.prepare(
           'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',

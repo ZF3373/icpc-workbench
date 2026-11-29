@@ -10,7 +10,7 @@ const HOSTS = new Set(['luogu.com.cn', 'www.luogu.com.cn', 'codeforces.com', 'ww
   'atcoder.jp', 'www.atcoder.jp', 'bs.daimayuan.top', 'oj.daimayuan.top', 'ac.nowcoder.com',
   'jisuanke.com', 'www.jisuanke.com', 'leetcode.cn', 'www.leetcode.cn', 'leetcode.com',
   'www.leetcode.com', 'www.nowcoder.com', 'qoj.ac', 'www.qoj.ac', 'vjudge.net', 'www.vjudge.net',
-  'pintia.cn', 'www.pintia.cn']);
+  'pintia.cn', 'www.pintia.cn', 'oj.shumeng.tech']);
 
 /** Only parse a supported URL; never fetch arbitrary user-supplied addresses. */
 export function addReviewFromUrl(db: Db, raw: unknown, title?: unknown) {

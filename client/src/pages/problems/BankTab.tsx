@@ -17,9 +17,10 @@ const LUOGU_DIFFICULTY_OPTIONS = [
 
 /** 平台默认拉取条数：CF / AtCoder 单次 API 调用即可拿全量，LeetCode 全量约 3300 题、代码源约 500 题、
  *  DashOJ 约 2000+ 题（蓝桥杯/考研真题持续新增，取上限 5000 一次拉全，实际由站点页数终止）、
+ *  曙梦 OJ 约 450 题（考研/CSP 真题，取 5000 预留增长）、
  *  PTA 公开题集约 4700 题（ZOJ 一套就 3179，取上限 5000） */
 function defaultBankMax(p: PlatformId): number {
-  return p === 'codeforces' ? 10000 : p === 'leetcode' ? 3500 : p === 'atcoder' ? 5000 : p === 'dashoj' ? 5000 : p === 'pta' ? 5000 : 1000
+  return p === 'codeforces' ? 10000 : p === 'leetcode' ? 3500 : p === 'atcoder' ? 5000 : p === 'dashoj' ? 5000 : p === 'shumeng' ? 5000 : p === 'pta' ? 5000 : 1000
 }
 
 /** 「拉取题库」页签：从公开题库批量入库，扩充训练计划待选题池（无需账号）。 */
@@ -85,7 +86,7 @@ export function BankTab({ onDone }: { onDone: () => void }) {
         />
         <InputNumber
           min={50}
-          max={platform === 'codeforces' ? 20000 : platform === 'atcoder' ? 10000 : platform === 'dashoj' ? 20000 : platform === 'pta' ? 20000 : 5000}
+          max={platform === 'codeforces' ? 20000 : platform === 'atcoder' ? 10000 : platform === 'dashoj' ? 20000 : platform === 'shumeng' ? 5000 : platform === 'pta' ? 20000 : 5000}
           step={platform === 'codeforces' || platform === 'atcoder' ? 500 : 50}
           value={max}
           onChange={(v) => setMax(v ?? 1000)}

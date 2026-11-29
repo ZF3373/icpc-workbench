@@ -40,6 +40,7 @@ const PLATFORM_HOST: Record<PlatformId, string> = {
   daimayuan: 'bs.daimayuan.top',
   jisuanke: 'www.jisuanke.com',
   dashoj: 'dashoj.com',
+  shumeng: 'oj.shumeng.tech',
   pta: 'pintia.cn',
 };
 

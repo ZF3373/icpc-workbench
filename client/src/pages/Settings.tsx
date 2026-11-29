@@ -785,7 +785,8 @@ export default function Settings() {
                   : p.id === 'vjudge' ? '用户名 / 个人主页链接'
                     // PTA 只认数字 userId（昵称会被站点当路径参数拒绝），显式点名避免填错
                     : p.id === 'pta' ? '数字 userId（个人主页地址栏 /user/ 后面那串数字）'
-                      : '用户名 / uid'
+                      : p.id === 'shumeng' ? '用户名或 uid（个人主页地址栏 /user/ 后面那段）'
+                        : '用户名 / uid'
             }
             value={draftHandle}
             onChange={(e) => setDraftHandle(e.target.value)}
@@ -1110,6 +1111,12 @@ export default function Settings() {
                         网页版可在登录后点账号卡片里的「识别账号」自动填入。
                       </p>
                     )}
+                    {p.id === 'shumeng' && (
+                      <p style={{ margin: '2px 0 0', color: 'var(--text-3)', fontSize: 12 }}>
+                        曙梦 OJ 的评测记录<b>仅本人可见</b>，必须登录后才能同步；公开题库可匿名拉取。
+                        桌面版点「在应用内登录」后<b>自动识别并绑定账号</b>，网页版可在登录后点账号卡片里的「识别账号」。
+                      </p>
+                    )}
                     {(p.id === 'leetcode' || p.id === 'jisuanke') && (
                       <p style={{ margin: '2px 0 0', color: 'var(--amber)', fontSize: 12 }}>
                         ⚠ 多账号请为每个账号分别配置 Cookie：此平台的提交记录跟随 Cookie 登录身份拉取。
@@ -1142,7 +1149,9 @@ export default function Settings() {
                               ? '桌面版登录一次即可：同步自动经内嵌窗口完成，每 20 分钟自动续签验证，无需复制任何 Cookie。内嵌窗口用独立 Cookie 目录，与系统浏览器隔离、不会挤掉你原浏览器的登录。'
                               : p.id === 'pta'
                                 ? '弹出应用内浏览器登录 PTA，登录成功后会自动识别账号（数字 userId）并绑定，Cookie 一并保存——不需要手抄 userId，也不需要 F12 复制 Cookie。该窗口用独立 Cookie 目录，与系统的 Chrome/Edge 隔离。'
-                                : '弹出应用内浏览器登录后，Cookie 自动保存到账号，无需 F12 手动复制。该窗口用独立 Cookie 目录，与系统的 Chrome/Edge 隔离，不会读取或影响你原浏览器的登录状态。'}
+                                : p.identify
+                                  ? '弹出应用内浏览器登录后，会自动识别当前账号并绑定，Cookie 一并保存——不需要手填账号名，也不需要 F12 复制 Cookie。该窗口用独立 Cookie 目录，与系统的 Chrome/Edge 隔离，不会读取或影响你原浏览器的登录状态。'
+                                  : '弹出应用内浏览器登录后，Cookie 自动保存到账号，无需 F12 手动复制。该窗口用独立 Cookie 目录，与系统的 Chrome/Edge 隔离，不会读取或影响你原浏览器的登录状态。'}
                           </span>
                         </Space>
                       </div>

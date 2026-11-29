@@ -53,6 +53,7 @@ const SUBMISSION_URL_BUILDERS: Partial<Record<PlatformId, (externalId: string) =
   qoj: (id) => (/^\d+$/.test(id) ? `https://qoj.ac/submission/${id}` : null),
   vjudge: (id) => (/^\d+$/.test(id) ? `https://vjudge.net/solution/${id}` : null),
   dashoj: (id) => (/^[0-9a-f]{24}$/i.test(id) ? `https://dashoj.com/record/${id}` : null),
+  shumeng: (id) => (/^[0-9a-f]{24}$/i.test(id) ? `https://oj.shumeng.tech/record/${id}` : null),
   daimayuan: (id) => (/^[0-9a-f]{24}$/i.test(id) ? `https://bs.daimayuan.top/record/${id}` : null),
   nowcoder: (id) => (id.startsWith('community:') ? null : nowcoderSubmissionUrl(id)),
 };

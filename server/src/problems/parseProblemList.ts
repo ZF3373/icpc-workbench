@@ -49,6 +49,8 @@ const URL_PATTERNS: UrlPattern[] = [
   { re: /atcoder\.jp\/contests\/[a-z0-9-]+\/tasks\/([a-z0-9_-]+)/, platform: 'atcoder', key: (m) => m[1].toLowerCase() },
   { re: /bs\.daimayuan\.top\/p\/(\d+)/, platform: 'daimayuan', key: (m) => m[1] },
   { re: /oj\.daimayuan\.top\/(?:problem|course\/\d+)\/(\d+)/, platform: 'daimayuan', key: (m) => m[1] },
+  // 曙梦 OJ（Hydro）：题目页 /p/{pid}，pid 是语义题号（AAA1000 / thu1001），与同步、题库同键
+  { re: /oj\.shumeng\.tech\/p\/([A-Za-z0-9_]+)/i, platform: 'shumeng', key: (m) => m[1] },
   { re: /ac\.nowcoder\.com\/acm\/problem\/(\d+)/, platform: 'nowcoder', key: (m) => m[1] },
   // 计蒜客比赛题：www.jisuanke.com/contest/37176/problem/12345 → key 37176-12345（与同步适配器同键）
   { re: /jisuanke\.com\/contest\/(\d+)\/problem\/([A-Za-z0-9_-]+)/, platform: 'jisuanke', key: (m) => `${m[1]}-${m[2]}` },

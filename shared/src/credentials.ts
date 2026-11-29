@@ -56,6 +56,11 @@ export const COOKIE_FIELDS: Partial<Record<PlatformId, CookieFieldDef[]>> = {
   daimayuan: [
     { key: 'sid', cookieName: 'sid', label: '登录会话（仅需此项）', placeholder: '粘贴 sid 的值', password: true },
   ],
+  // 曙梦 OJ（oj.shumeng.tech）与代码源同为 Hydro：登录会话只有 sid 一项。
+  // 评测记录页对游客跳登录（实测 200 + {"url":"/login?..."}），故此项为必需。
+  shumeng: [
+    { key: 'sid', cookieName: 'sid', label: '登录会话（仅需此项）', placeholder: '粘贴 sid 的值（整段 Cookie 亦可，会自动分派）', password: true },
+  ],
   leetcode: [
     { key: 'session', cookieName: 'LEETCODE_SESSION', label: '登录会话', placeholder: '粘贴 LEETCODE_SESSION 的值', password: true },
     { key: 'csrftoken', cookieName: 'csrftoken', label: 'CSRF 令牌', placeholder: '粘贴 csrftoken 的值' },

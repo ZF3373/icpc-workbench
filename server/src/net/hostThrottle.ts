@@ -80,6 +80,7 @@ export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
   'leetcode.cn': 1500,
   'bs.daimayuan.top': 1500,
   'dashoj.com': 1500,
+  'oj.shumeng.tech': 1500,
   'www.jisuanke.com': 1500,
   /**
    * PTA（pintia.cn）：站点对游客开放、**未见任何公开限额**（2026-11 实测无 429/503），

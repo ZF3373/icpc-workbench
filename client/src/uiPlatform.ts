@@ -17,6 +17,7 @@ export const PLATFORM_COLOR: Record<PlatformId, string> = {
   jisuanke: '#7ee0a3', // 计蒜客品牌绿（暗色底可读版）
   qoj: '#b18cff', // QOJ / Universal Cup：暗色底可读的紫罗兰
   dashoj: '#e879a6', // DashOJ：暗色底可读的玫红（与代码源橙区分）
+  shumeng: '#8aa8ff', // 曙梦 OJ：品牌深蓝的亮化版（与 Codeforces 天蓝区分）
   pta: '#ff6b5b', // PTA / 拼题A：暗色底可读的朱红（与 DashOJ 玫红、代码源橙区分）
 }
 

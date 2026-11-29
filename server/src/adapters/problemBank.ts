@@ -134,10 +134,12 @@ const CODEFORCES_API = 'https://codeforces.com/api';
 const KENKOOOO_API = 'https://kenkoooo.com/atcoder';
 const DAIMAYUAN_BASE = 'https://bs.daimayuan.top';
 const DASHOJ_BASE = 'https://dashoj.com';
+const SHUMENG_BASE = 'https://oj.shumeng.tech';
 const LUOGU_PER_PAGE = 50;
 const NOWCODER_PER_PAGE = 50;
 const DAIMAYUAN_PER_PAGE = 100;
 const DASHOJ_PER_PAGE = 50; // DashOJ /p 实测每页 50 条（ppcount=41 / pcount=2034，2026-10-22）
+const SHUMENG_PER_PAGE = 50; // 曙梦 OJ /p 实测每页 50 条（ppcount=9 / pcount=450，2026-11-29）
 
 // ---------- 洛谷 ----------
 
@@ -798,6 +800,8 @@ export function hydroDifficulty(nSubmit: number, nAccept: number, stored?: numbe
 
 interface DmyPdoc {
   docId?: number;
+  /** 站点对外题号（Hydro 新版本的语义 pid：AAA1000 / thu1001）；老数据可能只有 docId */
+  pid?: string;
   title?: string;
   tag?: string[];
   nSubmit?: number;
@@ -874,12 +878,14 @@ export async function fetchDaimayuanBank(
 }
 
 /**
- * DashOJ 公开题库（Hydro，无需登录）：GET /p?page={n} + `Accept: application/json`。
- * 与代码源同为 Hydro 系、响应结构一致（`{ pcount, ppcount, pdocs }`，实测每页 50、约 41 页 /2034 题）：
- * 难度取 `pdoc.difficulty`（站点手工值，0 = 未设定）优先，否则用 nSubmit/nAccept 按 Hydro
- * difficultyAlgorithm 本地复算（见 hydroDifficulty，与代码源共用）；标签取 `pdoc.tag`。
+ * Hydro 系（DashOJ / 曙梦 OJ / 代码源）公开题库的通用分页拉取器。
  *
- * **增量拉取**（opts.incrementalFrom）：DashOJ 题目按 docId 升序、新题只追加在尾部，故
+ * 站点结构一致：GET /p?page={n} + `Accept: application/json` → `{ pcount, ppcount, pdocs }`。
+ * 难度取 `pdoc.difficulty`（站点手工值，0 = 未设定）优先，否则用 nSubmit/nAccept 按 Hydro
+ * difficultyAlgorithm 本地复算（见 hydroDifficulty）；标签取 `pdoc.tag`。
+ * 各站差异只有基址、每页条数与**题号口径**，用 HydroBankConfig 注入。
+ *
+ * **增量拉取**（opts.incrementalFrom）：Hydro 题目按 docId 升序、新题只追加在尾部，故
  * 传入上次游标后只需扫尾部若干页即可拿到新增题，已有题不重复下载/重写：
  * - 先取第 1 页（拿 pcount/ppcount）+ 最后一页（拿当前最高 docId），共 2 次请求即可判定有无新增；
  * - 尾部最高 docId 与总数都没涨 → 直接返回空（无新增）；
@@ -888,13 +894,25 @@ export async function fetchDaimayuanBank(
  * - 总数下降（站点删题，结构变化）或缺 ppcount（无法定位尾页）→ 全量重扫兜底。
  * 返回的 `cursor` 为本次后的最新 (maxDocId, pcount)，供调用方持久化。不传 incrementalFrom = 全量扫描。
  */
-export async function fetchDashojBank(
+interface HydroBankConfig {
+  base: string;
+  platform: PlatformId;
+  perPage: number;
+  /** 全量模式缺省上限（站点题量差异大，由调用方按实测给） */
+  defaultMax: number;
+  /** 面向用户的站点名（错误提示用） */
+  label: string;
+  /** docId → 落库题号：DashOJ 直接用 docId，曙梦 OJ 用站点语义 pid */
+  keyOf: (p: DmyPdoc, docId: number) => string;
+}
+
+async function fetchHydroBank(
   fetchFn: HttpInit,
+  cfg: HydroBankConfig,
   opts: BankFetchOptions = {},
 ): Promise<BankFetchResult> {
-  const PAGE = DASHOJ_PER_PAGE; // 50
-  // 全量默认拉全（约 2034 题且持续新增）；增量模式下 max 只作为尾部新增的安全上限。
-  const max = opts.max ?? 20000;
+  const PAGE = cfg.perPage;
+  const max = opts.max ?? cfg.defaultMax;
   const problems: BankProblem[] = [];
   const seen = new Set<string>();
   const wanted = makeWantedTracker(opts.wantKeys);
@@ -903,14 +921,14 @@ export async function fetchDashojBank(
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
     Accept: 'application/json',
-    Referer: `${DASHOJ_BASE}/p`,
+    Referer: `${cfg.base}/p`,
   };
   type PageBody = { pcount?: number; ppcount?: number; pdocs?: DmyPdoc[] };
   const getPage = async (page: number): Promise<PageBody> => {
-    const res = await http.fetch(`${DASHOJ_BASE}/p?page=${page}`, { headers });
-    if (!res.ok) throw new Error(`DashOJ 题库接口 HTTP ${res.status}，请稍后重试`);
+    const res = await http.fetch(`${cfg.base}/p?page=${page}`, { headers });
+    if (!res.ok) throw new Error(`${cfg.label}题库接口 HTTP ${res.status}，请稍后重试`);
     const body = (await res.json().catch(() => null)) as PageBody | null;
-    if (body === null) throw new Error('DashOJ 题库接口返回非 JSON（接口变化），请稍后重试');
+    if (body === null) throw new Error(`${cfg.label}题库接口返回非 JSON（接口变化），请稍后重试`);
     return body;
   };
   const docsOf = (b: PageBody): DmyPdoc[] => (Array.isArray(b.pdocs) ? b.pdocs : []);
@@ -941,7 +959,7 @@ export async function fetchDashojBank(
     } else if (siteMaxDocId <= cursorIn.maxDocId && sitePcount <= cursorIn.pcount) {
       // 尾部最高 docId 与总数都没涨 → 无新增（只花了 2 次请求）
       return {
-        platform: 'dashoj',
+        platform: cfg.platform,
         problems: [],
         total: sitePcount,
         cursor: { maxDocId: cursorIn.maxDocId, pcount: sitePcount },
@@ -964,19 +982,20 @@ export async function fetchDashojBank(
 
     for (const p of list) {
       const docId = typeof p.docId === 'number' ? p.docId : Number.NaN;
-      const key = Number.isFinite(docId) ? String(docId) : '';
+      if (!Number.isFinite(docId)) continue;
+      const key = cfg.keyOf(p, docId);
       if (!key || seen.has(key)) continue;
       // 增量：边界页与已入库区间重叠，只收比游标更新的题（跳过已知，不重复下载处理）
-      if (onlyAbove > 0 && Number.isFinite(docId) && docId <= onlyAbove) continue;
+      if (onlyAbove > 0 && docId <= onlyAbove) continue;
       seen.add(key);
       const level = hydroDifficulty(p.nSubmit ?? 0, p.nAccept ?? 0, p.difficulty ?? null);
       problems.push({
-        platform: 'dashoj',
+        platform: cfg.platform,
         problemKey: key,
         title: (p.title ?? '').trim() || key,
         // 1-10 档经 shared 表映射为 CF rating（未知 = null）
-        ...bankDifficulty('dashoj', level),
-        url: `${DASHOJ_BASE}/p/${key}`,
+        ...bankDifficulty(cfg.platform, level),
+        url: `${cfg.base}/p/${encodeURIComponent(key)}`,
         tags: Array.isArray(p.tag) ? p.tag.map((t) => String(t).trim()).filter(Boolean) : [],
       });
       if (wanted.hit(key)) {
@@ -985,7 +1004,7 @@ export async function fetchDashojBank(
       }
       if (problems.length >= max) break;
     }
-    opts.onProgress?.({ platform: 'dashoj', count: problems.length, total: pcount });
+    opts.onProgress?.({ platform: cfg.platform, count: problems.length, total: pcount });
     if (wantedDone) break;
     if (problems.length >= max) break;
     if (ppcount !== null && page >= ppcount) break;
@@ -1000,7 +1019,40 @@ export async function fetchDashojBank(
     maxDocId: curMaxDocId,
     pcount: pcount ?? cursorIn?.pcount ?? 0,
   };
-  return { platform: 'dashoj', problems: problems.slice(0, max), total: pcount, cursor };
+  return { platform: cfg.platform, problems: problems.slice(0, max), total: pcount, cursor };
+}
+
+/** DashOJ 公开题库（Hydro）：题号口径 = docId 字符串（历史键，与既有同步/题库数据一致）。 */
+export async function fetchDashojBank(
+  fetchFn: HttpInit,
+  opts: BankFetchOptions = {},
+): Promise<BankFetchResult> {
+  return fetchHydroBank(fetchFn, {
+    base: DASHOJ_BASE,
+    platform: 'dashoj',
+    perPage: DASHOJ_PER_PAGE,
+    defaultMax: 20000,
+    label: 'DashOJ',
+    keyOf: (_p, docId) => String(docId),
+  }, opts);
+}
+
+/**
+ * 曙梦 OJ 公开题库（Hydro）：题号口径 = 站点语义 pid（AAA1000 / thu1001），
+ * 与同步侧从 pdict.pid 取到的键、题目页 /p/{pid} 完全一致；缺失时回退 docId。
+ */
+export async function fetchShumengBank(
+  fetchFn: HttpInit,
+  opts: BankFetchOptions = {},
+): Promise<BankFetchResult> {
+  return fetchHydroBank(fetchFn, {
+    base: SHUMENG_BASE,
+    platform: 'shumeng',
+    perPage: SHUMENG_PER_PAGE,
+    defaultMax: 20000,
+    label: '曙梦 OJ',
+    keyOf: (p, docId) => (typeof p.pid === 'string' && p.pid.trim() !== '' ? p.pid.trim() : String(docId)),
+  }, opts);
 }
 
 // ---------- 计蒜客 ----------

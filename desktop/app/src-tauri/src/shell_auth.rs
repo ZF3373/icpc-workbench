@@ -109,6 +109,19 @@ const LOGIN_SPECS: &[LoginSpec] = &[
         agent: false,
         identify: false,
     },
+    // 曙梦 OJ（Hydro）：评测记录仅本人可见，登录会话只有 sid 一项。
+    // identify=true：Hydro 页面内嵌 window.UserContext，登录后能直接读出 uid/uname；
+    // 且游客也存在 Cookie 存储（只是没有 sid），抓到 sid 后仍要确认不是游客会话。
+    // 窗口直接开登录页，省掉「在首页再点一次登录」这一步。
+    LoginSpec {
+        platform: "shumeng",
+        url: "https://oj.shumeng.tech/login",
+        title: "曙梦 OJ 登录 · 登录后自动识别并绑定账号（可随手关闭）",
+        fields: &[("sid", "sid")],
+        ua: false,
+        agent: false,
+        identify: true,
+    },
     LoginSpec {
         platform: "leetcode",
         url: "https://leetcode.cn/",
@@ -174,6 +187,7 @@ fn platform_label(platform: &str) -> &str {
         "vjudge" => "VJudge",
         "luogu" => "洛谷",
         "daimayuan" => "代码源",
+        "shumeng" => "曙梦 OJ",
         "leetcode" => "LeetCode",
         "jisuanke" => "计蒜客",
         "atcoder" => "AtCoder",
