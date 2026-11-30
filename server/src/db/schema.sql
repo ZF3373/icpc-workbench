@@ -516,3 +516,21 @@ CREATE TABLE IF NOT EXISTS contest_notes (
   updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (user_id, contest_key)
 );
+
+-- 关注的比赛（赛事中心 ★ 关注；contests/follows.ts 读写）：
+-- 赛前提醒只对这里面的场次触发，不再对所有邻近比赛弹窗。
+-- 关注时把赛事快照（名称/平台/开赛时间/时长/链接）一起落库：提醒器只需读这张表，
+-- 不必每分钟拉全量赛事日历；赛程在日历源里被改期时，日历刷新后同步更新快照。
+-- contest_key 用赛事中心的 ContestInfo.id（如 cf-2259 / at-abc380 / dmy-<docId>），跨平台唯一。
+CREATE TABLE IF NOT EXISTS contest_follows (
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  contest_key   TEXT NOT NULL,
+  platform      TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  start_time_ms INTEGER,
+  duration_min  INTEGER NOT NULL DEFAULT 0,
+  url           TEXT,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, contest_key)
+);
+CREATE INDEX IF NOT EXISTS idx_contest_follows_start ON contest_follows(user_id, start_time_ms);

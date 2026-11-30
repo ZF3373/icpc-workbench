@@ -1262,14 +1262,19 @@ test('回填进度：按平台上报「已完成/平台总数」与本轮累计'
 // 「单次响应即完整题库」（ABSENCE_IS_DEFINITIVE）→ 这个 miss 被当成定论写下 30 天负缓存，
 // 90 行永久「无官方难度」。本组用例钉死两件事：① 查询前按候选归一；② 写定论前过形态校验。
 
-/** kenkoooo 两份资源 mock：problems.json 给题号，problem-models.json 给 θ（难度模型） */
-function atcoderRouter(entries: Array<{ id: string; theta?: number | null; title?: string }>): typeof fetch {
-  return router({
+/** kenkoooo 两份资源的 handler（不包 router，便于与洛谷 handler 合并进同一个路由器） */
+function atcoderHandlers(entries: Array<{ id: string; theta?: number | null; title?: string }>): Record<string, (url: string) => unknown> {
+  return {
     'resources/problems.json': () =>
       entries.map((e) => ({ id: e.id, contest_id: e.id.split('_')[0] ?? e.id, title: e.title ?? e.id })),
     'resources/problem-models.json': () =>
       Object.fromEntries(entries.map((e) => [e.id, e.theta == null ? {} : { difficulty: e.theta }])),
-  });
+  };
+}
+
+/** kenkoooo 两份资源 mock：problems.json 给题号，problem-models.json 给 θ（难度模型） */
+function atcoderRouter(entries: Array<{ id: string; theta?: number | null; title?: string }>): typeof fetch {
+  return router(atcoderHandlers(entries));
 }
 
 test('回填：AtCoder 展示形态题号 abc300a 归一成 abc300_a 后命中整表（并清掉误写的负缓存）', async () => {
@@ -1353,6 +1358,106 @@ test('回填：AtCoder 比赛前缀在整表、该题确实未收录（Ex 题）
 });
 
 // ---------- 401/403：上游明确拒绝 ≠ 没翻到 ----------
+
+/** 洛谷 AT 镜像 mock：/_lfe/tags 给字典；单题 /problem/AT_xxx 与列表 /problem/list 两条路径都记录调用 */
+function luoguAtRouter(
+  opts: {
+    single: Record<string, { tags: number[] } | 'denied' | 'missing'>;
+    list?: Array<Array<{ pid: string; tags: number[] }>>;
+  },
+  calls: string[] = [],
+): Record<string, (url: string) => unknown> {
+  return {
+    '_lfe/tags': () => ({ tags: [{ id: 1, name: '动态规划' }, { id: 2, name: 'dp' }, { id: 3, name: '洛谷核心' }] }),
+    'problem/AT_': (url) => {
+      const pid = /problem\/(AT_[\w]+)/.exec(url)?.[1] ?? '';
+      calls.push(`single:${pid}`);
+      const hit = opts.single[pid];
+      if (hit === 'denied') return { status: 403, body: '' };
+      if (hit === undefined || hit === 'missing') return { status: 404, body: '' };
+      return { currentData: { problem: { pid, name: pid, tags: hit.tags, difficulty: 1 } } };
+    },
+    'problem/list': (url) => {
+      const page = Number(new URL(url).searchParams.get('page') ?? '1');
+      calls.push(`list:p${page}`);
+      const rows = opts.list?.[page - 1] ?? [];
+      return { data: { problems: { result: rows.map((r) => ({ pid: r.pid, tags: r.tags, title: r.pid })) } } };
+    },
+  };
+}
+
+test('回填：AtCoder 难度已有只缺标签 → 经洛谷 AT 镜像逐题补上标签并清掉 tags 缺口（展示形态题号归一）', async () => {
+  insertProblem('atcoder', 'abc300a', 'A - N-choice question', 1100, [], { native: '215', scale: 'atcoder-kenkoooo-irt', source: 'backfill' });
+  insertProblem('atcoder', 'abc301b', 'B - 手払い', 1300, [], { native: '400', scale: 'atcoder-kenkoooo-irt', source: 'backfill' });
+  insertProblem('atcoder', 'abc302c', 'C - 镜像里没有', 1200, [], { native: '300', scale: 'atcoder-kenkoooo-irt', source: 'backfill' });
+  const calls: string[] = [];
+  const fetchFn = router({
+    ...atcoderHandlers([{ id: 'abc300_a', theta: 215 }, { id: 'abc301_b', theta: 400 }, { id: 'abc302_c', theta: 300 }]),
+    ...luoguAtRouter({
+      single: {
+        AT_abc300_a: { tags: [1, 2, 3] }, // 两个同义标签 + 一个噪声标签 → 净化后归并为一个
+        AT_abc301_b: { tags: [] },        // 镜像题存在但洛谷没打标签 → 保持 null
+        AT_abc302_c: 'missing',          // 洛谷没有这道镜像题 → 保持 null
+      },
+    }, calls),
+  });
+  const results = await backfillDifficulties(db, fetchFn);
+  const at = results.find((r) => r.platform === 'atcoder')!;
+  assert.equal(at.scanned, 3);
+  assert.equal(at.failed, 0);
+  const a = db.prepare("SELECT tags, gap_state FROM problems WHERE problem_key='abc300a'").get() as { tags: string; gap_state: string | null };
+  // 同义词归并去重：「动态规划」「dp」→ 一个；「洛谷核心」是噪声标签被滤掉
+  const tagsA = JSON.parse(a.tags) as string[];
+  assert.equal(tagsA.length, 1);
+  assert.match(tagsA[0]!, /dp|动态规划/i);
+  assert.equal(a.gap_state, null, '难度与标签都齐了 → 无缺口、不记负缓存');
+  for (const key of ['abc301b', 'abc302c']) {
+    const row = db.prepare("SELECT tags, gap_state FROM problems WHERE problem_key=?").get(key) as { tags: string; gap_state: string | null };
+    assert.equal(row.tags, '[]', `${key}：镜像无标签/不存在 → 仍为空`);
+    assert.equal(row.gap_state, 'tags', `${key}：拿不到标签 → 记 tags 负缓存，TTL 内不再每轮扫`);
+  }
+  // 目标数 ≤ 40 → 走单题路径，每题恰好 1 次；不走列表
+  assert.deepEqual(calls.filter((c) => c.startsWith('single:')).sort(), ['single:AT_abc300_a', 'single:AT_abc301_b', 'single:AT_abc302_c']);
+  assert.ok(!calls.some((c) => c.startsWith('list:')), `小目标集不该走列表扫描，实际 ${calls.join(',')}`);
+});
+
+test('回填：AtCoder 标签桥目标多时走洛谷列表扫描，命中即停、空页即停', async () => {
+  // 45 道目标（> 40）→ 列表路径。第 1 页命中前 20 道，第 2 页命中剩余 25 道 → 第 3 页不该再请求
+  const ids = Array.from({ length: 45 }, (_, i) => `abc4${String(45 + i).padStart(2, '0')}_a`);
+  for (const id of ids) {
+    insertProblem('atcoder', id.replace('_', ''), `T ${id}`, 800, [], { native: '40', scale: 'atcoder-kenkoooo-irt', source: 'backfill' });
+  }
+  const pages = [ids.slice(0, 20).map((id) => ({ pid: `AT_${id}`, tags: [2] })), ids.slice(20).map((id) => ({ pid: `AT_${id}`, tags: [2] }))];
+  const calls: string[] = [];
+  const fetchFn = router({
+    ...atcoderHandlers(ids.map((id) => ({ id, theta: 40 }))),
+    ...luoguAtRouter({ single: {}, list: pages }, calls),
+  });
+  const results = await backfillDifficulties(db, fetchFn);
+  const at = results.find((r) => r.platform === 'atcoder')!;
+  assert.equal(at.failed, 0);
+  assert.deepEqual(calls.filter((c) => c.startsWith('list:')), ['list:p1', 'list:p2'], `全部命中后必须停，实际 ${calls.join(',')}`);
+  assert.ok(!calls.some((c) => c.startsWith('single:')), '列表路径不该再逐题查询');
+  const tagged = db.prepare("SELECT COUNT(*) AS c FROM problems WHERE tags != '[]'").get() as { c: number };
+  assert.equal(tagged.c, 45);
+});
+
+test('回填：AtCoder 镜像桥上游不可用（洛谷 404 / 风控）→ 标签保持 null，难度回填照常成功', async () => {
+  insertProblem('atcoder', 'abc300a', 'A - N-choice question', null, []);
+  const fetchFn = router({
+    ...atcoderHandlers([{ id: 'abc300_a', theta: 215 }]),
+    '_lfe/tags': () => ({ status: 404, body: '' }),
+    'problem/AT_': () => ({ status: 403, body: '' }),
+  });
+  const results = await backfillDifficulties(db, fetchFn);
+  const at = results.find((r) => r.platform === 'atcoder')!;
+  assert.equal(at.filled, 1, '难度来自 kenkoooo 缓存，不受洛谷侧失败影响');
+  assert.equal(at.failed, 0);
+  const row = db.prepare("SELECT difficulty, tags, gap_state FROM problems WHERE problem_key='abc300a'").get() as { difficulty: number; tags: string; gap_state: string | null };
+  assert.equal(row.difficulty, atcoderThetaToRating(215));
+  assert.equal(row.tags, '[]');
+  assert.equal(row.gap_state, 'tags');
+});
 
 test('fetchLgProblemInfo：401/403 是「上游明确拒绝」，500/302 仍只是「没拿到」', async () => {
   // 现场：洛谷 T822401 等 3 道已删/私有题匿名 401、带已配置 Cookie 仍 403。

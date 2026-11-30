@@ -517,8 +517,22 @@ export interface AbilityLevelDetail {
   target: number;
   /** 自上次校准以来的新证据数（练习提交 + 新同步的带 rating 参赛场次；0 = 能力值保持不动） */
   newEvidence: number;
-  /** 窗口内参与估算的解题证据条数 */
+  /**
+   * 窗口内参与估算的解题证据条数。窗口内不足 MIN_SAMPLES 回退全历史中位数时，
+   * 这里是**窗口内**的实际条数（0–4），全历史条数见 samplesAllTime —— 否则 AI 会把
+   * 「60 天内 0 条证据」误读成「有几百条近期证据」。
+   */
   samples: number;
+  /** 窗口内证据不足、已回退到全历史去重中位数（不做通过率校准） */
+  fallback: boolean;
+  /** 回退路径参与计算的全历史证据条数（未回退时等于 samples） */
+  samplesAllTime: number;
+  /** 窗口内首 AC 落在已参加比赛官方时间窗内的题数（context 由平台下发或据此推断） */
+  contestSolves: number;
+  /** 窗口内首 AC 在比赛时间窗之外（补题 / 练习）的题数 */
+  practiceSolves: number;
+  /** 窗口内语境未知的题数（平台不下发且无可靠比赛窗口） */
+  unknownContextSolves: number;
 }
 
 export interface TodayPlanTask {
@@ -569,7 +583,7 @@ export interface TodayPlan {
 // ---------- 赛事中心（多 OJ 公开赛事列表） ----------
 
 export interface ContestInfo {
-  /** 平台内唯一 ID：cf-2259 / at-abc380 / lg-353129 */
+  /** 平台内唯一 ID：cf-2259 / at-abc380 / lg-353129 / nc-<id> / dmy-<docId>（代码源）/ lc-<slug>（LeetCode） */
   id: string;
   platform: PlatformId;
   name: string;

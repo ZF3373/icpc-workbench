@@ -1,4 +1,5 @@
-import type { ContestInfo, PlatformId } from '../../../shared/src/index.ts';
+import type { ContestInfo } from '../../../shared/src/index.ts';
+import { parseHydroContestPage, type HydroContestSite, type HydroTdoc } from './hydroContest.ts';
 
 /**
  * DashOJ 赛事数据源（dashoj.com，Hydro OJ；匿名可访问，无需登录）。
@@ -6,17 +7,9 @@ import type { ContestInfo, PlatformId } from '../../../shared/src/index.ts';
  * `{ page, tpcount, tdocs: [{_id, docId, title, beginAt, endAt, attend, rule}] }`
  *（2026-10-22 实测：beginAt/endAt 为 ISO8601 UTC，docId 为比赛 ObjectId，/contest/{docId} 可访问）。
  *
- * Hydro 比赛列表默认返回即将开始 + 近期结束的场次；进程内缓存 60 分钟。
- * 页面结构变化 / 触发风控时由聚合器（contests/index.ts）降级跳过，不影响其他平台。
+ * Hydro 列表解析与代码源共享同一份（contests/hydroContest.ts）；本文件只保留站点差异：
+ * id 前缀 / URL / 分类规则 / 缓存。页面结构变化 / 触发风控时由聚合器降级跳过，不影响其他平台。
  */
-
-interface DashojTdoc {
-  _id?: string;
-  docId?: string;
-  title?: string;
-  beginAt?: string;
-  endAt?: string;
-}
 
 /** 按赛事名归类（蓝桥杯 / 赏金周赛 / 周赛 / 模拟赛 / 比赛） */
 export function classifyDashojContest(name: string): string {
@@ -29,26 +22,18 @@ export function classifyDashojContest(name: string): string {
   return '比赛';
 }
 
+const SITE: HydroContestSite = {
+  platform: 'dashoj',
+  idPrefix: 'dashoj',
+  urlBase: 'https://dashoj.com/contest',
+  classify: classifyDashojContest,
+};
+
 /** tdoc → ContestInfo；beginAt 缺失（时间待定）时 startTimeIso 为 null，不参与日程排序 */
-export function toDashojContest(t: DashojTdoc): ContestInfo | null {
+export function toDashojContest(t: HydroTdoc): ContestInfo | null {
   const id = t.docId ?? t._id;
   if (!id) return null;
-  const begin = t.beginAt ? Date.parse(t.beginAt) : NaN;
-  const end = t.endAt ? Date.parse(t.endAt) : NaN;
-  const durationMinutes =
-    Number.isFinite(begin) && Number.isFinite(end) && end > begin
-      ? Math.round((end - begin) / 60_000)
-      : 0;
-  return {
-    id: `dashoj-${id}`,
-    platform: 'dashoj' as PlatformId,
-    name: (t.title ?? '').trim() || `DashOJ 比赛 ${id}`,
-    category: classifyDashojContest(t.title ?? ''),
-    startTimeIso: Number.isFinite(begin) ? new Date(begin).toISOString() : null,
-    durationMinutes,
-    phase: 'UNKNOWN', // 阶段由聚合器按开始时间 + 时长统一推导（见 contestPhase）
-    url: `https://dashoj.com/contest/${id}`,
-  };
+  return parseHydroContestPage({ tdocs: [t] }, SITE)?.[0] ?? null;
 }
 
 let cache: { at: number; contests: ContestInfo[] } | null = null;
@@ -65,14 +50,13 @@ export async function fetchDashojContests(fetchFn: typeof fetch = fetch, force =
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`DashOJ 赛事接口 HTTP ${res.status}`);
-  const body = (await res.json().catch(() => null)) as { tdocs?: DashojTdoc[] } | null;
-  if (body === null) throw new Error('DashOJ 赛事接口返回非 JSON（接口变化）');
-  const tdocs = Array.isArray(body.tdocs) ? body.tdocs : [];
+  const body = (await res.json().catch(() => null)) as unknown;
+  const parsed = parseHydroContestPage(body, SITE);
+  if (parsed === null) throw new Error('DashOJ 赛事接口返回非 JSON（接口变化）');
   const seen = new Set<string>();
   const contests: ContestInfo[] = [];
-  for (const t of tdocs) {
-    const c = toDashojContest(t);
-    if (!c || seen.has(c.id)) continue;
+  for (const c of parsed) {
+    if (seen.has(c.id)) continue;
     seen.add(c.id);
     contests.push(c);
   }

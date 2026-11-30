@@ -133,8 +133,13 @@ export const INTENT_FACTORS: Readonly<Record<string, number>> = {
   implementation: 0.85,
   slight_bug: 0.95,
 };
-/** 单题质量权重下限 */
-export const WEIGHT_FLOOR = 0.25;
+/**
+ * 单题质量权重下限。
+ * 2026-11-30 从 0.25 降到 0.08：原值让一个「题龄 3 个半衰期（135 天）、还叠着补题/看题解折扣」的
+ * 远古题仍保有 0.25 权重——与 3 天前刚满权重 AC 的新题（≈0.97）几乎同量级，
+ * 时效衰减在底部被整体抬平，远古题拖住了基数。0.08 ≈ 3.5 个半衰期的自然衰减值。
+ */
+export const WEIGHT_FLOOR = 0.08;
 /** 离群保护：难度高出未加权中位数 400 以上的样本，权重再减半（偶然题不抬基数） */
 export const OUTLIER_MARGIN = 400;
 export const OUTLIER_FACTOR = 0.5;
@@ -145,8 +150,18 @@ export const ADJ_BAND = 200;
 export const ADJ_MIN_ATTEMPTS = 8;
 export const ADJ_SCALE = 600;
 export const ADJ_CAP = 150;
-/** 平滑校准：新证据越多单步越接近目标值；步长升 +80 / 降 −150 夹紧 */
+/**
+ * 平滑校准：新证据越多单步越接近目标值；步长升 +80 / 降 −150 夹紧。
+ *
+ * 2026-11-30 修正升向步长：原实现 `min(1, n / 6) × gap` 对大差距几乎不渐进——
+ * 500 分差距 1 条新证据就 +83 直接触顶，「新证据越多越接近目标」形同虚设。
+ * 现在升向超过 STEP_REFERENCE_GAP 的部分按 REFERENCE_GAP / gap 打折：差距 500 时
+ * 1 条证据只走 +50，3 条 +100（封顶 +80），6 条 +80；差距 ≤ 300 的行为与原来完全一致。
+ * 降向不变（见 calibrateStep）。
+ */
 export const STEP_EVIDENCE_DIVISOR = 6;
+/** 升向步长开始打折的差距门槛：gap ≤ 300 不打折；更大差距按 300/gap 缩放 */
+export const STEP_REFERENCE_GAP = 300;
 export const STEP_UP_CAP = 80;
 export const STEP_DOWN_CAP = -150;
 export const LEVEL_FLOOR = 800;
@@ -259,14 +274,20 @@ export function performanceAdjustment(attempts: number, ac: number): number {
 
 /**
  * 单步缓慢校准：prev → target。newEvidence（新练习提交数）≤0 时原地不动；
- * 否则步长 = (target − prev) × min(1, n / STEP_EVIDENCE_DIVISOR)，再夹到 [STEP_DOWN_CAP, STEP_UP_CAP]。
- * 升向慢（训练见效是渐进的）、降向略快（表现下滑要尽快校准回来）。
+ *   升向：步长 = gap × min(1, n / DIVISOR) × (gap ≤ REFERENCE_GAP ? 1 : REFERENCE_GAP / gap)，再封 +80
+ *   降向：步长 = gap × min(1, n / DIVISOR)，再封 −150
+ * 升向对**超过参考差距**的部分再打折：2 条新证据把 300 分差距走 1/3（+100→封顶 +80），
+ * 而 500 分差距只走 1/5（+100→同样封顶但 1 条证据时 500 走 +50、300 走 +50）；
+ * 差距越大越需要更多证据才走到封顶，小差距（≤300）行为与原实现完全一致。
+ * 降向不归一：表现下滑要尽快校准回来是原有意图（20 次失败该一次走完 −180 就走完），
+ * 原实现在降向本来就没触顶，不必一起改。
  */
 export function calibrateStep(prev: number, target: number, newEvidence: number): number {
   if (newEvidence <= 0) return clampLevel(prev);
-  const factor = Math.min(1, newEvidence / STEP_EVIDENCE_DIVISOR);
-  const step = Math.max(STEP_DOWN_CAP, Math.min(STEP_UP_CAP, (target - prev) * factor));
-  return clampLevel(prev + step);
+  const gap = target - prev;
+  const byEvidence = Math.min(1, newEvidence / STEP_EVIDENCE_DIVISOR);
+  const step = gap > 0 ? gap * byEvidence * (gap <= STEP_REFERENCE_GAP ? 1 : STEP_REFERENCE_GAP / gap) : gap * byEvidence;
+  return clampLevel(prev + Math.max(STEP_DOWN_CAP, Math.min(STEP_UP_CAP, step)));
 }
 
 /** 窗口内 AC（首次 AC 落在窗口内）且有难度的题 → 解题证据列表；windowDays 传 null = 全历史 */
@@ -279,7 +300,7 @@ export function collectSolveEvidence(
   const since = windowDays == null ? null : new Date(now.getTime() - windowDays * DAY_MS).toISOString();
   const rows = db
     .prepare(
-      `SELECT p.id AS problem_id, p.difficulty AS difficulty,
+      `SELECT p.id AS problem_id, p.platform AS platform, p.difficulty AS difficulty,
               fa.ac_at AS ac_at, MIN(s.submitted_at) AS first_at, COUNT(*) AS attempts,
               (SELECT s2.context FROM submissions s2
                 WHERE s2.problem_id = p.id AND s2.user_id = ? AND s2.verdict = 'AC'
@@ -297,6 +318,7 @@ export function collectSolveEvidence(
     )
     .all(userId, userId, since, userId) as Array<{
     problem_id: number;
+    platform: string;
     difficulty: number;
     ac_at: string;
     first_at: string;
@@ -304,18 +326,65 @@ export function collectSolveEvidence(
     ac_context: string | null;
   }>;
   const intents = worstIntentByProblem(db, userId);
+  const windows = contestWindows(db, userId);
   const nowMs = now.getTime();
   return rows
-    .map((r) => ({
-      problemId: r.problem_id,
-      difficulty: r.difficulty,
-      attempts: r.attempts,
-      spanMs: Math.max(0, Date.parse(r.ac_at) - Date.parse(r.first_at)),
-      ageMs: Math.max(0, nowMs - Date.parse(r.ac_at)),
-      context: r.ac_context ?? null,
-      intent: intents.get(r.problem_id) ?? null,
-    }))
+    .map((r) => {
+      const acAt = Date.parse(r.ac_at);
+      return {
+        problemId: r.problem_id,
+        difficulty: r.difficulty,
+        attempts: r.attempts,
+        spanMs: Math.max(0, acAt - Date.parse(r.first_at)),
+        ageMs: Math.max(0, nowMs - acAt),
+        // 平台下发语境（目前只有 Codeforces）优先；缺失时按已参加比赛的官方时间窗推断
+        context: r.ac_context ?? inferContext(acAt, r.platform, windows),
+        intent: intents.get(r.problem_id) ?? null,
+      };
+    })
     .filter((e) => Number.isFinite(e.difficulty) && e.difficulty > 0);
+}
+
+/**
+ * 已参加比赛的**官方时间窗**（participated_contests.official_window = 1）：
+ * 首 AC 落在 [start, end] 内即可判为赛时（contest）。
+ * 只用官方赛程给的窗口：official_window=0 的旧记录是用 rating 结算时间反推的，
+ * 那会把赛后握手期都当成赛时（见 schema.sql 的列注释与 contestScope.ts 的同类决定）。
+ */
+interface ContestWindow {
+  platform: string;
+  startMs: number;
+  endMs: number;
+}
+
+function contestWindows(db: Db, userId: number): ContestWindow[] {
+  const rows = db
+    .prepare(
+      `SELECT platform, start_ms, end_ms FROM participated_contests
+        WHERE user_id = ? AND official_window = 1 AND start_ms IS NOT NULL AND end_ms IS NOT NULL AND end_ms > start_ms`,
+    )
+    .all(userId) as Array<{ platform: string; start_ms: number; end_ms: number }>;
+  return rows.map((r) => ({ platform: r.platform, startMs: r.start_ms, endMs: r.end_ms }));
+}
+
+/**
+ * 推断语境（用于平台不下发 context 的情况——目前除 Codeforces 外全部如此）：
+ * - AC 时刻落在该平台某场已参加比赛的官方窗口内 → 'contest'（赛时发挥，满权重）
+ * - 该平台**有**官方窗口记录、但 AC 在所有窗口之外 → 'practice'（补题 / 练习，降权）
+ * - 该平台**没有任何**官方窗口记录（用户没同步参赛记录）→ null（语境未知，不降权）
+ *
+ * 第三条很关键：参赛记录是用户手动同步的，没同步不代表没参赛；若一律按 practice 降权，
+ * 不同步赛事的用户会被系统性低估 15%。只有在「明确知道这个平台的比赛窗口」时，
+ * 窗口外才有资格判成练习。
+ */
+export function inferContext(acMs: number, platform: string, windows: ReadonlyArray<ContestWindow>): string | null {
+  let sawPlatform = false;
+  for (const w of windows) {
+    if (w.platform !== platform) continue;
+    sawPlatform = true;
+    if (acMs >= w.startMs && acMs <= w.endMs) return 'contest';
+  }
+  return sawPlatform ? 'practice' : null;
 }
 
 /** 一题多卡点时取证据折损最重的那个（与 INTENT_FACTORS 同源，避免 SQL 里再写一份映射） */
@@ -352,7 +421,16 @@ export interface AbilityBreakdown {
   solveTarget: number;
   /** 最终目标值：解题估算与 rating 锚点按权重混合，再叠分差趋势（未做平滑） */
   target: number;
+  /** 窗口内参与估算的解题证据条数（回退时为窗口内实际条数 0–4，不冒充全历史） */
   samples: number;
+  /** 窗口内证据不足 MIN_SAMPLES，已回退到全历史去重中位数（不做通过率校准） */
+  fallback: boolean;
+  /** 参与本次基数计算的证据总数（未回退 = samples；回退 = 全历史条数） */
+  samplesAllTime: number;
+  /** 基数计算所用证据里的赛时 / 练习 / 未知语境条数（AI 与 UI 据此说明降权情况） */
+  contestSolves: number;
+  practiceSolves: number;
+  unknownContextSolves: number;
 }
 
 /** rating 分量落进明细（anchor 取整便于展示，混合本身用未取整的均值） */
@@ -365,6 +443,19 @@ function ratingDetail(ev: RatingEvidence): Pick<AbilityBreakdown, 'ratingAnchor'
     ratingWeight: ev.anchorWeight,
     ratingTrendAdj: ev.trendAdj,
   };
+}
+
+/** 基数计算所用证据的语境分布 */
+function contextCounts(evidences: ReadonlyArray<SolveEvidence>): Pick<AbilityBreakdown, 'contestSolves' | 'practiceSolves' | 'unknownContextSolves'> {
+  let contest = 0;
+  let practice = 0;
+  let unknown = 0;
+  for (const e of evidences) {
+    if (e.context === 'contest' || e.context === 'virtual') contest += 1;
+    else if (e.context === 'practice') practice += 1;
+    else unknown += 1;
+  }
+  return { contestSolves: contest, practiceSolves: practice, unknownContextSolves: unknown };
 }
 
 /**
@@ -383,7 +474,9 @@ export function estimateBreakdown(db: Db, userId: number, windowDays: number, no
   const rating = ratingEvidence(collectRatedContests(db, userId), now);
   const evidences = collectSolveEvidence(db, userId, windowDays, now);
   if (evidences.length < MIN_SAMPLES) {
-    // 回退：全历史去重中位数（沿用 estimateLevel 口径），不做通过率校准
+    // 回退：全历史去重中位数（沿用 estimateLevel 口径），不做通过率校准。
+    // samples 透出**窗口内**的真实条数（0–4），全历史条数另给 samplesAllTime：
+    // 旧实现把全历史条数塞进 samples，AI/UI 会把「近 60 天 0 条证据」读成「有几百条近期证据」。
     const allTime = collectSolveEvidence(db, userId, null, now);
     const solveTarget = estimateLevel(allTime.map((e) => e.difficulty));
     return {
@@ -392,7 +485,10 @@ export function estimateBreakdown(db: Db, userId: number, windowDays: number, no
       performanceAdj: 0,
       solveTarget,
       target: blendTarget(solveTarget, rating),
-      samples: allTime.length,
+      samples: evidences.length,
+      fallback: true,
+      samplesAllTime: allTime.length,
+      ...contextCounts(allTime),
     };
   }
   const halfLifeMs = Math.max(1, windowDays * HALF_LIFE_RATIO) * DAY_MS;
@@ -417,6 +513,9 @@ export function estimateBreakdown(db: Db, userId: number, windowDays: number, no
     solveTarget,
     target: blendTarget(solveTarget, rating),
     samples: evidences.length,
+    fallback: false,
+    samplesAllTime: evidences.length,
+    ...contextCounts(evidences),
   };
 }
 
@@ -559,10 +658,14 @@ export function renderAbilityEvidence(db: Db, userId: number, summary: PracticeS
   const upsolved = evidences.filter((e) => e.spanMs > DAY_MS).length;
   const helped = evidences.filter((e) => e.intent != null && intentFactor(e.intent) <= 0.7).length;
   const upsolvedContest = evidences.filter((e) => e.intent === 'upsolved').length;
+  const fallbackNote = breakdown.fallback
+    ? `近 ${windowDays} 天证据不足（${breakdown.samples} 题 < ${MIN_SAMPLES}），已回退到全历史去重中位数（${breakdown.samplesAllTime} 题）且不做通过率校准——这是历史水位而非近期状态`
+    : `证据 ${breakdown.samples} 题`;
   L.push(
     `- 模型估算：难度基数 ${breakdown.base ?? '—'}，通过率校准 ${signed(breakdown.performanceAdj)}，解题口径目标 ${
       breakdown.solveTarget
-    }${ratingNote}目标 ${breakdown.target}（证据 ${breakdown.samples} 题）`,
+    }${ratingNote}目标 ${breakdown.target}（${fallbackNote}）`,
+    `- 基数证据语境：赛时 ${breakdown.contestSolves} 题、练习/补题 ${breakdown.practiceSolves} 题（权重 ×${CONTEXT_FACTORS.practice}）、语境未知 ${breakdown.unknownContextSolves} 题。语境由平台下发（目前仅 Codeforces）或按已参加比赛的官方时间窗推断，平台无参赛记录时不猜`,
     `- 独立完成度：其中跨天解决（补题/长磨）${upsolved} 题、看题解或记过卡点后做出 ${helped} 题（含赛后补题 ${upsolvedContest} 题：赛时未做出、赛后借助题解等方法补上），这些在模型中已降权，不要因它们拉高基线`,
   );
   L.push(

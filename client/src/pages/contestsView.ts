@@ -6,9 +6,9 @@
  * 不碰请求、不碰 React 状态。
  */
 
-import { PLATFORMS, type ContestRatingStatus, type ParticipatedContest, type PlatformId } from '../../../shared/src/index.ts'
+import { PLATFORMS, type ContestInfo, type ContestRatingStatus, type ParticipatedContest, type PlatformId } from '../../../shared/src/index.ts'
 
-export type ContestTab = 'upcoming' | 'running' | 'finished' | 'participated'
+export type ContestTab = 'upcoming' | 'running' | 'finished' | 'participated' | 'followed'
 export type ProgressFilter = 'all' | 'pending' | 'complete' | 'unknown'
 export type EvidenceFilter = 'all' | 'recorded' | 'inferred'
 export interface ContestView {
@@ -23,12 +23,14 @@ export interface ContestView {
   page: number
 }
 
-const CALENDAR_PLATFORMS = new Set<PlatformId>(['codeforces', 'atcoder', 'luogu', 'nowcoder', 'jisuanke', 'dashoj', 'pta'])
+/** 赛事中心日历源覆盖的平台（下拉筛选 / 链接参数校验共用）；参赛页另加 QOJ */
+export const CALENDAR_PLATFORMS = ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'jisuanke', 'dashoj', 'pta', 'daimayuan', 'leetcode'] as const satisfies readonly PlatformId[]
+const CALENDAR_PLATFORM_SET = new Set<PlatformId>(CALENDAR_PLATFORMS)
 export function readContestView(params: URLSearchParams): ContestView {
   const rawTab = params.get('tab')
-  const tab: ContestTab = rawTab === 'running' || rawTab === 'finished' || rawTab === 'participated' ? rawTab : 'upcoming'
+  const tab: ContestTab = rawTab === 'running' || rawTab === 'finished' || rawTab === 'participated' || rawTab === 'followed' ? rawTab : 'upcoming'
   const rawPlatform = params.get('platform') as PlatformId
-  const platform = CALENDAR_PLATFORMS.has(rawPlatform) || (tab === 'participated' && rawPlatform === 'qoj') ? rawPlatform : undefined
+  const platform = CALENDAR_PLATFORM_SET.has(rawPlatform) || (tab === 'participated' && rawPlatform === 'qoj') ? rawPlatform : undefined
   const progress = params.get('progress')
   const evidence = params.get('evidence')
   const ratingStatus = params.get('ratingStatus')
@@ -154,6 +156,81 @@ export function fmtTimeHm(iso: string | null): string {
   const d = new Date(iso)
   if (!Number.isFinite(d.getTime())) return '时间待定'
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** 关注列表条目（服务端 contests/follows.ts 的 FollowedContest 投影） */
+export interface FollowedContestView {
+  contestKey: string
+  platform: PlatformId
+  name: string
+  startTimeMs: number | null
+  durationMinutes: number
+  url: string | null
+  createdAt: string
+}
+
+/**
+ * 关注条目 → 卡片用的 ContestInfo（id 必须还原为 contestKey：关注按钮靠它 PUT/DELETE）。
+ * 关注表里不存分类，统一标「关注」—— 分组与倒计时只需要时间字段。
+ */
+export function followedToContestInfo(f: FollowedContestView): ContestInfo {
+  return {
+    id: f.contestKey,
+    platform: f.platform,
+    name: f.name,
+    category: '关注',
+    startTimeIso: f.startTimeMs === null ? null : new Date(f.startTimeMs).toISOString(),
+    durationMinutes: f.durationMinutes,
+    phase: 'UNKNOWN',
+    url: f.url ?? '',
+  }
+}
+
+/**
+ * 关注页签的展示列表：未开始 / 进行中 / 最近 keepDays 天内结束的场次，按开赛时间升序；
+ * 时间待定的排最后（仍然展示，用户才知道它还关注着、只是没排期）。
+ */
+export function visibleFollows<T extends FollowedContestView>(follows: readonly T[], now = Date.now(), keepDays = 30): T[] {
+  const horizon = now - keepDays * 86_400_000
+  return follows
+    .filter(f => {
+      if (f.startTimeMs === null) return true
+      const endMs = f.startTimeMs + f.durationMinutes * 60_000
+      return endMs >= horizon
+    })
+    .sort((a, b) => {
+      if (a.startTimeMs === null && b.startTimeMs === null) return a.createdAt.localeCompare(b.createdAt)
+      if (a.startTimeMs === null) return 1
+      if (b.startTimeMs === null) return -1
+      return a.startTimeMs - b.startTimeMs
+    })
+}
+
+export type FollowPhase = 'upcoming' | 'running' | 'finished'
+/** 关注卡片处于哪个阶段（卡片据此切换倒计时文案；无开赛时间按待定处理） */
+export function followPhase(f: FollowedContestView, now = Date.now()): FollowPhase | null {
+  if (f.startTimeMs === null) return null
+  if (now < f.startTimeMs) return 'upcoming'
+  if (now < f.startTimeMs + f.durationMinutes * 60_000) return 'running'
+  return 'finished'
+}
+
+/**
+ * 赛前提醒窗口的纯判定（提醒器每分钟调用一次；导出供单测）：
+ * - 没开赛时间 / 已提醒过 / 已开赛 / 超出提醒窗口 → null（不提醒）
+ * - 否则返回距开赛分钟数（≥1），供文案使用
+ */
+export function reminderDue(
+  contest: Pick<FollowedContestView, 'contestKey' | 'startTimeMs'>,
+  fired: Readonly<Record<string, string>>,
+  now: number,
+  windowMs: number,
+): number | null {
+  if (contest.startTimeMs === null) return null
+  if (fired[contest.contestKey] !== undefined) return null
+  const diff = contest.startTimeMs - now
+  if (diff <= 0 || diff > windowMs) return null
+  return Math.max(1, Math.round(diff / 60_000))
 }
 
 /** 最近结束页签：距结束多久（结束瞬间显示「刚刚结束」） */

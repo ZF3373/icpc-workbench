@@ -394,6 +394,11 @@ interface BackfillCtx {
   wanted: Map<PlatformId, Set<string>>;
   /** 洛谷 tag id → 名称字典（懒加载，供逐题详情复用） */
   luoguTagDict?: Promise<Map<number, string>>;
+  /**
+   * AtCoder 算法标签桥（懒加载一次/轮）：洛谷 AT 镜像题号 → 标签。
+   * kenkoooo 没有标签源，这是回填链路里 AtCoder 唯一的标签来源（见 fetchAtcoderTable）。
+   */
+  atcoderTagMap?: Promise<Map<string, string[]>>;
   /** ICPC/CCPC 公开榜单运行时（QOJ 难度来源；目录/索引只拉一次、榜单按赛场去重） */
   icpc: IcpcRuntime;
   /** 本次运行内 QOJ 题的推导结果（懒加载一次；结果用题目 id 索引） */
@@ -721,7 +726,7 @@ interface LgProblemPayload {
 export async function fetchLgProblemInfo(
   fetchFn: typeof fetch,
   problemKey: string,
-  tagDict?: Map<number, string>,
+  tagDict?: ReadonlyMap<number, string>,
 ): Promise<BackfillInfo | null> {
   const res = await fetchWithChallenge(fetchFn, `${LUOGU_API}/problem/${problemKey}`, '', undefined, {
     'x-lentille-request': 'content-only',
@@ -846,7 +851,13 @@ async function fetchCodeforcesTable(ctx: BackfillCtx): Promise<Map<string, Probl
 /**
  * AtCoder：kenkoooo 两份资源整表（problems.json / problem-models.json，24h 磁盘缓存，
  * 与 adapters/atcoder.ts 共用同一份缓存文件）。θ 走 shared 的分段锚点映射。
- * 注：AtCoder 无标签来源 → tags 恒为 null（标签缺失的题会持续成为候选，但元数据取自缓存，代价极低）。
+ *
+ * 标签（2026-11-30 接入）：kenkoooo 没有标签源，旧实现 tags 恒为 null，于是 AtCoder 题
+ * **永远**「难度有、标签空」，反复进回填目标却什么也补不上。现在用洛谷 AT 镜像题
+ * （`AT_abc300_a` ↔ kenkoooo `abc300_a`）补标签——与题库链路的 `atcoderTagsFromLuogu`
+ * （problemBank.ts）同一思路；目标少（≤40）走逐题查询、多则列表扫描，见 fetchLuoguAtcoderTagMap。
+ * **覆盖率有限**（镜像只收录洛谷侧题目、且洛谷自定义比赛号无法映射），拿不到的仍是 null，
+ * 由 gap_state 记负缓存、TTL 到期再试。本机实测 10 道新题补上 9 道。
  */
 async function fetchAtcoderTable(ctx: BackfillCtx): Promise<Map<string, ProblemMeta>> {
   const probData = await loadCachedJson(ctx.fetchFn, `${KENKOOOO_API}/resources/problems.json`, 'atcoder-problems');
@@ -867,8 +878,118 @@ async function fetchAtcoderTable(ctx: BackfillCtx): Promise<Map<string, ProblemM
       }),
     );
   }
+  // 标签桥：只对「本轮缺标签」的目标建映射（有难度只缺标签的行与全缺的行都在 wanted 里）
+  const wanted = ctx.wanted.get('atcoder');
+  if (wanted !== undefined && wanted.size > 0) {
+    ctx.atcoderTagMap ??= fetchLuoguAtcoderTagMap(ctx, wanted, table);
+    const tagMap = await ctx.atcoderTagMap;
+    for (const [id, tags] of tagMap) {
+      const meta = table.get(id);
+      if (meta && tags.length > 0) table.set(id, { ...meta, tags });
+    }
+  }
   return table;
 }
+
+/**
+ * 洛谷 AT 镜像 → kenkoooo 题号的标签映射。
+ *
+ * 两条路径按目标数选（2026-11-30 实测：10 道新题 abc445–abc459 走列表扫描翻满 60 页要 **344 秒**，
+ * 新题在镜像列表末尾，早停根本触发不了；单题查询 10 次 ≈ 25 秒）：
+ * - 目标数 ≤ LUOGU_AT_TAG_PER_PROBLEM_MAX：逐题 `GET /problem/AT_xxx`（复用 fetchLgProblemInfo，
+ *   自带洛谷挑战页处理与 401/403 语义），每题 1 次请求、页间安全间隔；
+ * - 目标更多：列表扫描 `/problem/list?type=AT` 逐页，全部目标拿到标签或翻到空页即停。
+ *
+ * 镜像题存在但洛谷没打标签的保持 null（不占用「已命中」）。失败（风控 / 登录墙）**静默返回已拿到
+ * 的部分**：标签是增强信息，不该让整轮 AtCoder 难度回填失败。
+ */
+async function fetchLuoguAtcoderTagMap(
+  ctx: BackfillCtx,
+  wanted: ReadonlySet<string>,
+  table: ReadonlyMap<string, ProblemMeta>,
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  // 库内题号可能是展示形态（abc300a），整表与洛谷镜像都是 abc300_a → 按候选集归一后再比对
+  const remain = new Set<string>();
+  for (const k of wanted) for (const c of atcoderProblemIdCandidates(k)) if (table.has(c)) remain.add(c);
+  if (remain.size === 0) return map;
+  ctx.luoguTagDict ??= fetchLuoguTagDict(ctx.fetchFn);
+  const tagDict = await ctx.luoguTagDict;
+  if (remain.size <= LUOGU_AT_TAG_PER_PROBLEM_MAX) {
+    await perProblemLuoguAtTags(ctx, remain, tagDict, map);
+    return map;
+  }
+  await scanLuoguAtList(ctx, remain, tagDict, map);
+  return map;
+}
+
+/** 单题路径：逐题查洛谷镜像题页（AT_<id>），有标签即记入 map；无标签 / 404 / 拒绝 → 保持 null */
+async function perProblemLuoguAtTags(
+  ctx: BackfillCtx,
+  ids: ReadonlySet<string>,
+  tagDict: ReadonlyMap<number, string>,
+  map: Map<string, string[]>,
+): Promise<void> {
+  let first = true;
+  for (const id of ids) {
+    if (!first) await sleep(FLOOR_MS.luogu);
+    first = false;
+    try {
+      const info = await fetchLgProblemInfo(ctx.fetchFn, `AT_${id}`, tagDict);
+      // info 为 null = 洛谷没有这道镜像题 / 风控页；denied = 镜像题私有 → 都是「拿不到」，保持 null
+      if (info === null || info.denied === true || info.tagsUnavailable === true || !info.tags || info.tags.length === 0) continue;
+      map.set(id, info.tags);
+    } catch {
+      // 单题失败不影响其它题
+    }
+  }
+}
+
+/** 列表路径：逐页拉 /problem/list?type=AT，全部目标拿到标签或翻到空页 / 上限为止 */
+async function scanLuoguAtList(
+  ctx: BackfillCtx,
+  remain: Set<string>,
+  tagDict: ReadonlyMap<number, string>,
+  map: Map<string, string[]>,
+): Promise<void> {
+  const http = asHttpClient(ctx.fetchFn);
+  for (let page = 1; page <= LUOGU_AT_TAG_MAX_PAGES && remain.size > 0; page += 1) {
+    let res: Response;
+    try {
+      res = await fetchWithChallenge(http, `${LUOGU_API}/problem/list?page=${page}&type=AT`, '', undefined, {
+        'x-lentille-request': 'content-only',
+        Accept: 'application/json',
+        'User-Agent': UA,
+        Referer: `${LUOGU_API}/problem/list`,
+      });
+    } catch {
+      break;
+    }
+    if (!res.ok) break;
+    const text = await res.text();
+    if (!text.trim().startsWith('{')) break;
+    const list =
+      (JSON.parse(text) as { data?: { problems?: { result?: Array<{ pid?: string; tags?: number[] }> } } }).data?.problems
+        ?.result ?? [];
+    if (list.length === 0) break;
+    for (const p of list) {
+      const pid = typeof p.pid === 'string' ? p.pid : '';
+      if (!pid.startsWith('AT_')) continue; // 洛谷自定义比赛号：无法映射为 AtCoder 题号
+      const atcoderId = pid.slice(3).toLowerCase();
+      if (!remain.has(atcoderId)) continue;
+      const tags = (p.tags ?? []).map((id) => tagDict.get(id)).filter((t): t is string => typeof t === 'string');
+      if (tags.length === 0) continue; // 镜像题存在但洛谷没打标签：保持 null，不占用「已命中」
+      map.set(atcoderId, tags);
+      remain.delete(atcoderId);
+    }
+    if (remain.size > 0) await sleep(FLOOR_MS.luogu);
+  }
+}
+
+/** 目标数不超过此值时走洛谷单题查询（每题 1 请求 ≈ 2.5s）；更多则走列表扫描 */
+const LUOGU_AT_TAG_PER_PROBLEM_MAX = 40;
+/** 洛谷 AT 镜像列表扫描最多翻的页数（每页约 20 行；60 页 ≈ 全量镜像） */
+const LUOGU_AT_TAG_MAX_PAGES = 60;
 
 /** kenkoooo 资源缓存读写（文件名与 TTL 与 adapters/atcoder.ts 一致） */
 async function loadCachedJson(fetchFn: typeof fetch, url: string, cacheKey: string): Promise<unknown> {

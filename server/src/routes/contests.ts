@@ -15,6 +15,16 @@ import {
 import type { Db } from '../db/index.ts';
 import { throttledFetch } from '../net/hostThrottle.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
+import type { ContestInfo } from '../../../shared/src/index.ts';
+import {
+  followContest,
+  followedKeySet,
+  isFollowed,
+  listFollows,
+  pruneFollows,
+  syncFromCalendar,
+  unfollowContest,
+} from '../contests/follows.ts';
 
 const MAX_ANALYSIS_TAG_LENGTH = 40;
 type AnalysisTagIdentity = { contestKey: string; platform: PlatformId; problemKey: string; tag: string };
@@ -62,7 +72,9 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       .all(DEFAULT_USER_ID, item.contestKey, item.platform, item.problemKey) as Array<{ tag: string }>).map(row => row.tag);
 
   // GET /api/contests?type=upcoming|running|finished&platform=&limit=
-  // 聚合 Codeforces / AtCoder / 洛谷 / 牛客 公开赛事（各源独立缓存 60 分钟，单源失败降级跳过）
+  // 聚合 Codeforces / AtCoder / 洛谷 / 牛客 / 代码源 / LeetCode / 计蒜客 / DashOJ / PTA 公开赛事
+  //（各源独立缓存 60 分钟，单源失败降级跳过）。
+  // 响应附带 followed：当前用户已关注的赛事 id 集合（卡片上标 ★）；关注快照随日历刷新同步改期。
   r.get('/', asyncHandler(async (req, res) => {
     // running 必须独立可见：开赛后约 2 小时内比赛既不在 upcoming 也没到 finished，
     // 缺这个档会让「进行中」的比赛从赛事中心两个页签同时消失（恰是最想看它的时候）
@@ -73,6 +85,9 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     }
     try {
       const { contests, failures } = await fetchAllContests(fetchFn, req.query.refresh === '1');
+      // 日历到手后把关注项的快照对齐（改期 / 改名 / 时间待定→已定）；顺带清理早已结束的关注
+      syncFromCalendar(db, contests);
+      pruneFollows(db);
       res.json({
         ...browseContests(contests, {
           type,
@@ -83,11 +98,55 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
           category: typeof req.query.category === 'string' ? req.query.category : undefined,
         }),
         failures,
+        followed: [...followedKeySet(db, DEFAULT_USER_ID)],
       });
     } catch (e) {
       res.status(502).json({ error: `赛事拉取失败：${(e as Error).message}` });
     }
   }));
+
+  // GET /api/contests/follows → 关注列表（按开赛时间升序）；提醒器只看这里
+  r.get('/follows', (_req, res) => {
+    res.json({ follows: listFollows(db, DEFAULT_USER_ID) });
+  });
+
+  // PUT /api/contests/follows/:key  body: ContestInfo 快照（name/platform/startTimeIso/durationMinutes/url）
+  // 关注一场比赛；已关注则更新快照。key 必须与 body.id 一致，防止把 A 场的快照写到 B 场下。
+  r.put('/follows/:key', (req, res) => {
+    const key = req.params.key;
+    if (!/^[a-z]+-[\w.-]{1,120}$/.test(key)) return res.status(400).json({ error: `赛事标识无效：${key}` });
+    const body = req.body as Partial<ContestInfo> | undefined;
+    if (!body || typeof body !== 'object') return res.status(400).json({ error: '缺少赛事信息' });
+    if (body.id !== key) return res.status(400).json({ error: '赛事标识与内容不一致' });
+    if (typeof body.platform !== 'string' || !PLATFORMS.some((p) => p.id === body.platform)) {
+      return res.status(400).json({ error: `platform 非法: ${String(body.platform)}` });
+    }
+    if (typeof body.name !== 'string' || !body.name.trim()) return res.status(400).json({ error: '赛事名称缺失' });
+    const startMs = body.startTimeIso ? Date.parse(body.startTimeIso) : NaN;
+    if (body.startTimeIso != null && !Number.isFinite(startMs)) return res.status(400).json({ error: '开赛时间格式无效' });
+    followContest(db, DEFAULT_USER_ID, {
+      id: key,
+      platform: body.platform as PlatformId,
+      name: body.name.trim().slice(0, 300),
+      category: typeof body.category === 'string' ? body.category : '比赛',
+      startTimeIso: Number.isFinite(startMs) ? new Date(startMs).toISOString() : null,
+      durationMinutes: typeof body.durationMinutes === 'number' && Number.isFinite(body.durationMinutes) ? Math.max(0, Math.round(body.durationMinutes)) : 0,
+      phase: typeof body.phase === 'string' ? body.phase : 'UNKNOWN',
+      url: typeof body.url === 'string' && /^https?:\/\//.test(body.url) ? body.url : '',
+    });
+    res.json({ followed: true, follows: listFollows(db, DEFAULT_USER_ID) });
+  });
+
+  // DELETE /api/contests/follows/:key → 取消关注
+  r.delete('/follows/:key', (req, res) => {
+    const removed = unfollowContest(db, DEFAULT_USER_ID, req.params.key);
+    res.json({ followed: false, removed, follows: listFollows(db, DEFAULT_USER_ID) });
+  });
+
+  // GET /api/contests/follows/:key → 单场关注状态（提醒器与卡片初始化用）
+  r.get('/follows/:key', (req, res) => {
+    res.json({ followed: isFollowed(db, DEFAULT_USER_ID, req.params.key) });
+  });
 
   // GET /api/contests/participated
   // 赛后复盘「我参加的」：本地提交推导 + 平台参赛记录（落库持久化，增量拉取）。

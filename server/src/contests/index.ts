@@ -1,15 +1,17 @@
 import { PLATFORMS, type ContestInfo, type PlatformId } from '../../../shared/src/index.ts';
 import { fetchAtcoderContests } from './atcoderContests.ts';
 import { fetchCfContests } from './cfContests.ts';
+import { fetchDaimayuanContests } from './daimayuanContests.ts';
 import { fetchDashojContests } from './dashojContests.ts';
 import { fetchJisuankeContests } from './jisuankeContests.ts';
+import { fetchLeetcodeContests } from './leetcodeContests.ts';
 import { fetchLuoguContests } from './luoguContests.ts';
 import { fetchNowcoderContests } from './nowcoderContests.ts';
 import { fetchPtaContests } from './ptaContests.ts';
 import { throttledFetch } from '../net/hostThrottle.ts';
 
 /**
- * 多平台赛事聚合：Codeforces / AtCoder / 洛谷 / 牛客 / 计蒜客 / DashOJ / PTA。
+ * 多平台赛事聚合：Codeforces / AtCoder / 洛谷 / 牛客 / 计蒜客 / DashOJ / PTA / 代码源 / LeetCode。
  * 单一数据源失败只降级跳过（记入 failures），全部失败才报错。
  */
 
@@ -32,22 +34,27 @@ export interface AllContests {
   failures: Partial<Record<PlatformId, string>>;
 }
 
+/** 聚合器覆盖的平台与对应 fetcher，**顺序必须一致**（allSettled 的结果按索引回填 failures） */
+const SOURCES: ReadonlyArray<{ platform: PlatformId; fetch: (f: typeof fetch, force: boolean) => Promise<ContestInfo[]> }> = [
+  { platform: 'codeforces', fetch: fetchCfContests },
+  { platform: 'atcoder', fetch: fetchAtcoderContests },
+  { platform: 'luogu', fetch: fetchLuoguContests },
+  { platform: 'nowcoder', fetch: fetchNowcoderContests },
+  { platform: 'jisuanke', fetch: fetchJisuankeContests },
+  { platform: 'dashoj', fetch: fetchDashojContests },
+  { platform: 'pta', fetch: fetchPtaContests },
+  { platform: 'daimayuan', fetch: fetchDaimayuanContests },
+  { platform: 'leetcode', fetch: fetchLeetcodeContests },
+];
+
 export async function fetchAllContests(fetchFn: typeof fetch = throttledFetch, force = false): Promise<AllContests> {
-  const results = await Promise.allSettled([
-    fetchCfContests(fetchFn, force),
-    fetchAtcoderContests(fetchFn, force),
-    fetchLuoguContests(fetchFn, force),
-    fetchNowcoderContests(fetchFn, force),
-    fetchJisuankeContests(fetchFn, force),
-    fetchDashojContests(fetchFn, force),
-    fetchPtaContests(fetchFn, force),
-  ]);
-  const platforms: PlatformId[] = ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'jisuanke', 'dashoj', 'pta'];
+  const results = await Promise.allSettled(SOURCES.map((s) => s.fetch(fetchFn, force)));
   const contests: ContestInfo[] = [];
   const failures: AllContests['failures'] = {};
   results.forEach((r, i) => {
+    const platform = SOURCES[i]!.platform;
     if (r.status === 'fulfilled') contests.push(...r.value);
-    else failures[platforms[i]] = (r.reason as Error)?.message ?? String(r.reason);
+    else failures[platform] = (r.reason as Error)?.message ?? String(r.reason);
   });
   if (contests.length === 0) {
     throw new Error(

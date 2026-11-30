@@ -3671,6 +3671,13 @@ button.dist-row:hover {
   height: 100%;
 }
 
+/* 赛事卡右上角的 ★ 关注按钮：推到行尾，不参与平台标签/分类标签的换行 */
+.contest-follow-btn {
+  margin-left: auto;
+  margin-right: -6px;
+  margin-top: -2px;
+}
+
 .contest-card .ant-card-body {
   display: flex;
   flex-direction: column;

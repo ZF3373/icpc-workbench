@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, Col, Input, Pagination, Row, Segmented, Select, Tag, Tooltip } from 'antd'
-import { BarChartOutlined, ClockCircleOutlined, HistoryOutlined, RedoOutlined, RobotOutlined, SearchOutlined } from '@ant-design/icons'
+import { Alert, App as AntdApp, Button, Card, Col, Input, Pagination, Row, Segmented, Select, Tag, Tooltip } from 'antd'
+import { BarChartOutlined, ClockCircleOutlined, HistoryOutlined, RedoOutlined, RobotOutlined, SearchOutlined, StarFilled, StarOutlined } from '@ant-design/icons'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import PlatformTag from '../components/PlatformTag'
@@ -14,9 +14,9 @@ import { useDebounced } from '../useDebounced'
 import { fmtDateTime } from '../formatTime.ts'
 import { platformName } from '../ui'
 import {
-  contestViewParams, endedAgo, filterParticipated, fmtTimeHm, groupContestsByDay,
-  readContestView, upsolveProgress,
-  type ContestTab, type ContestView, type EvidenceFilter, type ProgressFilter,
+  contestViewParams, endedAgo, filterParticipated, followedToContestInfo, fmtTimeHm,
+  groupContestsByDay, readContestView, upsolveProgress, visibleFollows,
+  type ContestTab, type ContestView, type EvidenceFilter, type FollowedContestView, type ProgressFilter,
 } from './contestsView'
 import type { ContestInfo, ParticipatedContest } from '../types'
 import type { ContestRatingStatus, PlatformId } from '../../../shared/src/index.ts'
@@ -46,7 +46,7 @@ const RATING_STATUS_TAG: Record<ContestRatingStatus, { color: string; label: str
 const CALENDAR_PLATFORMS = [
   { value: 'codeforces', label: 'Codeforces' }, { value: 'atcoder', label: 'AtCoder' },
   { value: 'luogu', label: '洛谷' }, { value: 'nowcoder', label: '牛客' }, { value: 'jisuanke', label: '计蒜客' },
-  { value: 'dashoj', label: 'DashOJ' }, { value: 'pta', label: 'PTA' },
+  { value: 'dashoj', label: 'DashOJ' }, { value: 'pta', label: 'PTA' }, { value: 'daimayuan', label: '代码源' }, { value: 'leetcode', label: 'LeetCode' },
 ]
 const PAGE_SIZE = 18
 const PARTICIPATED_CACHE_TTL = 5 * 60_000
@@ -55,7 +55,10 @@ interface ContestsResponse {
   total?: number
   categories?: string[]
   failures: Partial<Record<PlatformId, string>>
+  /** 当前用户已关注的赛事 id 集合（卡片上标 ★） */
+  followed?: string[]
 }
+interface FollowsResponse { follows: FollowedContestView[] }
 interface ParticipatedResponse {
   contests: ParticipatedContest[]
   sourceFailures?: Partial<Record<PlatformId, string>>
@@ -91,6 +94,8 @@ function fmtFailures(failures: Partial<Record<PlatformId, string>>): string {
 }
 
 export default function Contests() {
+  // React 19 下 antd 静态 message 静默失效，必须用 App 上下文实例
+  const { message } = AntdApp.useApp()
   const nav = useNavigate()
   const [params, setParams] = useSearchParams()
   const view = readContestView(params)
@@ -108,10 +113,14 @@ export default function Contests() {
   if (debouncedQuery.trim()) calendarParams.set('q', debouncedQuery.trim())
   if (category) calendarParams.set('category', category)
   // 参赛页的筛选和分页全部在已同步的快照上完成，不触发额外的平台拉取。
-  const requestKey = tab === 'participated' ? 'participated' : `/api/contests?${calendarParams}`
+  const requestKey = tab === 'participated' || tab === 'followed' ? tab : `/api/contests?${calendarParams}`
   const [calendarState, setCalendarState] = useState<{ key: string; data: ContestsResponse } | null>(null)
   const data = calendarState?.key === requestKey && query === debouncedQuery ? calendarState.data : null
   const [participated, setParticipated] = useState<ParticipatedResponse | null>(null)
+  /** 关注列表（服务端快照；关注 / 取消后立即以服务端返回的完整列表替换，保证排序与服务端一致） */
+  const [follows, setFollows] = useState<FollowedContestView[] | null>(null)
+  /** 关注按钮在途：同一张卡片防止连点重复请求；其它卡片不阻塞 */
+  const [followBusy, setFollowBusy] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<{ key: string; message: string } | null>(null)
   const loadError = error?.key === requestKey ? error.message : null
@@ -136,6 +145,10 @@ export default function Contests() {
         if (seq !== reqSeq.current) return
         if (!cached) participatedCache = { at: Date.now(), data: result }
         setParticipated(result)
+      } else if (key === 'followed') {
+        const result = await api<FollowsResponse>('/api/contests/follows', { signal: controller.signal })
+        if (seq !== reqSeq.current) return
+        setFollows(result.follows)
       } else {
         const result = await api<ContestsResponse>(force ? `${key}&refresh=1` : key, { signal: controller.signal })
         if (seq !== reqSeq.current) return
@@ -149,6 +162,45 @@ export default function Contests() {
   }, [])
   useEffect(() => { void load(requestKey) }, [requestKey, load])
   useEffect(() => () => { ++reqSeq.current; activeRequest.current?.abort() }, [])
+
+  /**
+   * 关注 / 取消关注。乐观更新（点一下立刻变 ★），失败回滚并提示；
+   * 成功后用服务端返回的完整列表覆盖（它才是提醒器读的那份）。
+   * 日历页的卡片同步维护 calendarState.followed，刷新前各页签的 ★ 保持一致。
+   */
+  const toggleFollow = useCallback(async (contest: ContestInfo) => {
+    const key = contest.id
+    if (followBusy === key) return
+    const wasFollowed = follows?.some(f => f.contestKey === key) ?? false
+    const snapshot = follows
+    const asFollowed: FollowedContestView = {
+      contestKey: key, platform: contest.platform, name: contest.name,
+      startTimeMs: contest.startTimeIso ? Date.parse(contest.startTimeIso) : null,
+      durationMinutes: contest.durationMinutes, url: contest.url, createdAt: new Date().toISOString(),
+    }
+    setFollows(prev => {
+      const base = prev ?? []
+      return wasFollowed ? base.filter(f => f.contestKey !== key) : [...base, asFollowed]
+    })
+    setCalendarState(prev => {
+      if (!prev) return prev
+      const cur = new Set(prev.data.followed ?? [])
+      if (wasFollowed) cur.delete(key); else cur.add(key)
+      return { ...prev, data: { ...prev.data, followed: [...cur] } }
+    })
+    setFollowBusy(key)
+    try {
+      const result = wasFollowed
+        ? await api<FollowsResponse>(`/api/contests/follows/${encodeURIComponent(key)}`, { method: 'DELETE' })
+        : await api<FollowsResponse>(`/api/contests/follows/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(contest) })
+      setFollows(result.follows)
+    } catch (cause) {
+      setFollows(snapshot)
+      message.error(`关注操作失败：${(cause as Error).message}`)
+    } finally {
+      if (followBusy === key) setFollowBusy(null)
+    }
+  }, [followBusy, follows, message])
 
   const refreshing = participated?.refreshing ?? []
   useEffect(() => {
@@ -199,11 +251,21 @@ export default function Contests() {
   const page = Math.min(view.page, Math.max(1, Math.ceil(total / PAGE_SIZE)))
   const historyPage = history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
   const items = data?.contests ?? []
-  const ready = tab === 'participated' ? participated !== null : data !== null
-  const failures = tab === 'participated' ? participated?.sourceFailures ?? {} : data?.failures ?? {}
+  const ready = tab === 'participated' ? participated !== null : tab === 'followed' ? follows !== null : data !== null
+  const failures = tab === 'participated' ? participated?.sourceFailures ?? {} : tab === 'followed' ? {} : data?.failures ?? {}
   const categories = data?.categories ?? [...new Set(items.map(c => c.category))]
   const platformOptions = tab === 'participated' ? [...CALENDAR_PLATFORMS, { value: 'qoj', label: 'QOJ' }] : CALENDAR_PLATFORMS
   const reload = () => void load(requestKey, true)
+  /** 关注页签的卡片：客户端按关键词 / 平台筛选（关注列表通常很短，不必走服务端分页） */
+  const followedSet = new Set(follows?.map(f => f.contestKey) ?? [])
+  const followedItems = visibleFollows(follows ?? [])
+    .filter(f => !platform || f.platform === platform)
+    .filter(f => {
+      const terms = query.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean)
+      const text = [f.name, f.contestKey, platformName(f.platform)].join(' ').normalize('NFKC').toLocaleLowerCase()
+      return terms.every(t => text.includes(t))
+    })
+    .map(followedToContestInfo)
 
   // 单场赛时分析弹窗：每张参赛卡一个「赛事分析」按钮，一次只开一场
   const [analysisContest, setAnalysisContest] = useState<ParticipatedContest | null>(null)
@@ -211,14 +273,14 @@ export default function Contests() {
   return (
     <div className="contests-page" aria-busy={loading}>
       <PageHeader title="赛事中心" description="挑选下一场比赛，回顾参赛表现，跟进补题。" extra={
-        <Tooltip title={tab === 'participated' ? '重新同步各平台参赛记录，已有列表在更新期间保留。' : '重新获取各平台赛事日程。'}>
+        <Tooltip title={tab === 'participated' ? '重新同步各平台参赛记录，已有列表在更新期间保留。' : tab === 'followed' ? '重新读取关注列表。' : '重新获取各平台赛事日程。'}>
           <Button icon={<RedoOutlined />} loading={loading} onClick={reload}>刷新</Button>
         </Tooltip>
       } />
       <div className="contest-tabs">
         <Segmented block value={tab} onChange={value => setView({ tab: value as ContestTab, category: '' })} options={[
           { label: '即将开始', value: 'upcoming' }, { label: '进行中', value: 'running' },
-          { label: '最近结束', value: 'finished' }, { label: '我参加的', value: 'participated' },
+          { label: '最近结束', value: 'finished' }, { label: '我关注的', value: 'followed' }, { label: '我参加的', value: 'participated' },
         ]} />
       </div>
       <div className="contest-toolbar" role="search" aria-label="筛选赛事">
@@ -241,14 +303,14 @@ export default function Contests() {
           <Select aria-label="历史排序" value={sort} onChange={value => setView({ sort: value })} options={[
             { value: 'date', label: '最近参赛优先' }, { value: 'activity', label: '最近补题 / 活动优先' },
           ]} />
-        </> : <Select aria-label="比赛分类" allowClear placeholder="全部分类" value={category || undefined}
+        </> : tab !== 'followed' && <Select aria-label="比赛分类" allowClear placeholder="全部分类" value={category || undefined}
           options={[...new Set([...categories, ...(category ? [category] : [])])].map(value => ({ value, label: value }))}
           onChange={value => setView({ category: value ?? '' })} />}
         {hasFilters && <Button type="text" onClick={clearFilters}>清除筛选</Button>}
       </div>
       <div className="contest-results-bar" aria-live="polite">
-        <span>{ready ? <>共 <strong>{total}</strong> 场{hasFilters ? '符合筛选' : tab === 'participated' ? '参赛与训练记录' : '比赛'}</> : '正在加载赛事…'}</span>
-        <span>{tab === 'participated' ? '补题进度以已同步记录为准' : tab === 'upcoming' ? '按开赛时间排序 · 时间按本地时区显示' : tab === 'running' ? '即将结束的比赛优先' : '最近结束的比赛优先'}</span>
+        <span>{ready ? <>共 <strong>{tab === 'followed' ? follows?.length ?? 0 : total}</strong> 场{hasFilters ? '符合筛选' : tab === 'participated' ? '参赛与训练记录' : tab === 'followed' ? '关注的比赛（赛前提醒只对这里面的场次触发）' : '比赛'}</> : '正在加载赛事…'}</span>
+        <span>{tab === 'participated' ? '补题进度以已同步记录为准' : tab === 'followed' ? '按开赛时间排序 · 结束超过 30 天的自动移出列表' : tab === 'upcoming' ? '按开赛时间排序 · 时间按本地时区显示' : tab === 'running' ? '即将结束的比赛优先' : '最近结束的比赛优先'}</span>
       </div>
 
       {tab === 'participated' && refreshing.length > 0 && <Alert className="contest-alert" type="info" showIcon
@@ -260,6 +322,13 @@ export default function Contests() {
 
       {!ready && !loadError ? <PageSkeleton stats={false} blocks={3} blockHeight={230} />
         : !ready && loadError ? <Card><InlineError message={loadError} hint="赛事加载失败，请重试。" onRetry={reload} retrying={loading} /></Card>
+        : tab === 'followed' && (follows?.length ?? 0) === 0 ? <Card><EmptyState
+          title="还没有关注的比赛"
+          description="在「即将开始」里点卡片右上角的 ☆ 关注一场比赛；开赛前提醒只会对已关注的场次触发，不再对所有邻近比赛弹窗。"
+          actions={[
+            { label: '去挑一场比赛', type: 'primary', onClick: () => setView({ tab: 'upcoming' }) },
+            { label: '重新加载', onClick: reload },
+          ]} /></Card>
         : total === 0 ? <Card><EmptyState
           title={hasFilters ? '没有符合筛选的比赛' : tab === 'participated' ? '暂无参赛记录' : tab === 'running' ? '当前没有进行中的比赛' : tab === 'finished' ? '暂无近期比赛记录' : '暂无已排期的比赛'}
           description={platform === 'qoj'
@@ -280,14 +349,21 @@ export default function Contests() {
                  赛时/赛后切换在那里做 —— 复盘时要对比的正是同一道题的两条提交 */
               onSubmissions={() => nav(`/?contestKey=${encodeURIComponent(c.key)}`)} />
           </Col>)}</Row>
+            : tab === 'followed' ? groupContestsByDay(followedItems).map(group => <section className="contest-day-section" key={group.key}>
+              <div className="contest-day-head"><span className="contest-day-title">{group.label}</span><span className="contest-day-count">{group.items.length} 场</span></div>
+              <Row gutter={[16, 16]}>{group.items.map(c => <Col xs={24} lg={12} xl={8} key={c.id}>
+                <CalendarCard contest={c} mode={c.startTimeIso && Date.parse(c.startTimeIso) + c.durationMinutes * 60_000 <= Date.now() ? 'finished' : c.startTimeIso && Date.parse(c.startTimeIso) <= Date.now() ? 'running' : 'upcoming'}
+                  followed busy={followBusy === c.id} onToggleFollow={() => void toggleFollow(c)} />
+              </Col>)}</Row>
+            </section>)
             : tab === 'running' ? <Row gutter={[16, 16]}>{items.map(c => <Col xs={24} lg={12} xl={8} key={c.id}>
-              <CalendarCard contest={c} mode={tab} />
+              <CalendarCard contest={c} mode={tab} followed={followedSet.has(c.id)} busy={followBusy === c.id} onToggleFollow={() => void toggleFollow(c)} />
             </Col>)}</Row>
               : groupContestsByDay(items).map(group => <section className="contest-day-section" key={group.key}>
                 <div className="contest-day-head"><span className="contest-day-title">{group.label}</span><span className="contest-day-count">{group.items.length} 场</span></div>
-                <Row gutter={[16, 16]}>{group.items.map(c => <Col xs={24} lg={12} xl={8} key={c.id}><CalendarCard contest={c} mode={tab} /></Col>)}</Row>
+                <Row gutter={[16, 16]}>{group.items.map(c => <Col xs={24} lg={12} xl={8} key={c.id}><CalendarCard contest={c} mode={tab} followed={followedSet.has(c.id)} busy={followBusy === c.id} onToggleFollow={() => void toggleFollow(c)} /></Col>)}</Row>
               </section>)}
-      {ready && total > PAGE_SIZE && <div className="contest-pagination"><Pagination current={page} total={total} pageSize={PAGE_SIZE}
+      {ready && total > PAGE_SIZE && tab !== 'followed' && <div className="contest-pagination"><Pagination current={page} total={total} pageSize={PAGE_SIZE}
         showSizeChanger={false} showLessItems onChange={value => setView({ page: value })} showTotal={count => `共 ${count} 场`} /></div>}
       {analysisContest && <ContestAnalysisModal contest={analysisContest} onClose={() => setAnalysisContest(null)} />}
     </div>
@@ -335,9 +411,20 @@ function ParticipationCard({ contest: c, onReview, onAnalyze, onSubmissions }: {
   </Card>
 }
 
-function CalendarCard({ contest: c, mode }: { contest: ContestInfo; mode: Exclude<ContestTab, 'participated'> }) {
+function CalendarCard({ contest: c, mode, followed = false, busy = false, onToggleFollow }: {
+  contest: ContestInfo; mode: Exclude<ContestTab, 'participated' | 'followed'>
+  /** 已关注（实心 ★）；未传 = 该页签不显示关注按钮 */
+  followed?: boolean; busy?: boolean; onToggleFollow?: () => void
+}) {
   return <Card size="small" className="contest-card">
-    <div className="today-problem-head"><PlatformTag id={c.platform} /><Tag color={CATEGORY_COLOR[c.category] ?? 'default'}>{c.category}</Tag></div>
+    <div className="today-problem-head">
+      <PlatformTag id={c.platform} /><Tag color={CATEGORY_COLOR[c.category] ?? 'default'}>{c.category}</Tag>
+      {onToggleFollow && <Tooltip title={followed ? '取消关注（不再提醒这场比赛）' : '关注这场比赛：开赛前按设置提醒，且只在「我关注的」里显示'}>
+        <Button type="text" size="small" className="contest-follow-btn" aria-label={followed ? '取消关注' : '关注比赛'}
+          aria-pressed={followed} loading={busy} disabled={busy}
+          icon={followed ? <StarFilled style={{ color: '#faad14' }} /> : <StarOutlined />} onClick={onToggleFollow} />
+      </Tooltip>}
+    </div>
     <a className="today-problem-title" href={c.url} target="_blank" rel="noreferrer">{c.name} ↗</a>
     <div className="contest-meta"><span><ClockCircleOutlined /> {fmtDuration(c.durationMinutes)}</span><span>{mode === 'running' ? fmtStart(c.startTimeIso) : fmtTimeHm(c.startTimeIso)}</span></div>
     {c.startTimeIso && <div className={`contest-countdown${mode === 'finished' ? ' contest-countdown-dim' : ''}`}>

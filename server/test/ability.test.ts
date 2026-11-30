@@ -9,6 +9,7 @@ import { insertNormalized } from '../src/import/importService.ts';
 import { DEFAULT_USER_ID } from '../src/constants.ts';
 import {
   ABILITY_STATE_KEY,
+  WEIGHT_FLOOR,
   attemptFactor,
   calibrateStep,
   collectSolveEvidence,
@@ -16,6 +17,7 @@ import {
   computeAbilityDetail,
   contextFactor,
   estimateBreakdown,
+  inferContext,
   intentFactor,
   performanceAdjustment,
   qualityWeight,
@@ -98,10 +100,14 @@ test('recencyWeight：半衰期指数衰减', () => {
 
 test('qualityWeight：各因子相乘，WEIGHT_FLOOR 封底', () => {
   assert.equal(qualityWeight(ev(), HALF_LIFE), 1);
-  // 全部打折叠乘后触底
+  // 全部打折叠乘后：0.5(尝试)×0.55(跨度)×0.85(补题)×0.45(看题解)×时效衰减 ≈ 0.086
+  // WEIGHT_FLOOR 2026-11-30 从 0.25 降到 0.08：0.25 会让远古题与几天前的新题几乎同权
+  const heavy = qualityWeight(ev({ attempts: 10, spanMs: 30 * DAY, context: 'practice', intent: 'cant_start' }), HALF_LIFE);
+  assert.ok(heavy > 0.08 && heavy < 0.12, `叠乘后应落在自然衰减值附近，实际 ${heavy}`);
+  // 真正触底：再叠 3 个半衰期的题龄，自然值 ≈ 0.011 → 封底 0.08
   assert.equal(
-    qualityWeight(ev({ attempts: 10, spanMs: 30 * DAY, context: 'practice', intent: 'cant_start' }), HALF_LIFE),
-    0.25,
+    qualityWeight(ev({ attempts: 10, spanMs: 30 * DAY, context: 'practice', intent: 'cant_start', ageMs: 3 * HALF_LIFE }), HALF_LIFE),
+    WEIGHT_FLOOR,
   );
 });
 
@@ -148,14 +154,18 @@ test('performanceAdjustment：同段尝试 <8 次不校准，±150 封顶', () =
   assert.equal(performanceAdjustment(40, 30), 150); // r=0.75
 });
 
-test('calibrateStep：升慢（+80 封顶）降快（−150 封顶），无新证据原地不动', () => {
+test('calibrateStep：升慢（+80 封顶、大差距更渐进）降快（−150 封顶），无新证据原地不动', () => {
   // 返回值是未取整的校准状态；发布值由 computeAbilityDetail 再 round 到百
   assert.equal(calibrateStep(1400, 1800, 0), 1400);
-  assert.equal(calibrateStep(1400, 1800, 6), 1480);
-  assert.equal(calibrateStep(1400, 1800, 3), 1480); // 因子后仍触 +80 顶
-  assert.equal(calibrateStep(1400, 1440, 3), 1420); // 小 gap 时因子生效（半程）
+  assert.equal(calibrateStep(1400, 1800, 6), 1480); // 6 条满额：400×1×(300/400)=300 → 封顶 +80
+  assert.equal(calibrateStep(1400, 1800, 3), 1480); // 3 条：400×0.5×0.75=150 → 封顶 +80
+  assert.equal(calibrateStep(1400, 1800, 1), 1450); // 1 条：400×(1/6)×0.75=50（原实现 400/6=67，差距大时更渐进）
+  assert.equal(calibrateStep(1400, 1440, 3), 1420); // 小 gap（≤300）不打折：40×0.5=20
   assert.equal(calibrateStep(1400, 1440, 6), 1440); // 满额因子，未触顶
-  assert.equal(calibrateStep(1400, 1000, 6), 1250);
+  assert.equal(calibrateStep(1400, 1700, 1), 1450); // gap=300 恰好不打折：300/6=50
+  assert.equal(calibrateStep(1400, 2000, 1), 1450); // gap=600：600×(1/6)×0.5=50，与 gap=300 相同
+  assert.equal(calibrateStep(1400, 2000, 6), 1480); // 6 条满额：600×0.5=300 → 封顶 +80
+  assert.equal(calibrateStep(1400, 1000, 6), 1250); // 降向不归一：−400 → 封底 −150
   assert.equal(calibrateStep(1400, 1410, 6), 1410); // 小步也允许移动，不会卡死
   assert.equal(calibrateStep(3400, 3600, 12), 3480); // 步长封顶（发布时 round 到 3500）
   assert.equal(calibrateStep(900, 600, 12), 800); // clamp 下限
@@ -606,4 +616,92 @@ test('computeAbilityDetail：新同步的 rating 场次算新证据，旧状态�
   const third = computeAbilityDetail(db, DEFAULT_USER_ID, 60, NOW);
   assert.equal(third.level, 1300); // 无新证据不漂移
   assert.equal(third.detail.newEvidence, 0);
+});
+
+// ---------- 2026-11-30：语境推断 / 回退标记 / 证据明细 ----------
+
+/** 官方赛程时间窗（official_window = 1）的参赛记录：collectSolveEvidence 据此推断赛时 */
+function seedWindow(db: Db, platform: string, contestId: string, startMs: number, endMs: number, official = true): void {
+  db.prepare(
+    `INSERT INTO participated_contests
+       (user_id, platform, account, contest_id, name, url, start_ms, end_ms, official_window, fetched_at)
+     VALUES (?, ?, 'acc', ?, ?, '', ?, ?, ?, ?)`,
+  ).run(DEFAULT_USER_ID, platform, contestId, `${platform} ${contestId}`, startMs, endMs, official ? 1 : 0, NOW.toISOString());
+}
+
+test('inferContext：窗口内=赛时；该平台有窗口但 AC 在窗口外=练习；平台无窗口=未知（不乱降权）', () => {
+  const windows = [
+    { platform: 'atcoder', startMs: 1000, endMs: 2000 },
+    { platform: 'nowcoder', startMs: 5000, endMs: 6000 },
+  ];
+  assert.equal(inferContext(1500, 'atcoder', windows), 'contest');
+  assert.equal(inferContext(1000, 'atcoder', windows), 'contest', '边界含起点');
+  assert.equal(inferContext(2000, 'atcoder', windows), 'contest', '边界含终点');
+  assert.equal(inferContext(2500, 'atcoder', windows), 'practice', '平台有窗口、AC 在窗口外 → 补题/练习');
+  assert.equal(inferContext(1500, 'luogu', windows), null, '平台没有任何窗口 → 语境未知');
+  assert.equal(inferContext(5500, 'atcoder', windows), 'practice', '别的平台的窗口不算');
+});
+
+test('collectSolveEvidence：平台不下发 context 时按官方时间窗推断；非官方窗口不参与推断', () => {
+  const db = createDb(':memory:');
+  // AtCoder 不下发 context：三道题分别落在「窗口内 / 窗口外 / 非官方窗口内」
+  const inWin = Date.parse('2026-09-20T10:30:00.000Z');
+  const outWin = Date.parse('2026-09-18T10:30:00.000Z');
+  seed(db, { key: 'at-in', difficulty: 1400, at: new Date(inWin).toISOString() });
+  seed(db, { key: 'at-out', difficulty: 1400, at: new Date(outWin).toISOString() });
+  seed(db, { key: 'at-unofficial', difficulty: 1400, at: new Date(Date.parse('2026-09-15T10:30:00.000Z')).toISOString() });
+  db.prepare("UPDATE problems SET platform = 'atcoder' WHERE problem_key LIKE 'at-%'").run();
+  seedWindow(db, 'atcoder', 'abc400', Date.parse('2026-09-20T10:00:00.000Z'), Date.parse('2026-09-20T11:40:00.000Z'));
+  // 非官方窗口（rating 结算时间反推）：不该把这道题判成赛时
+  seedWindow(db, 'atcoder', 'abc399', Date.parse('2026-09-15T10:00:00.000Z'), Date.parse('2026-09-15T11:40:00.000Z'), false);
+
+  const evs = collectSolveEvidence(db, DEFAULT_USER_ID, 60, NOW);
+  const byKey = new Map(evs.map((e) => [e.problemId, e] as const));
+  const ctx = (k: string) => byKey.get((db.prepare('SELECT id FROM problems WHERE problem_key = ?').get(k) as { id: number }).id)!.context;
+  assert.equal(ctx('at-in'), 'contest');
+  assert.equal(ctx('at-out'), 'practice');
+  assert.equal(ctx('at-unofficial'), 'practice', '非官方窗口不算赛时，仍是窗口外 → 练习');
+});
+
+test('collectSolveEvidence：平台完全没同步参赛记录时 context 保持 null（不被系统性降权）', () => {
+  const db = createDb(':memory:');
+  seed(db, { key: 'lg-1', difficulty: 1400, at: daysAgo(1) });
+  db.prepare("UPDATE problems SET platform = 'luogu' WHERE problem_key = 'lg-1'").run();
+  const [e] = collectSolveEvidence(db, DEFAULT_USER_ID, 60, NOW);
+  assert.equal(e!.context, null);
+  assert.equal(contextFactor(e!.context), 1);
+});
+
+test('estimateBreakdown：窗口内证据不足回退时，samples 透出窗口内条数并标 fallback，不再冒充全历史', () => {
+  const db = createDb(':memory:');
+  // 只有 3 道题在 60 天内（< MIN_SAMPLES=5），另有 6 道在半年前
+  for (let i = 0; i < 3; i += 1) seed(db, { key: `recent-${i}`, difficulty: 1500, at: daysAgo(1) });
+  for (let i = 0; i < 6; i += 1) seed(db, { key: `old-${i}`, difficulty: 1200, at: daysAgo(200) });
+  const d = estimateBreakdown(db, DEFAULT_USER_ID, 60, NOW);
+  assert.equal(d.fallback, true);
+  assert.equal(d.samples, 3, '窗口内实际条数');
+  assert.equal(d.samplesAllTime, 9, '回退路径用的全历史条数单独给');
+  assert.equal(d.performanceAdj, 0, '回退不做通过率校准');
+  // 全历史中位数 1200（9 道里第 5 道）
+  assert.equal(d.solveTarget, 1200);
+  assert.equal(d.base, 1200);
+  // 语境：没有参赛记录 → 全部未知
+  assert.equal(d.contestSolves, 0);
+  assert.equal(d.practiceSolves, 0);
+  assert.equal(d.unknownContextSolves, 9);
+});
+
+test('estimateBreakdown：正常路径透出语境分布，赛时/练习/未知分开计数', () => {
+  const db = createDb(':memory:');
+  seedCleanDay(db);
+  // 把其中 2 道标成 practice（平台下发），2 道标成 contest；其余保持 null
+  db.prepare("UPDATE submissions SET context = 'practice' WHERE problem_id IN (SELECT id FROM problems WHERE problem_key LIKE 'c14%1' OR problem_key LIKE 'c14%3')").run();
+  db.prepare("UPDATE submissions SET context = 'contest' WHERE problem_id IN (SELECT id FROM problems WHERE problem_key LIKE 'c14%2' OR problem_key LIKE 'c14%4')").run();
+  const d = estimateBreakdown(db, DEFAULT_USER_ID, 60, NOW);
+  assert.equal(d.fallback, false);
+  assert.equal(d.samplesAllTime, d.samples);
+  assert.equal(d.contestSolves, 2);
+  assert.equal(d.practiceSolves, 2);
+  assert.equal(d.unknownContextSolves, d.samples - 4);
+  assert.equal(d.contestSolves + d.practiceSolves + d.unknownContextSolves, d.samples);
 });
