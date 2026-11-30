@@ -52,8 +52,8 @@ test('shumeng bank: 无游标 = 全量扫描，题号用 pid、链接用 /p/{pid
   assert.equal(r.problems[0].problemKey, 'THU0001');
   assert.equal(r.problems[0].url, 'https://oj.shumeng.tech/p/THU0001');
   assert.deepEqual(r.problems[0].tags, ['清华机试']);
-  // 1-10 档 → CF rating（难度 3 → 1000）
-  assert.equal(r.problems[0].difficulty, 1000);
+  // 1-10 手工档位 → CF rating（曙梦单独校准：难度 3 → 1400）
+  assert.equal(r.problems[0].difficulty, 1400);
   assert.equal(r.problems[0].nativeDifficulty, '3');
   assert.equal(r.problems[0].difficultyScale, 'hydro-1-10');
 });

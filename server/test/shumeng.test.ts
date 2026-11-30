@@ -348,10 +348,10 @@ test('shumeng: 题单链接识别出平台与语义题号', () => {
   assert.equal(rows[0].url, 'https://oj.shumeng.tech/p/thu1001');
 });
 
-test('shumeng: 难度沿用 Hydro 1-10 映射', () => {
+test('shumeng: 难度按站内手工档位单独校准（不复用代码源线性表）', () => {
   assert.equal(toCfRating('shumeng', 1), 800);
-  assert.equal(toCfRating('shumeng', 5), 1400);
-  assert.equal(toCfRating('shumeng', 10), 2400);
+  assert.equal(toCfRating('shumeng', 5), 1900);
+  assert.equal(toCfRating('shumeng', 10), 2900);
   assert.equal(toCfRating('shumeng', 0), null);
   assert.equal(toCfRating('shumeng', 11), null);
 });

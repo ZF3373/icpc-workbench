@@ -787,7 +787,20 @@ const MISC_NOISE_TAGS = new Set([
   'O2优化', 'Special Judge', 'SPJ', '提交答案', '提答', '模板题', '入门',
   // 洛谷/牛客入门练习场的进度分类（「通关/语言」栏目），非算法能力维度
   '过关题目', '语言题',
+  // 曙梦 OJ 的题源 / 题单 / 课程章节标签（2026-11-30 全量 450 题校准）。
+  // 这些词不表达算法能力：CSP/CCSP 是赛事，清华推研机试/考研/推免是招考来源，
+  // DSA 补充练习/机试精选练习是题单，环境测试/系统测试是站点自测题，
+  // 其他/算法基础/客观题/特殊题目/工程应用是站点分类或题型。
+  // 题号前缀（CSP… / CCSP… / THU… / DSA…）仍保留在 problem_key 里，来源筛选不依赖 tags。
+  'CSP', 'CCSP', '清华推研机试', '考研', '考研调剂', '校内推免', '校外推免',
+  'DSA 补充练习', '机试精选练习', '环境测试', '系统测试',
+  '其他', '算法基础', '客观题', '特殊题目', '工程应用',
 ]);
+
+/** 课程章节标签（如「第 05 章 二叉树」「第 11 章 图应用」）：DSA 题单的章节定位，非算法标签 */
+function isChapterTag(tag: string): boolean {
+  return /^第\s*\d+\s*章/.test(tag);
+}
 
 /** 纯年份（如 1998 / 2026）：题目来源年份 */
 function isYearTag(tag: string): boolean {
@@ -806,6 +819,7 @@ export function isNoiseTag(tag: string): boolean {
   if (t.startsWith(CF_NOISE_PREFIX)) return true;
   if (isYearTag(t)) return true;
   if (isContestSourceTag(t)) return true;
+  if (isChapterTag(t)) return true;
   if (CONTEST_SOURCE_EXACT_TAGS.has(t)) return true;
   if (REGION_TAGS.has(t)) return true;
   if (MISC_NOISE_TAGS.has(t)) return true;

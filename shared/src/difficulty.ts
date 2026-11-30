@@ -198,6 +198,38 @@ export const HYDRO_LEVEL_TO_RATING: Readonly<Record<number, number>> = {
   6: 1600, 7: 1800, 8: 2000, 9: 2200, 10: 2400,
 };
 
+/**
+ * 曙梦 OJ（oj.shumeng.tech）1-10 手工档位 → CF rating。
+ *
+ * **不能沿用 `HYDRO_LEVEL_TO_RATING`**：曙梦的 `difficulty` 是站长按题单手工标注，
+ * 不是 Hydro 的 `difficultyAlgorithm`（2026-11-30 全量 450 题实测：站点值与本地
+ * 按 nSubmit/nAccept 复算仅 27 题一致，6.0%）。共用线性表会把高段系统性压低：
+ * 旧表 10 档 = 2400，而该档实际是 CCSP 压轴 / CSP E / Open Problem 级题目。
+ *
+ * 档位锚定依据（2026-11-30 抓取的 450 题样本，按档位代表题与题源层级归纳；
+ * 单档是**中位数近似**，量化误差约 ±200–300，不用于逐题精确评级）：
+ *
+ * | 档 | 代表题（节选） | 题源层级 | CF 近似 |
+ * | --- | --- | --- | --- |
+ * | 1 | A+B、CSP T1/T2 模拟 | 入门 | 800 |
+ * | 2 | CSP T2/T3、简单 BFS/DP、DSA 基础 | 普及− | 1100 |
+ * | 3 | CSP T3、单调栈 / 最短路 / 树形 DP | 普及 | 1400 |
+ * | 4 | CSP T3/T4、高斯消元 / 树链剖分 / 线段树 | 普及+/提高− | 1600 |
+ * | 5 | CSP T4/T5、网络流 / 状压 / 复杂 DP | 提高 | 1900 |
+ * | 6 | CSP T5、费用流 / 线段树 / FFT | 提高+ | 2100 |
+ * | 7 | CSP T5+、FFT/NTT / LCT / 最大流 | 提高+/省选− | 2300 |
+ * | 8 | 虚树 / 斜率优化 / 动态 DP / 动态树 | 省选 | 2500 |
+ * | 9 | CCSP 难题 / CSP E | 省选/NOI− | 2700 |
+ * | 10 | CCSP 压轴 / Open Problem | NOI/NOI+ | 2900 |
+ *
+ * 原生档位仍按 `hydro-1-10` 落库（域与 Hydro 相同），平台差异只在本表体现；
+ * 日后站点调整档位含义时只改这一张表。
+ */
+export const SHUMENG_LEVEL_TO_RATING: Readonly<Record<number, number>> = {
+  1: 800, 2: 1100, 3: 1400, 4: 1600, 5: 1900,
+  6: 2100, 7: 2300, 8: 2500, 9: 2700, 10: 2900,
+};
+
 /** 牛客难度分（平台自评、与 CF 同量纲；实测 200–3700，新题可能为空） */
 export function nowcoderScoreToRating(raw: number): number | null {
   if (!Number.isFinite(raw) || raw <= 0) return null;
@@ -371,14 +403,25 @@ export function parseNativeDifficulty(platform: PlatformId, raw: unknown): Diffi
         native: nativeText,
       };
     }
-    // DashOJ / 曙梦 OJ 与代码源同为 Hydro 系、共用 1-10 难度域与映射表（见 HYDRO_LEVEL_TO_RATING）
-    case 'dashoj':
-    case 'shumeng': {
+    // DashOJ 与代码源同为 Hydro 系，沿用 HYDRO_LEVEL_TO_RATING；
+    // 曙梦虽是 Hydro 域，但 difficulty 是站长手工档位，单独走 SHUMENG_LEVEL_TO_RATING
+    case 'dashoj': {
       const n = toNumber(raw);
       if (n === null || n <= 0 || n > 10) return { rating: null, label: null, scale: 'hydro-1-10', native: nativeText };
       const level = Math.round(n);
       return {
         rating: HYDRO_LEVEL_TO_RATING[level] ?? null,
+        label: `${level}/10`,
+        scale: 'hydro-1-10',
+        native: nativeText,
+      };
+    }
+    case 'shumeng': {
+      const n = toNumber(raw);
+      if (n === null || n <= 0 || n > 10) return { rating: null, label: null, scale: 'hydro-1-10', native: nativeText };
+      const level = Math.round(n);
+      return {
+        rating: SHUMENG_LEVEL_TO_RATING[level] ?? null,
         label: `${level}/10`,
         scale: 'hydro-1-10',
         native: nativeText,

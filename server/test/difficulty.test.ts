@@ -117,6 +117,26 @@ test('difficulty: 力扣三档、代码源 1-10、CF 原值、QOJ 恒空', () =>
   assert.equal(parseNativeDifficulty('qoj', 1234).scale, 'none');
 });
 
+test('difficulty: 曙梦 1-10 手工档位单独校准，高段不再压到 2400', () => {
+  // 证据：2026-11-30 全量 450 题。曙梦 difficulty 是站长手工档位，与 Hydro
+  // difficultyAlgorithm 仅 27/450（6.0%）一致，因此不能沿用代码源那张线性表。
+  const expected = [800, 1100, 1400, 1600, 1900, 2100, 2300, 2500, 2700, 2900];
+  expected.forEach((rating, i) => {
+    assert.equal(toCfRating('shumeng', i + 1), rating, `曙梦档位 ${i + 1}`);
+    assert.equal(parseNativeDifficulty('shumeng', i + 1).scale, 'hydro-1-10');
+  });
+  // 严格单调，且与代码源/DashOJ 解耦：同一档位不再同值
+  const ys = expected;
+  for (let i = 1; i < ys.length; i += 1) assert.ok(ys[i]! > ys[i - 1]!, `档位 ${i + 1} 必须高于 ${i}`);
+  assert.equal(toCfRating('daimayuan', 10), 2400);
+  assert.equal(toCfRating('dashoj', 10), 2400);
+  assert.equal(toCfRating('shumeng', 10), 2900);
+  // 越界/0 仍按未知处理，不钳位
+  assert.equal(toCfRating('shumeng', 0), null);
+  assert.equal(toCfRating('shumeng', 11), null);
+  assert.equal(toCfRating('shumeng', '3'), 1400); // 数字字符串与其余 Hydro 分支同口径
+});
+
 test('difficulty: difficultyFields 同时产出映射值与原生原文', () => {
   assert.deepEqual(difficultyFields('luogu', 4), {
     difficulty: 1800,
