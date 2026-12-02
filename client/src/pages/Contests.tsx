@@ -121,6 +121,8 @@ export default function Contests() {
   const [follows, setFollows] = useState<FollowedContestView[] | null>(null)
   /** 关注按钮在途：同一张卡片防止连点重复请求；其它卡片不阻塞 */
   const [followBusy, setFollowBusy] = useState<string | null>(null)
+  /** 在途 key 的同步镜像：toggleFollow 的守卫与收尾都读它，不受闭包旧值影响 */
+  const followBusyRef = useRef<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<{ key: string; message: string } | null>(null)
   const loadError = error?.key === requestKey ? error.message : null
@@ -167,10 +169,14 @@ export default function Contests() {
    * 关注 / 取消关注。乐观更新（点一下立刻变 ★），失败回滚并提示；
    * 成功后用服务端返回的完整列表覆盖（它才是提醒器读的那份）。
    * 日历页的卡片同步维护 calendarState.followed，刷新前各页签的 ★ 保持一致。
+   *
+   * 在途判定必须走 ref：原先 finally 里比对的是闭包捕获的 followBusy（发起请求前恒为 null），
+   * `setFollowBusy(null)` 永远不执行，按钮就会一直转圈（2026-12-02 用户反馈）。
    */
   const toggleFollow = useCallback(async (contest: ContestInfo) => {
     const key = contest.id
-    if (followBusy === key) return
+    if (followBusyRef.current === key) return
+    followBusyRef.current = key
     const wasFollowed = follows?.some(f => f.contestKey === key) ?? false
     const snapshot = follows
     const asFollowed: FollowedContestView = {
@@ -198,9 +204,13 @@ export default function Contests() {
       setFollows(snapshot)
       message.error(`关注操作失败：${(cause as Error).message}`)
     } finally {
-      if (followBusy === key) setFollowBusy(null)
+      // 收尾同样比对 ref（本次发起时写入的 key），而不是闭包里的旧 state
+      if (followBusyRef.current === key) {
+        followBusyRef.current = null
+        setFollowBusy(null)
+      }
     }
-  }, [followBusy, follows, message])
+  }, [follows, message])
 
   const refreshing = participated?.refreshing ?? []
   useEffect(() => {
