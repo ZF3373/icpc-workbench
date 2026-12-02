@@ -257,9 +257,6 @@ export default function Contests() {
   }, [tab, query, debouncedQuery, data?.total, view.page, setParams])
 
   const history = filterParticipated(participated?.contests ?? [], view)
-  const total = tab === 'participated' ? history.length : data?.total ?? data?.contests.length ?? 0
-  const page = Math.min(view.page, Math.max(1, Math.ceil(total / PAGE_SIZE)))
-  const historyPage = history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
   const items = data?.contests ?? []
   const ready = tab === 'participated' ? participated !== null : tab === 'followed' ? follows !== null : data !== null
   const failures = tab === 'participated' ? participated?.sourceFailures ?? {} : tab === 'followed' ? {} : data?.failures ?? {}
@@ -276,6 +273,16 @@ export default function Contests() {
       return terms.every(t => text.includes(t))
     })
     .map(followedToContestInfo)
+
+  /**
+   * 各页签的条目总数。关注页签必须按筛选后的 followedItems 算：
+   * 它不走服务端分页，`data` 在该页签恒为 null，原先落到 `data?.total ?? 0` 就是 0，
+   * 渲染分支随即命中「total === 0」的空状态——follows 里有数据也显示「暂无已排期的比赛」，
+   * 看起来就像关注后列表不更新（2026-12-02 用户反馈）。
+   */
+  const total = tab === 'participated' ? history.length : tab === 'followed' ? followedItems.length : data?.total ?? data?.contests.length ?? 0
+  const page = Math.min(view.page, Math.max(1, Math.ceil(total / PAGE_SIZE)))
+  const historyPage = history.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
   // 单场赛时分析弹窗：每张参赛卡一个「赛事分析」按钮，一次只开一场
   const [analysisContest, setAnalysisContest] = useState<ParticipatedContest | null>(null)
