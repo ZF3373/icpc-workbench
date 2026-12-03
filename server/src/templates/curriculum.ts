@@ -51,8 +51,14 @@ import type { PlatformId } from '../../../shared/src/index.ts';
  *
  * 2026-12「一讲一题」重构（用户反馈）：分治 / 倍增 / 双指针 / 贪心 / 二分答案 / 根号分治 / CDQ 分治
  * 这类「一堆算法共用的思想」当一讲太空，学完也不知道到底对应哪道题。于是把 13 个思想型模板位
- * 拆成具体经典问题（现 199 讲），一讲只锚定一个题：原 id 留给最具代表性的那一讲（已有学习进度不丢），
+ * 拆成具体问题（现 200 讲），一讲只锚定一个点：原 id 留给最具代表性的那一讲（已有学习进度不丢），
  * 其余拆分项用新 id；taxonomy.json 同步新增对应知识点 code，保持「挂课程的 code 数 = 模板总数」。
+ *
+ * 命名口径（第二轮反馈）：课程名必须是「经典算法 / 经典问题类」这一级，能直接照着搜到做法——
+ * 「归并排序」「快速排序」「平面最近点对」「区间调度」「滑动窗口：和不超 k 的最长区间」都合格；
+ * OJ 原题名（「跑路」「逛画展」「砍树」「国旗计划」）不合格，它们只作为 examples 里的例题出现。
+ * 因此「手写归并排序与快速排序」拆成 intro-sort-advanced（归并）+ intro-quick-sort（快排）两讲，
+ * 其余被拆出来的讲也统一改成「算法/问题类名（要点）」的写法，题名留在例题里。
  */
 
 export interface TemplateExample {
@@ -149,18 +155,30 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'intro-sort-advanced',
-        name: '手写归并排序与快速排序',
+        name: '归并排序（稳定合并与临时数组）',
         legacyName: '高效排序与逆序对',
         difficulty: 2,
-        tags: ['排序', '归并', '快速排序'],
-        outline: '归并的合并过程与快排的划分过程各自手写一遍（考场仍用 sort）：归并要会写稳定的合并与临时数组，快排要会随机基准避免有序数据退化；线性时间的桶/基数排序只在值域小或需要 O(n) 时登场。',
+        tags: ['排序', '归并'],
+        outline: '手写一遍 merge 过程（考场仍用 sort）：先递归排好左右半段，再用临时数组双指针合并，相等时取左边才能稳定；区间写成左闭右开，临时数组开在函数外，用完 memcpy 回去。归并的副产品是逆序对计数（见「逆序对（归并计数）」）。',
         examples: [
         cf('2248/B', 'Merge to Match'),
+        lg('P1309', '[NOIP 2011 普及组] 瑞士轮'),
+      ],
+      },
+      {
+        id: 'intro-quick-sort',
+        name: '快速排序（划分与随机基准）',
+        difficulty: 2,
+        tags: ['排序', '快速排序'],
+        outline: '手写一遍 partition：以基准把区间切成「≤ 基准 / ≥ 基准」两段再递归，用随机基准或三数取中避免有序数据退化成 O(n²)；会写三路划分（< = >）处理大量重复值，并知道快排的划分可以直接拿来求第 k 小（O(n) 期望）。',
+        examples: [
+        lg('P1177', '【模板】排序'),
+        lg('P1923', '【深基9.例4】求第 k 小的数'),
       ],
       },
       {
         id: 'intro-simulation',
-        name: '玩具谜题（环形与朝向模拟）',
+        name: '环形结构模拟（朝向与回绕）',
         legacyName: '模拟与实现',
         difficulty: 1,
         tags: ['模拟', '环形', '实现'],
@@ -172,7 +190,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'intro-cantor-table',
-        name: 'Cantor 表（蛇形编号定位）',
+        name: '蛇形三角编号（Cantor 表型）',
         difficulty: 1,
         tags: ['模拟', '找规律', '实现'],
         outline: '按斜线分层编号，给 n 求第 n 项在第几层第几个：先用 k(k+1)/2 定层号，再按层号奇偶决定从左上往右下还是反过来数，最后换成分子/分母；下标平移写错一位就会串行。',
@@ -231,7 +249,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'intro-brute-force',
-        name: '三连击（全排列枚举）',
+        name: '全排列枚举（next_permutation）',
         legacyName: '枚举与剪枝',
         difficulty: 2,
         tags: ['枚举', '全排列', '剪枝'],
@@ -243,7 +261,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'intro-subset-enum',
-        name: '选数（子集枚举 + 素性判定）',
+        name: '子集枚举（位掩码）与素性判定',
         difficulty: 2,
         tags: ['枚举', '子集', '剪枝'],
         outline: 'n ≤ 20 时用位掩码从 1 枚举到 (1<<n)-1（遍历子集写 s=(s-1)&m），取恰好选 k 个的和再判素；先判「已选够 / 剩余不够」再递归，搜索树能砍掉一大半。',
@@ -287,7 +305,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-two-pointers',
-        name: 'Books（和不超 k 的最长区间）',
+        name: '滑动窗口：和不超 k 的最长区间',
         legacyName: '双指针（滑动窗口）',
         difficulty: 2,
         tags: ['双指针', '滑动窗口'],
@@ -298,7 +316,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-window-color',
-        name: '逛画展（覆盖所有画家的最短窗口）',
+        name: '滑动窗口：覆盖全部类型的最短区间',
         difficulty: 2,
         tags: ['双指针', '滑动窗口', '计数'],
         outline: '窗口里维护每种画家的画数 cnt 与「已覆盖种类数」，覆盖满后逐步右移左端点尽量缩短；cnt 减到 0 时覆盖种类数要同步减，这是撤销唯一的坑。',
@@ -308,7 +326,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-window-replace',
-        name: 'Vasya and String（至多改 k 次的最长同色段）',
+        name: '滑动窗口：至多改 k 次的最长同色段',
         difficulty: 2,
         tags: ['双指针', '滑动窗口'],
         outline: '分别以 a、以 b 为目标字符各扫一遍：窗口内「非目标字符数」超过 k 就收缩左端点，答案取最大窗口长；只跑一类字符会漏掉另一半最优解。',
@@ -347,7 +365,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-greedy',
-        name: '线段覆盖（最多不相交区间）',
+        name: '区间调度（最多不相交区间）',
         legacyName: '贪心（区间调度）',
         difficulty: 2,
         tags: ['贪心', '区间'],
@@ -360,7 +378,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-greedy-water',
-        name: '排队接水（短作业优先）',
+        name: '短作业优先（最小平均等待）',
         difficulty: 2,
         tags: ['贪心', '排序'],
         outline: '按接水时间升序排队，总等待时间 = Σ 每人的时间 × 后面还有几人；排序后一遍前缀和出答案，同时输出排队顺序。',
@@ -370,7 +388,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-greedy-milk',
-        name: '混合牛奶（按单价采购）',
+        name: '按单价采购（部分背包贪心）',
         difficulty: 2,
         tags: ['贪心', '排序'],
         outline: '单价升序尽量买满，不够再推下一家，最后一家的量按剩余需求截断；「能全拿就全拿、拿不完就取剩余」是所有凑量贪心的通用骨架。',
@@ -380,7 +398,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-greedy-road',
-        name: '铺设道路（相邻差分的贪心下界）',
+        name: '相邻差分的贪心下界',
         difficulty: 3,
         tags: ['贪心', '差分'],
         outline: '答案 = Σ max(0, a[i] - a[i-1])：每天的路面高度看成柱状图，新冒出来的每一层都必须在某天单独开工，任意两天的落差就是不可省的次数。',
@@ -391,7 +409,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-regret-greedy',
-        name: '工作安排（反悔贪心选任务）',
+        name: '反悔贪心（带截止的任务选择）',
         legacyName: '反悔贪心',
         difficulty: 3,
         tags: ['反悔贪心', '堆', '排序'],
@@ -403,7 +421,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-binary-answer',
-        name: '砍树（最大化砍伐高度）',
+        name: '二分答案：最大化可行值',
         legacyName: '二分答案',
         difficulty: 2,
         tags: ['二分答案', '贪心'],
@@ -417,7 +435,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-jump-stones',
-        name: '跳石头（最小化最大间隔）',
+        name: '二分答案：最小化最大代价',
         difficulty: 3,
         tags: ['二分答案', '贪心'],
         outline: '二分最短跳跃距离 d：从起点出发贪心扫，落点间距小于 d 就搬走这块石头并计数，搬走数 ≤ m 则 d 可行；终点石头不能搬。',
@@ -427,7 +445,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-orgrimmar',
-        name: '通往奥格瑞玛（二分答案 + 最短路）',
+        name: '二分答案 + 最短路',
         difficulty: 3,
         tags: ['二分答案', '最短路', 'Dijkstra'],
         outline: '二分血量上限，把点权不超过上限的城市放进图跑 Dijkstra，看能否在蓝量耗尽前到终点——判定本身是一次最短路，二分只是套在外面。',
@@ -451,7 +469,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-doubling',
-        name: '跑路（2^k 步可达预处理）',
+        name: '倍增预处理（2^k 步转移）',
         legacyName: '倍增',
         difficulty: 3,
         tags: ['倍增', 'Floyd', '最短路'],
@@ -462,7 +480,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-flag-plan',
-        name: '国旗计划（倍增跳跃做区间覆盖）',
+        name: '倍增跳跃（环形区间覆盖）',
         difficulty: 4,
         tags: ['倍增', '贪心', '区间覆盖'],
         outline: '断环成链后，从每个区间出发「下一步能接到的最远右端」是唯一贪心选择；预处理 nxt[k][i] 表示跳 2^k 步落点，再对每个起点倍增跳到覆盖满一圈。',
@@ -472,7 +490,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-epidemic-control',
-        name: '疫情控制（二分 + 树上倍增 + 贪心）',
+        name: '树上倍增 + 二分 + 贪心',
         difficulty: 4,
         tags: ['倍增', '二分答案', '贪心', '树上算法'],
         outline: '二分时间 T：先让每支军队在 T 内尽量往上跳，再按「能否跨过根去补别的子树」分类，剩下的空子树用能腾出手的军队贪心匹配——三块任何一块想错都过不了。',
@@ -483,7 +501,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-divide-conquer',
-        name: '逆序对（归并分治）',
+        name: '逆序对（归并计数）',
         legacyName: '分治',
         difficulty: 3,
         tags: ['分治', '归并排序', '逆序对'],
@@ -506,7 +524,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'basic-carpet-cover',
-        name: '地毯填补（棋盘覆盖的分治构造）',
+        name: '棋盘覆盖（分治构造）',
         difficulty: 3,
         tags: ['分治', '构造'],
         outline: '2^k × 2^k 棋盘挖掉一格，切成四块 2^(k-1)：有空洞的那块递归，另外三块在中心各贴一块 L 形地毯「造」出空洞再递归，递归到 1×1 结束。',
@@ -565,7 +583,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'search-memo',
-        name: '滑雪（二维最长下降路径）',
+        name: '记忆化搜索（网格最长下降路径）',
         legacyName: '记忆化搜索',
         difficulty: 3,
         tags: ['记忆化搜索', 'DFS', '动态规划'],
@@ -576,7 +594,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'search-memo-function',
-        name: 'Function（递归定义直接缓存）',
+        name: '记忆化搜索（递归定义直接缓存）',
         difficulty: 2,
         tags: ['记忆化搜索', '递归'],
         outline: '题目直接给了分段递归式，照抄成 dfs 并开三维数组缓存即可；注意 a/b/c 可能为负要平移下标，三个 ≤0 分支就是出口。',
@@ -872,7 +890,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'ds-sqrt-split',
-        name: '哈希冲突（按模数分块预处理）',
+        name: '根号分治（按模数预处理）',
         legacyName: '根号分治',
         difficulty: 4,
         tags: ['根号分治', '预处理'],
@@ -883,7 +901,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'ds-array-queries',
-        name: 'Array Queries（按步长分治）',
+        name: '根号分治（按步长跳转）',
         difficulty: 4,
         tags: ['根号分治', '动态规划'],
         outline: 'f[p][k] 表示从 p 出发每次跳 k 步的跳数：k > √n 直接模拟（步数很少），k ≤ √n 预处理整张表，O(n√n) 预处理 + O(1) 询问。',
@@ -993,7 +1011,7 @@ export const CURRICULUM: TemplateCategory[] = [
     templates: [
       {
         id: 'dp-state-design',
-        name: '数字三角形（路径最大和）',
+        name: '数字三角形（线性 DP 入门）',
         legacyName: 'DP 状态设计与转移（入门）',
         difficulty: 2,
         tags: ['动态规划', '路径DP'],
@@ -1004,7 +1022,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'dp-choir',
-        name: '合唱队形（正反两遍 LIS 拼峰）',
+        name: '合唱队形（双向 LIS）',
         difficulty: 3,
         tags: ['动态规划', 'LIS'],
         outline: '以 i 为峰：f[i] 是从左到 i 的最长上升、g[i] 是从右到 i 的最长上升，答案 n - max(f[i]+g[i]-1)；同一套 LIS 从两个方向各跑一遍就够。',
@@ -2589,7 +2607,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'misc-table-cast',
-        name: '质因子（分段打表）',
+        name: '分段打表（区间质因子）',
         legacyName: '打表与卡常',
         difficulty: 3,
         tags: ['打表', '数论', '预处理'],
@@ -2600,7 +2618,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'misc-fast-io',
-        name: '矩阵乘法（循环顺序与取模卡常）',
+        name: '矩阵乘法卡常（循环顺序与取模）',
         difficulty: 3,
         tags: ['卡常', '矩阵', '实现'],
         outline: '把 i-k-j 的循环按缓存友好重排、内层用 long long 累加延后取模、能省则省掉函数调用：同样的 O(n³) 差出几倍常数，卡常题就卡在这里。',
@@ -2635,7 +2653,7 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'misc-cdq-whole',
-        name: '陌上花开（三维偏序 CDQ）',
+        name: '三维偏序（CDQ 分治）',
         legacyName: 'CDQ 分治与整体二分',
         difficulty: 5,
         tags: ['CDQ分治', '三维偏序', '树状数组'],
@@ -2646,7 +2664,7 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'misc-overall-binary',
-        name: 'MET-Meteors（整体二分）',
+        name: '整体二分（并行二分答案）',
         difficulty: 5,
         tags: ['整体二分', '离线', '树状数组'],
         outline: '把「每个国家在第几轮收集够」整体二分：每层用差分 + 树状数组把操作区间前半段的陨石雨加上，按需求是否满足把询问分到左右两半递归，O((n+m) log²)。',

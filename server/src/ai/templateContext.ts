@@ -6,7 +6,7 @@ import { listHiddenCategories, listTemplateCategoryOptions } from '../templates/
 /**
  * 构建模板库摘要，注入 AI 助手系统提示词，让 AI 知道用户模板库中已有哪些模板。
  *
- * 内置模板来自 CURRICULUM 常量（199 条），用户写入的内容来自 template_progress 表；
+ * 内置模板来自 CURRICULUM 常量（200 条），用户写入的内容来自 template_progress 表；
  * 自定义模板来自 custom_templates 表。两者合并为紧凑的文本摘要。
  * 摘要只列清单不含代码正文——AI 需要某个模板的完整内容（代码风格参考、完善已有
  * 条目前的旧内容）时，用 read_template 工具按 id 自行查询，避免每轮对话都注入

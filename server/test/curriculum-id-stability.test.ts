@@ -118,7 +118,7 @@ test('改名不丢内容：写在「分治」下的代码/笔记，重命名后�
     };
     const lesson = list.categories.flatMap((c) => c.templates).find((t) => t.id === 'basic-divide-conquer');
     assert.ok(lesson, 'basic-divide-conquer 这节课必须还在');
-    assert.equal(lesson!.name, '逆序对（归并分治）');
+    assert.equal(lesson!.name, '逆序对（归并计数）');
     assert.equal(lesson!.legacyName, '分治', '旧名要跟着下发，用户才认得出自己写的东西在哪');
     assert.equal(lesson!.content?.code, 'void cdq(int l,int r){/* ... */}');
     assert.equal(lesson!.content?.idea, '合并两半时统计跨中线的贡献');
