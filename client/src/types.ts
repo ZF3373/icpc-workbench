@@ -222,6 +222,8 @@ export interface TemplateItemInfo {
   custom?: boolean
   id: string
   name: string
+  /** 改名前的课程名（「一讲一题」重构后保留）：卡片上显示成「原『xxx』」，老用户才认得出自己写的内容在哪 */
+  legacyName?: string
   difficulty: number
   tags: string[]
   /** 大纲要点（仅内置条目）：这条模板位需要覆盖什么 */
@@ -261,6 +263,8 @@ export interface TemplatesResponse {
   learning: number
   next: { id: string; name: string; difficulty: number } | null
   categories: TemplateCategoryInfo[]
+  /** 已删除（隐藏）的内置课程分类：给「恢复」入口用 */
+  hiddenCategories?: Array<{ key: string; name: string }>
 }
 
 // ---------- 掌握度地图 / 赛前提醒（与 shared 类型对齐） ----------

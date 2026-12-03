@@ -108,14 +108,39 @@ const categoryKeys = async (base: string): Promise<string[]> => {
   return body.categories.map((c) => c.key);
 };
 
-test('custom categories: 空标签可直接删除，内置分类不可删', async () => {
+test('custom categories: 空标签可直接删除，内置分类删除 = 隐藏（可恢复）', async () => {
   await withServer(async (base) => {
     const key = await createCategory(base, '临时标签');
     assert.ok((await categoryKeys(base)).includes(key));
 
-    const builtin = await fetch(`${base}/categories/basic`, { method: 'DELETE' });
-    assert.equal(builtin.status, 400, '内置课程分类必须不可删');
-    assert.match(((await builtin.json()) as { error: string }).error, /内置/);
+    // 内置分类：用户反馈「系统自带的分类也要能删」——落地成按用户隐藏，模板库不再下发
+    const builtinKey = CURRICULUM[0]!.key;
+    const builtin = await fetch(`${base}/categories/${builtinKey}`, { method: 'DELETE' });
+    assert.equal(builtin.status, 200, '内置课程分类应可删除（隐藏）');
+    assert.deepEqual(await builtin.json(), { ok: true, deletedTemplates: 0, hidden: true });
+    assert.ok(!(await categoryKeys(base)).includes(builtinKey), '删除后内置分类不应再出现在可选分类里');
+    const hiddenList = (await (await fetch(base)).json()) as {
+      total: number;
+      next: { id: string } | null;
+      categories: Array<{ key: string }>;
+      hiddenCategories: Array<{ key: string; name: string }>;
+    };
+    assert.ok(!hiddenList.categories.some((c) => c.key === builtinKey));
+    assert.deepEqual(hiddenList.hiddenCategories.map((c) => c.key), [builtinKey]);
+    // 分母跟着可见课程走：删掉一个分类后不该再按全量大纲算
+    assert.ok(hiddenList.total < TEMPLATE_TOTAL);
+    assert.ok(
+      !hiddenList.next || CURRICULUM[0]!.templates.every((t) => t.id !== hiddenList.next!.id),
+      '下一课不能推荐已删除分类里的模板',
+    );
+
+    // 恢复：隐藏记录删掉，分类连同进度原样回来
+    const restored = await fetch(`${base}/categories/${builtinKey}/restore`, { method: 'POST' });
+    assert.deepEqual(await restored.json(), { ok: true });
+    assert.ok((await categoryKeys(base)).includes(builtinKey));
+    const back = (await (await fetch(base)).json()) as typeof hiddenList;
+    assert.equal(back.total, TEMPLATE_TOTAL);
+    assert.deepEqual(back.hiddenCategories, []);
 
     const missing = await fetch(`${base}/categories/custom-does-not-exist`, { method: 'DELETE' });
     assert.equal(missing.status, 404);
@@ -127,6 +152,39 @@ test('custom categories: 空标签可直接删除，内置分类不可删', asyn
     assert.ok(!(await categoryKeys(base)).includes(key), '删除后不应再出现在分类清单里');
     const outline = (await (await fetch(base)).json()) as { categories: Array<{ key: string }> };
     assert.ok(!outline.categories.some((c) => c.key === key), '课程大纲里也不应再有该标签');
+  });
+});
+
+test('custom categories: 内置分类下还有自建模板时拒绝删除（不静默连带删除用户的东西）', async () => {
+  await withServer(async (base) => {
+    const builtinKey = CURRICULUM[0]!.key;
+    const created = await fetch(`${base}/custom`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ categoryKey: builtinKey, name: '我的二分', difficulty: 2, code: 'int main(){}' }),
+    });
+    assert.equal(created.status, 200);
+
+    const blocked = await fetch(`${base}/categories/${builtinKey}?force=1`, { method: 'DELETE' });
+    assert.equal(blocked.status, 409, 'force 也不该把用户模板一起删掉');
+    const body = (await blocked.json()) as { error: string; count: number };
+    assert.equal(body.count, 1);
+    assert.match(body.error, /移到其他分类/);
+    assert.ok((await categoryKeys(base)).includes(builtinKey), '被拒绝时分类必须还在');
+
+    // 模板移走后即可删除
+    const mine = (await (await fetch(base)).json()) as {
+      categories: Array<{ templates: Array<{ id: string; custom: boolean }> }>;
+    };
+    const templateId = mine.categories.flatMap((c) => c.templates).find((t) => t.custom)!.id;
+    const moved = await fetch(`${base}/custom/${templateId.replace(/^c-/, '')}`, {
+      method: 'PATCH',
+      headers: jsonHeaders,
+      body: JSON.stringify({ categoryKey: 'ds' }),
+    });
+    assert.equal(moved.status, 200);
+    const ok = await fetch(`${base}/categories/${builtinKey}`, { method: 'DELETE' });
+    assert.equal(ok.status, 200);
   });
 });
 

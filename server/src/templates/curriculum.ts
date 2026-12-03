@@ -33,7 +33,7 @@ import type { PlatformId } from '../../../shared/src/index.ts';
  *    并入最相近模板位的 outline；纯脑洞/趣味条目不收。
  * 2. XCPC 算法知识思维导图（杜老师、沃老师）：2026-10 两轮对照其全树 229 个叶子做覆盖审计。
  *    第一轮——其「基础」分支几乎全是入门级节点（数组 / 简单排序 / 模拟 / 递归 / 栈队列 / 链表），
- *    而原大纲第一课就是二分、默认这些已经会了，据此补出 intro「入门基础」11 讲；
+ *    而原大纲第一课就是二分、默认这些已经会了，据此补出 intro「入门基础」（现为 13 讲）；
  *    其余分支补出高阶缺口 23 讲（计数 DP / 动态 DP / 线段树合并 / 可持久化并查集 /
  *    长链剖分 / KM / 带花树 / 支配树 / 最小割树 / 上下界网络流 / 容斥 / 卡特兰与常见数列 /
  *    原根 / Miller-Rabin 与 Pollard-Rho / 杜教筛与 min_25 / Prüfer 序列 / Lyndon 分解 /
@@ -48,6 +48,11 @@ import type { PlatformId } from '../../../shared/src/index.ts';
  *    导图标灰（useless）的节点（堆排序 / 希尔排序 / A* / 斐波那契堆 / 遗传算法 / 拟阵 /
  *    二次剩余 / 贝尔数 / 后缀树 / AVL / 红黑树 / ZKW 系 / 左偏堆 等 17 项）一律不补位；
  *    标黑（板子）的节点是模板库该收的东西，全部收。
+ *
+ * 2026-12「一讲一题」重构（用户反馈）：分治 / 倍增 / 双指针 / 贪心 / 二分答案 / 根号分治 / CDQ 分治
+ * 这类「一堆算法共用的思想」当一讲太空，学完也不知道到底对应哪道题。于是把 13 个思想型模板位
+ * 拆成具体经典问题（现 199 讲），一讲只锚定一个题：原 id 留给最具代表性的那一讲（已有学习进度不丢），
+ * 其余拆分项用新 id；taxonomy.json 同步新增对应知识点 code，保持「挂课程的 code 数 = 模板总数」。
  */
 
 export interface TemplateExample {
@@ -65,6 +70,13 @@ export interface TemplateItem {
   tags: string[];
   /** 大纲要点：这个模板位需要覆盖什么（一句话，具体内容由用户自己写） */
   outline: string;
+  /**
+   * 改名前的课程名（只在「一讲一题」这类重命名后保留）。
+   *
+   * 用户写的模板内容是按 id 存的，改名不会丢；但卡片上突然换个标题，用户会以为
+   * 「我写的东西去哪了」。旧名照实显示成「原『xxx』」，比任何提示都直接。
+   */
+  legacyName?: string;
   examples: TemplateExample[];
 }
 
@@ -137,25 +149,35 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'intro-sort-advanced',
-        name: '高效排序与逆序对',
+        name: '手写归并排序与快速排序',
+        legacyName: '高效排序与逆序对',
         difficulty: 2,
-        tags: ['排序', '归并', '逆序对'],
-        outline: '快排的划分与随机基准、归并的合并过程各自手写一遍（考场上仍用 sort）；归并时在合并步统计跨区间的逆序对数，这是树状数组求逆序对的预处理版。线性时间的桶/基数排序按位或按值域分桶再稳定收集，只在值域小或需要 O(n) 时才用；std::sort 搞不定的「第 k 小」用 nth_element 平均 O(n)。',
+        tags: ['排序', '归并', '快速排序'],
+        outline: '归并的合并过程与快排的划分过程各自手写一遍（考场仍用 sort）：归并要会写稳定的合并与临时数组，快排要会随机基准避免有序数据退化；线性时间的桶/基数排序只在值域小或需要 O(n) 时登场。',
         examples: [
-        lg('P1908', '逆序对'),
         cf('2248/B', 'Merge to Match'),
       ],
       },
       {
         id: 'intro-simulation',
-        name: '模拟与实现',
+        name: '玩具谜题（环形与朝向模拟）',
+        legacyName: '模拟与实现',
         difficulty: 1,
-        tags: ['模拟', '实现'],
-        outline: '把题目过程原样翻译成代码：先定状态变量与「每一步改什么」，再写循环。方向/朝向用偏移数组，环形下标统一用 (x + n) % n，边界条件按样例逐步打表验证。',
+        tags: ['模拟', '环形', '实现'],
+        outline: '一圈小人、每人只有正/反两种朝向：把「向内/向外」翻成 ±1 的符号位，位置统一 (pos ± k + n) % n 回绕；编号是 1-based 而取模是 0-based，朝向与实际加减方向对反一个就全错。',
         examples: [
         lg('P1563', '[NOIP 2016 提高组] 玩具谜题'),
-        lg('P1014', '[NOIP 1999 普及组] Cantor 表'),
         cf('2254/A', 'Riptide'),
+      ],
+      },
+      {
+        id: 'intro-cantor-table',
+        name: 'Cantor 表（蛇形编号定位）',
+        difficulty: 1,
+        tags: ['模拟', '找规律', '实现'],
+        outline: '按斜线分层编号，给 n 求第 n 项在第几层第几个：先用 k(k+1)/2 定层号，再按层号奇偶决定从左上往右下还是反过来数，最后换成分子/分母；下标平移写错一位就会串行。',
+        examples: [
+        lg('P1014', '[NOIP 1999 普及组] Cantor 表'),
         cf('2256/B', 'Domino Tiles'),
       ],
       },
@@ -179,7 +201,6 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['递归', '递推'],
         outline: '递归先写「参数表示什么、什么时候停、如何调更小规模」再考虑返回值；能把递归式子改成自底向上的递推数组，并说清这次改写省掉了多少重复计算。斐波那契数列是这条链的最小样本：朴素递归 O(φⁿ) → 记忆化 / 递推 O(n) → 矩阵快速幂 O(log n)，三种写法各跑过一次才知道差在哪。',
         examples: [
-        lg('P1464', '[PacNW 1999] Function'),
         lg('P1255', '数楼梯'),
         lg('P1028', '[NOIP 2001 普及组] 数的计算'),
       ],
@@ -210,14 +231,24 @@ export const CURRICULUM: TemplateCategory[] = [
       },
       {
         id: 'intro-brute-force',
-        name: '枚举与剪枝',
+        name: '三连击（全排列枚举）',
+        legacyName: '枚举与剪枝',
         difficulty: 2,
-        tags: ['枚举', '剪枝'],
-        outline: '先写出一定对但一定慢的全排列/子集/三元组枚举，再往上加剪枝：可行性提前判、剩余量不够就 return、枚举顺序按约束最紧的一维优先。位运算枚举子集 (s = (s-1) & m) 是子集类问题的暴力上限。',
+        tags: ['枚举', '全排列', '剪枝'],
+        outline: '把 1..9 的全排列枚举出来，按 1:2:3 切成三个三位数，检查比例与数字不重复：next_permutation 一次生成全部候选，比九层循环省掉大半剪枝代码。',
         examples: [
         lg('P1618', '三连击（升级版）'),
-        lg('P1036', '[NOIP 2002 普及组] 选数'),
         cf('2259/A', 'Moo Language School'),
+      ],
+      },
+      {
+        id: 'intro-subset-enum',
+        name: '选数（子集枚举 + 素性判定）',
+        difficulty: 2,
+        tags: ['枚举', '子集', '剪枝'],
+        outline: 'n ≤ 20 时用位掩码从 1 枚举到 (1<<n)-1（遍历子集写 s=(s-1)&m），取恰好选 k 个的和再判素；先判「已选够 / 剩余不够」再递归，搜索树能砍掉一大半。',
+        examples: [
+        lg('P1036', '[NOIP 2002 普及组] 选数'),
       ],
       },
       {
@@ -256,15 +287,33 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-two-pointers',
-        name: '双指针（滑动窗口）',
+        name: 'Books（和不超 k 的最长区间）',
+        legacyName: '双指针（滑动窗口）',
         difficulty: 2,
-        tags: ['双指针', 'two pointers'],
-        outline: '固定右端点、收缩左端点的窗口模板，含窗口内计数维护与撤销。',
+        tags: ['双指针', '滑动窗口'],
+        outline: '右端点一路右移累加，和超过 k 就收缩左端点直到合法，过程中记录最大窗口长度；每个下标最多进出窗口一次，O(n)。',
         examples: [
         cf('279/B', 'Books'),
+      ],
+      },
+      {
+        id: 'basic-window-color',
+        name: '逛画展（覆盖所有画家的最短窗口）',
+        difficulty: 2,
+        tags: ['双指针', '滑动窗口', '计数'],
+        outline: '窗口里维护每种画家的画数 cnt 与「已覆盖种类数」，覆盖满后逐步右移左端点尽量缩短；cnt 减到 0 时覆盖种类数要同步减，这是撤销唯一的坑。',
+        examples: [
         lg('P1638', '逛画展'),
+      ],
+      },
+      {
+        id: 'basic-window-replace',
+        name: 'Vasya and String（至多改 k 次的最长同色段）',
+        difficulty: 2,
+        tags: ['双指针', '滑动窗口'],
+        outline: '分别以 a、以 b 为目标字符各扫一遍：窗口内「非目标字符数」超过 k 就收缩左端点，答案取最大窗口长；只跑一类字符会漏掉另一半最优解。',
+        examples: [
         cf('676/C', 'Vasya and String'),
-        lg('P1102', 'A-B 数对'),
       ],
       },
 
@@ -298,26 +347,55 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-greedy',
-        name: '贪心（区间调度）',
+        name: '线段覆盖（最多不相交区间）',
+        legacyName: '贪心（区间调度）',
         difficulty: 2,
-        tags: ['贪心'],
-        outline: '按右端点排序选不相交区间的经典贪心，附一句交换论证为什么它对。',
+        tags: ['贪心', '区间'],
+        outline: '按右端点升序，能接就接：每次选结束最早的那条，给后面留最多空间；交换论证——把最优解的第一条换成右端点最小者不会变差。',
         examples: [
         lg('P1803', '凌乱的yyy / 线段覆盖'),
-        lg('P1223', '排队接水'),
-        lg('P1208', '[USACO1.3] 混合牛奶 Mixing Milk'),
-        lg('P5019', '[NOIP 2018 提高组] 铺设道路'),
         cf('2245/A', 'Who Watches the Watchpig?'),
         cf('2241/A', 'Divide and Conquer'),
+      ],
+      },
+      {
+        id: 'basic-greedy-water',
+        name: '排队接水（短作业优先）',
+        difficulty: 2,
+        tags: ['贪心', '排序'],
+        outline: '按接水时间升序排队，总等待时间 = Σ 每人的时间 × 后面还有几人；排序后一遍前缀和出答案，同时输出排队顺序。',
+        examples: [
+        lg('P1223', '排队接水'),
+      ],
+      },
+      {
+        id: 'basic-greedy-milk',
+        name: '混合牛奶（按单价采购）',
+        difficulty: 2,
+        tags: ['贪心', '排序'],
+        outline: '单价升序尽量买满，不够再推下一家，最后一家的量按剩余需求截断；「能全拿就全拿、拿不完就取剩余」是所有凑量贪心的通用骨架。',
+        examples: [
+        lg('P1208', '[USACO1.3] 混合牛奶 Mixing Milk'),
+      ],
+      },
+      {
+        id: 'basic-greedy-road',
+        name: '铺设道路（相邻差分的贪心下界）',
+        difficulty: 3,
+        tags: ['贪心', '差分'],
+        outline: '答案 = Σ max(0, a[i] - a[i-1])：每天的路面高度看成柱状图，新冒出来的每一层都必须在某天单独开工，任意两天的落差就是不可省的次数。',
+        examples: [
+        lg('P5019', '[NOIP 2018 提高组] 铺设道路'),
       ],
       },
 
       {
         id: 'basic-regret-greedy',
-        name: '反悔贪心',
+        name: '工作安排（反悔贪心选任务）',
+        legacyName: '反悔贪心',
         difficulty: 3,
-        tags: ['反悔贪心'],
-        outline: '先按贪心选，出现更优候选时用堆弹出已选中最差的替换（「反悔」），数量/容量限制由此动态满足；交换论证说明每次替换不变差。',
+        tags: ['反悔贪心', '堆', '排序'],
+        outline: '按截止时间升序逐个试接单：收益入堆，一旦已接任务数超过当前截止期，就弹出堆里收益最小的那单（反悔）；堆的大小即最多完成数，元素和即最大收益。',
         examples: [
         lg('P2949', '[USACO09OPEN] Work Scheduling G'),
       ],
@@ -325,17 +403,36 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-binary-answer',
-        name: '二分答案',
+        name: '砍树（最大化砍伐高度）',
+        legacyName: '二分答案',
         difficulty: 2,
-        tags: ['二分', '贪心'],
-        outline: '「最大化最小值 / 最小化最大值」在值域上二分 + O(n) check 判定，注意值域上下界与无解时的输出约定。',
+        tags: ['二分答案', '贪心'],
+        outline: '答案就是锯片高度：check(h) = Σ max(0, a[i]-h) ≥ m 关于 h 单调不增，二分出满足条件的最大 h；下界取 0、上界取最高的树。',
         examples: [
         lg('P1873', '[COCI 2011/2012 #5] EKO / 砍树'),
-        lg('P2678', '[NOIP 2015 提高组] 跳石头'),
         lg('P2440', '木材加工'),
-        lg('P1462', '通往奥格瑞玛的道路'),
         cf('1983/C', 'Have Your Cake and Eat It Too'),
         cf('2028/B', 'Alice\'s Adventures in Permuting'),
+      ],
+      },
+      {
+        id: 'basic-jump-stones',
+        name: '跳石头（最小化最大间隔）',
+        difficulty: 3,
+        tags: ['二分答案', '贪心'],
+        outline: '二分最短跳跃距离 d：从起点出发贪心扫，落点间距小于 d 就搬走这块石头并计数，搬走数 ≤ m 则 d 可行；终点石头不能搬。',
+        examples: [
+        lg('P2678', '[NOIP 2015 提高组] 跳石头'),
+      ],
+      },
+      {
+        id: 'basic-orgrimmar',
+        name: '通往奥格瑞玛（二分答案 + 最短路）',
+        difficulty: 3,
+        tags: ['二分答案', '最短路', 'Dijkstra'],
+        outline: '二分血量上限，把点权不超过上限的城市放进图跑 Dijkstra，看能否在蓝量耗尽前到终点——判定本身是一次最短路，二分只是套在外面。',
+        examples: [
+        lg('P1462', '通往奥格瑞玛的道路'),
       ],
       },
 
@@ -354,28 +451,67 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'basic-doubling',
-        name: '倍增',
-        difficulty: 2,
-        tags: ['倍增'],
-        outline: '预处理 2^k 级跳跃表，把线性步数换成二进制拼装；核心是想清楚 f[k][x] 的状态定义与合并顺序。',
+        name: '跑路（2^k 步可达预处理）',
+        legacyName: '倍增',
+        difficulty: 3,
+        tags: ['倍增', 'Floyd', '最短路'],
+        outline: '先倍增求「恰好走 2^k 秒能到」的可达矩阵（g[k][i][j] = ∃t, g[k-1][i][t] && g[k-1][t][j]），把可达点对连成边权 1 的图，再跑一遍 BFS/Floyd 得最少秒数。',
         examples: [
         lg('P1613', '跑路'),
+      ],
+      },
+      {
+        id: 'basic-flag-plan',
+        name: '国旗计划（倍增跳跃做区间覆盖）',
+        difficulty: 4,
+        tags: ['倍增', '贪心', '区间覆盖'],
+        outline: '断环成链后，从每个区间出发「下一步能接到的最远右端」是唯一贪心选择；预处理 nxt[k][i] 表示跳 2^k 步落点，再对每个起点倍增跳到覆盖满一圈。',
+        examples: [
         lg('P4155', '[SCOI2015] 国旗计划'),
+      ],
+      },
+      {
+        id: 'basic-epidemic-control',
+        name: '疫情控制（二分 + 树上倍增 + 贪心）',
+        difficulty: 4,
+        tags: ['倍增', '二分答案', '贪心', '树上算法'],
+        outline: '二分时间 T：先让每支军队在 T 内尽量往上跳，再按「能否跨过根去补别的子树」分类，剩下的空子树用能腾出手的军队贪心匹配——三块任何一块想错都过不了。',
+        examples: [
         lg('P1084', '[NOIP 2012 提高组] 疫情控制'),
       ],
       },
 
       {
         id: 'basic-divide-conquer',
-        name: '分治',
-        difficulty: 2,
-        tags: ['分治', '递归'],
-        outline: '「切一半、递归、跨中合并」三段式：棋盘覆盖式构造与平面最近点对都靠跨中线的一次线性扫描完成合并。',
+        name: '逆序对（归并分治）',
+        legacyName: '分治',
+        difficulty: 3,
+        tags: ['分治', '归并排序', '逆序对'],
+        outline: '归并排序合并左右两段时，右段元素落位就说明「左段剩余元素都比它大」，一次累加 mid-i+1；分治负责把跨段计数补齐，整体 O(n log n)。',
         examples: [
-        lg('P1228', '地毯填补问题'),
+        lg('P1908', '逆序对'),
+        cf('2248/B', 'Merge to Match'),
+      ],
+      },
+      {
+        id: 'basic-closest-pair',
+        name: '平面最近点对（分治 + 跨中线扫描）',
+        difficulty: 4,
+        tags: ['分治', '计算几何', '排序'],
+        outline: '按 x 排序后从中线切开，答案取两半的较小值 d，再只看距中线 d 以内的点按 y 排序暴力比较（每个点最多比 7 个）；不做合并剪枝就是 O(n²)。',
+        examples: [
         lg('P1429', '平面最近点对（加强版）'),
         lg('P1257', '平面上的最接近点对'),
-        lg('P1908', '逆序对'),
+      ],
+      },
+      {
+        id: 'basic-carpet-cover',
+        name: '地毯填补（棋盘覆盖的分治构造）',
+        difficulty: 3,
+        tags: ['分治', '构造'],
+        outline: '2^k × 2^k 棋盘挖掉一格，切成四块 2^(k-1)：有空洞的那块递归，另外三块在中心各贴一块 L 形地毯「造」出空洞再递归，递归到 1×1 结束。',
+        examples: [
+        lg('P1228', '地毯填补问题'),
       ],
       },
     ],
@@ -429,14 +565,23 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'search-memo',
-        name: '记忆化搜索',
+        name: '滑雪（二维最长下降路径）',
+        legacyName: '记忆化搜索',
         difficulty: 3,
-        tags: ['DFS', '记忆化', '动态规划'],
-        outline: 'DFS 暴力 + memo 缓存的写法（引用取位前先判未算），与递推 DP 的等价关系。',
+        tags: ['记忆化搜索', 'DFS', '动态规划'],
+        outline: 'f[x][y] = 1 + max(f[nx][ny])，只允许走向更低的格子；dfs 里先查表再递归，四周都比自己高就是边界，答案取所有格子的最大值，O(nm)。',
         examples: [
         lg('P1434', '[SHOI2002] 滑雪'),
+      ],
+      },
+      {
+        id: 'search-memo-function',
+        name: 'Function（递归定义直接缓存）',
+        difficulty: 2,
+        tags: ['记忆化搜索', '递归'],
+        outline: '题目直接给了分段递归式，照抄成 dfs 并开三维数组缓存即可；注意 a/b/c 可能为负要平移下标，三个 ≤0 分支就是出口。',
+        examples: [
         lg('P1464', '[PacNW 1999] Function'),
-        lg('P1216', '[IOI 1994 / USACO1.5] 数字三角形 Number Triangles'),
       ],
       },
 
@@ -727,12 +872,22 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'ds-sqrt-split',
-        name: '根号分治',
+        name: '哈希冲突（按模数分块预处理）',
+        legacyName: '根号分治',
         difficulty: 4,
-        tags: ['根号分治'],
-        outline: '按出现次数/规模对阈值 B 分类：小的一侧直接暴力（总量受 B 控制），大的一侧个数 ≤ n/B 单独预处理答案；两类代价之和在 B=√n 附近最小。',
+        tags: ['根号分治', '预处理'],
+        outline: '查询 Σ a[i] (i ≡ y mod x)：x ≤ √n 时查预处理好的 ans[x][y]，x 大时按步长直接暴力枚举（次数 < √n）；修改只更新 x ≤ √n 的那部分表。',
         examples: [
         lg('P3396', '哈希冲突'),
+      ],
+      },
+      {
+        id: 'ds-array-queries',
+        name: 'Array Queries（按步长分治）',
+        difficulty: 4,
+        tags: ['根号分治', '动态规划'],
+        outline: 'f[p][k] 表示从 p 出发每次跳 k 步的跳数：k > √n 直接模拟（步数很少），k ≤ √n 预处理整张表，O(n√n) 预处理 + O(1) 询问。',
+        examples: [
         cf('797/E', 'Array Queries'),
       ],
       },
@@ -838,12 +993,22 @@ export const CURRICULUM: TemplateCategory[] = [
     templates: [
       {
         id: 'dp-state-design',
-        name: 'DP 状态设计与转移（入门）',
+        name: '数字三角形（路径最大和）',
+        legacyName: 'DP 状态设计与转移（入门）',
         difficulty: 2,
-        tags: ['动态规划', '状态设计'],
-        outline: '三步固定：f[…] 到底表示「前 i 个的最优」还是「恰好容量 j 的最优」；转移方程从「最后一步怎么来的」推，不是背；初值与非法态（-inf / +inf）先定下来再写循环。同时练「最优子结构」与「无后效性」——加一维把影响决策的历史信息显式记进状态，是无后效性不成立时唯一的出路。',
+        tags: ['动态规划', '路径DP'],
+        outline: 'f[i][j] = a[i][j] + max(f[i-1][j-1], f[i-1][j])：状态是「走到 (i,j) 的最大和」，转移只可能来自左上或正上，边界列单独处理——状态定对了，转移几乎是抄题面。',
         examples: [
         lg('P1216', '[IOI 1994 / USACO1.5] 数字三角形 Number Triangles'),
+      ],
+      },
+      {
+        id: 'dp-choir',
+        name: '合唱队形（正反两遍 LIS 拼峰）',
+        difficulty: 3,
+        tags: ['动态规划', 'LIS'],
+        outline: '以 i 为峰：f[i] 是从左到 i 的最长上升、g[i] 是从右到 i 的最长上升，答案 n - max(f[i]+g[i]-1)；同一套 LIS 从两个方向各跑一遍就够。',
+        examples: [
         lg('P1091', '[NOIP 2004 提高组] 合唱队形'),
       ],
       },
@@ -2424,12 +2589,22 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'misc-table-cast',
-        name: '打表与卡常',
-        difficulty: 2,
-        tags: ['打表', '卡常', '技巧'],
-        outline: '打表：本地暴力 + 脚本生成答案数组直接查表（分段打表控制代码长度）；卡常：快读、减少取模、循环展开、内存连续访问。',
+        name: '质因子（分段打表）',
+        legacyName: '打表与卡常',
+        difficulty: 3,
+        tags: ['打表', '数论', '预处理'],
+        outline: '值域大到不能整张预处理时，本地暴力跑出每段区间的答案数组、按段查表；段长与预处理时间的权衡就是这类题的全部技巧。',
         examples: [
         lg('P10508', '质因子'),
+      ],
+      },
+      {
+        id: 'misc-fast-io',
+        name: '矩阵乘法（循环顺序与取模卡常）',
+        difficulty: 3,
+        tags: ['卡常', '矩阵', '实现'],
+        outline: '把 i-k-j 的循环按缓存友好重排、内层用 long long 累加延后取模、能省则省掉函数调用：同样的 O(n³) 差出几倍常数，卡常题就卡在这里。',
+        examples: [
         lg('B3615', '测测你的矩阵乘法'),
         lg('P1366', '有序表的合并'),
       ],
@@ -2460,12 +2635,22 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'misc-cdq-whole',
-        name: 'CDQ 分治与整体二分',
+        name: '陌上花开（三维偏序 CDQ）',
+        legacyName: 'CDQ 分治与整体二分',
         difficulty: 5,
-        tags: ['分治', '离线', 'CDQ分治'],
-        outline: 'CDQ：左半的修改贡献给右半的查询，三维偏序逐维消去；整体二分：操作序列与值域同时二分，离线求第 k 大类问题。',
+        tags: ['CDQ分治', '三维偏序', '树状数组'],
+        outline: '先按 a 排序、CDQ 过程中按 b 归并，归并时用树状数组统计左半对右半 c 的贡献——三个维度分别被排序、归并、树状数组消掉；三元组要先去重再乘回个数。',
         examples: [
         lg('P3810', '【模板】三维偏序 / 陌上花开'),
+      ],
+      },
+      {
+        id: 'misc-overall-binary',
+        name: 'MET-Meteors（整体二分）',
+        difficulty: 5,
+        tags: ['整体二分', '离线', '树状数组'],
+        outline: '把「每个国家在第几轮收集够」整体二分：每层用差分 + 树状数组把操作区间前半段的陨石雨加上，按需求是否满足把询问分到左右两半递归，O((n+m) log²)。',
+        examples: [
         lg('P3527', '[POI 2011] MET-Meteors'),
       ],
       },

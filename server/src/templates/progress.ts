@@ -26,10 +26,17 @@ export interface ProgressEntry {
  * 「下一课」推荐：按课程大纲顺序（分类顺序 → 分类内顺序），
  * 优先返回第一个「学习中」的模板（学一半的优先收尾），否则返回第一个「未学」的。
  * 全部已掌握返回 null。
+ *
+ * `isCategoryVisible` 给「用户删除了某个内置分类」用：被隐藏的分类不该再被推荐 ——
+ * 点了「下一课」却跳到一个模板库里已经不存在的分类，等于给了一条死链。
  */
-export function nextTemplate(progress: Map<string, ProgressEntry>): TemplateItem | undefined {
+export function nextTemplate(
+  progress: Map<string, ProgressEntry>,
+  isCategoryVisible: (categoryKey: string) => boolean = () => true,
+): TemplateItem | undefined {
   let firstTodo: TemplateItem | undefined;
   for (const cat of CURRICULUM) {
+    if (!isCategoryVisible(cat.key)) continue;
     for (const t of cat.templates) {
       const s = progress.get(t.id)?.status ?? 'todo';
       if (s === 'learning') return t;

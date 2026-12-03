@@ -4,10 +4,10 @@ import type { SQLInputValue } from 'node:sqlite';
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
-import { CURRICULUM, TEMPLATE_TOTAL } from '../templates/curriculum.ts';
+import { CURRICULUM } from '../templates/curriculum.ts';
 import type { TemplateExample } from '../templates/curriculum.ts';
 import { parseProblemListText } from '../problems/parseProblemList.ts';
-import { listTemplateCategoryOptions } from '../templates/categories.ts';
+import { listHiddenCategories, listTemplateCategoryOptions } from '../templates/categories.ts';
 import {
   isTemplateId,
   nextTemplate,
@@ -173,10 +173,14 @@ const loadCustomCategories = (db: Db): CategoryRow[] =>
     .all(DEFAULT_USER_ID) as unknown as CategoryRow[];
 
 const categoryExists = (db: Db, key: string): boolean =>
-  CURRICULUM.some((category) => category.key === key) ||
-  !!db
-    .prepare('SELECT 1 FROM template_categories WHERE user_id = ? AND key = ?')
-    .get(DEFAULT_USER_ID, key);
+  // 被用户删除（隐藏）的内置分类也算无效目标：往一个模板库里看不见的分类写模板，等于写完就消失
+  !db
+    .prepare('SELECT 1 FROM template_hidden_categories WHERE user_id = ? AND category_key = ?')
+    .get(DEFAULT_USER_ID, key) &&
+  (CURRICULUM.some((category) => category.key === key) ||
+    !!db
+      .prepare('SELECT 1 FROM template_categories WHERE user_id = ? AND key = ?')
+      .get(DEFAULT_USER_ID, key));
 
 const mapCustomTemplate = (
   row: CustomRow,
@@ -451,13 +455,19 @@ export function templatesRoutes(db: Db, options: TemplatesRouteOptions = {}): Ro
       customByCategory.set(row.category_key, list);
     }
 
+    const hidden = listHiddenCategories(db);
+    const hiddenKeys = new Set(hidden.map((c) => c.key));
+    // 被用户删除的内置分类：连同其内置课程一起从模板库消失（进度仍留在库里，恢复后原样回来）
+    const visibleCurriculum = CURRICULUM.filter((cat) => !hiddenKeys.has(cat.key));
+    const visibleTemplateIds = new Set(visibleCurriculum.flatMap((cat) => cat.templates.map((t) => t.id)));
+
     const categories = [
-      ...CURRICULUM.map((cat) => ({
+      ...visibleCurriculum.map((cat) => ({
         key: cat.key,
         name: cat.name,
         description: cat.description,
         custom: false,
-        // 延伸阅读（cp-algorithms）挂在**分类**上而不是逐讲挂：课程 181 讲与站点 163 篇
+        // 延伸阅读（cp-algorithms）挂在**分类**上而不是逐讲挂：课程 199 讲与站点 163 篇
         // 并非一一对应（数据结构只有 10 篇却覆盖 26 讲），逐讲配对必然错配。
         // 自建分类不注入——用户建的标签与外部大纲没有对应关系。
         refs: readingRefsOf(cat.key),
@@ -490,27 +500,31 @@ export function templatesRoutes(db: Db, options: TemplatesRouteOptions = {}): Ro
 
     let mastered = 0;
     let learning = 0;
-    // 分子与 total=TEMPLATE_TOTAL 同口径，只数内置课程：progress 里也有自建模板的进度行
-    // （c-<id>），混进来会让「课程模板 X/Y 已掌握」的分子超过分母
+    // 分子与分母同口径，只数**可见的**内置课程：progress 里也有自建模板的进度行（c-<id>），
+    // 混进来会让「课程模板 X/Y 已掌握」的分子超过分母；已删除分类里的进度也不该再计数，
+    // 否则删掉一个分类后分母变小、分子不变，会出现 12/9 这种读不通的数字
     for (const [templateId, entry] of progress) {
-      if (!isTemplateId(templateId)) continue;
+      if (!visibleTemplateIds.has(templateId)) continue;
       if (entry.status === 'mastered') mastered++;
       else if (entry.status === 'learning') learning++;
     }
-    const next = nextTemplate(progress);
+    const next = nextTemplate(progress, (key) => !hiddenKeys.has(key));
     res.json({
-      total: TEMPLATE_TOTAL,
+      total: visibleTemplateIds.size,
       mastered,
       learning,
       customCount: custom.length,
       next: next ? { id: next.id, name: next.name, difficulty: next.difficulty } : null,
       categories,
+      /** 已删除的内置分类：模板库给「恢复」入口用，避免删了就再也回不来 */
+      hiddenCategories: hidden,
     });
   });
 
   // GET /api/templates/next → 下一课推荐
   r.get('/next', (_req, res) => {
-    const next = nextTemplate(loadProgress(db));
+    const hiddenKeys = new Set(listHiddenCategories(db).map((c) => c.key));
+    const next = nextTemplate(loadProgress(db), (key) => !hiddenKeys.has(key));
     if (!next) return res.json({ next: null });
     const cat = CURRICULUM.find((c) => c.templates.some((t) => t.id === next.id));
     res.json({
@@ -570,19 +584,36 @@ export function templatesRoutes(db: Db, options: TemplatesRouteOptions = {}): Ro
   });
 
   /**
-   * DELETE /api/templates/categories/:key?force=1 → 删除自建标签。
+   * DELETE /api/templates/categories/:key?force=1 → 删除分类。
    *
-   * 语义（用户反馈：新建标签后无法删除）：
-   * - 内置课程分类不可删（400）；
-   * - 不存在的分类 404；
-   * - 标签下还有自建模板时**默认拒绝**（409 + count），由前端明确确认后再带 force=1
-   *   连带删除这些模板及其学习进度 —— 删除用户积累必须是显式动作，不能静默级联。
+   * 语义（用户反馈：新建标签后无法删除 / 系统自带的分类也要能删）：
+   * - **内置课程分类**：大纲写在代码里，真删要改代码，所以落地成一行按用户的隐藏记录
+   *   （template_hidden_categories），模板库不再下发该分类，学习进度原样留在库里，可恢复。
+   *   但分类下若还有用户自建模板，**一律拒绝**（409 + count）—— 那些模板是用户自己的东西，
+   *   不能因为删一个分类就一起消失，也不能静默挪到别的分类；让他先移走再删。
+   * - 自建标签：不存在的分类 404；标签下还有自建模板时**默认拒绝**（409 + count），
+   *   由前端明确确认后再带 force=1 连带删除这些模板及其学习进度 —— 删除用户积累必须是显式动作。
    */
   r.delete('/categories/:key', (req, res) => {
     const key = String(req.params.key ?? '');
-    if (CURRICULUM.some((category) => category.key === key)) {
-      return res.status(400).json({ error: '内置课程分类不可删除' });
+    const builtin = CURRICULUM.find((category) => category.key === key);
+    if (builtin) {
+      const rows = db
+        .prepare('SELECT id FROM custom_templates WHERE user_id = ? AND category_key = ?')
+        .all(DEFAULT_USER_ID, key) as unknown as Array<{ id: number }>;
+      if (rows.length > 0) {
+        return res.status(409).json({
+          error: `分类「${builtin.name}」下还有 ${rows.length} 个自建模板，请先把它们移到其他分类再删除`,
+          count: rows.length,
+        });
+      }
+      db.prepare(
+        `INSERT INTO template_hidden_categories (user_id, category_key) VALUES (?, ?)
+         ON CONFLICT (user_id, category_key) DO NOTHING`,
+      ).run(DEFAULT_USER_ID, key);
+      return res.json({ ok: true, deletedTemplates: 0, hidden: true });
     }
+
     const category = db
       .prepare('SELECT key, name FROM template_categories WHERE user_id = ? AND key = ?')
       .get(DEFAULT_USER_ID, key) as { key: string; name: string } | undefined;
@@ -616,6 +647,22 @@ export function templatesRoutes(db: Db, options: TemplatesRouteOptions = {}): Ro
       throw e;
     }
     res.json({ ok: true, deletedTemplates: rows.length });
+  });
+
+  /**
+   * POST /api/templates/categories/:key/restore → 恢复被删除的内置分类。
+   * 只对隐藏记录生效；自建标签删了就是删了（模板也一起删了，恢复没有意义）。
+   */
+  r.post('/categories/:key/restore', (req, res) => {
+    const key = String(req.params.key ?? '');
+    if (!CURRICULUM.some((category) => category.key === key)) {
+      return res.status(400).json({ error: '只有内置课程分类支持恢复' });
+    }
+    const removed = db
+      .prepare('DELETE FROM template_hidden_categories WHERE user_id = ? AND category_key = ?')
+      .run(DEFAULT_USER_ID, key);
+    if (Number(removed.changes) === 0) return res.status(404).json({ error: '该分类未被删除' });
+    res.json({ ok: true });
   });
 
   const validateCustomBody = (body: Record<string, unknown>) => {

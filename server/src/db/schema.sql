@@ -349,6 +349,15 @@ CREATE TABLE IF NOT EXISTS template_categories (
   UNIQUE (user_id, name)
 );
 
+-- 用户删除（隐藏）的内置模板分类：内置课程由代码下发，不能真的从大纲里删掉，
+-- 所以「删除」= 按用户记一条隐藏记录，模板库不再下发该分类；可恢复（用户反馈：系统分类也要能删）。
+CREATE TABLE IF NOT EXISTS template_hidden_categories (
+  user_id      INTEGER NOT NULL REFERENCES users(id),
+  category_key TEXT NOT NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, category_key)
+);
+
 
 -- 题单整理（issue #4）：导入平台题单并按知识点分类
 CREATE TABLE IF NOT EXISTS problem_lists (

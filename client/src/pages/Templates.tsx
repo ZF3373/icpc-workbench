@@ -32,6 +32,7 @@ import {
   FieldTimeOutlined,
   FileMarkdownOutlined,
   FilePdfOutlined,
+  HistoryOutlined,
   ImportOutlined,
   LinkOutlined,
   PlayCircleOutlined,
@@ -201,8 +202,20 @@ export default function Templates() {
   const [customOpen, setCustomOpen] = useState(false)
   const [editingCustom, setEditingCustom] = useState<TemplateItemInfo | null>(null)
   const [customForm] = Form.useForm<CustomFormValues>()
+  /** 自建模板弹窗的全屏三栏态（与内置条目的「写入我的模板」共用同一套外壳） */
+  const [customFullscreen, setCustomFullscreen] = useState(false)
+  /** 全屏时中栏的实时预览要跟着输入变：useWatch 订阅表单值，而不是等提交 */
+  const customName = Form.useWatch('name', customForm)
+  const customTags = Form.useWatch('tags', customForm)
+  const customDifficulty = Form.useWatch('difficulty', customForm)
+  const customIdea = Form.useWatch('idea', customForm)
+  const customCode = Form.useWatch('code', customForm)
+  const customComplexity = Form.useWatch('complexity', customForm)
+  const customUrl = Form.useWatch('url', customForm)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [categoryForm] = Form.useForm<CategoryFormValues>()
+  /** 已删除（隐藏）的内置分类清单弹窗 */
+  const [restoreOpen, setRestoreOpen] = useState(false)
   const [contentEditing, setContentEditing] = useState<TemplateItemInfo | null>(null)
   const [writerFullscreen, setWriterFullscreen] = useState(false)
   const [examplesEditing, setExamplesEditing] = useState<TemplateItemInfo | null>(null)
@@ -431,9 +444,11 @@ export default function Templates() {
 
   const openCreate = (categoryKey?: string) => {
     setEditingCustom(null)
+    setCustomFullscreen(false)
     customForm.resetFields()
     customForm.setFieldsValue({
-      categoryKey: categoryKey ?? activeCat ?? 'basic',
+      // 兜底也不能写死分类 key：内置分类现在可以被用户删掉，写死的值可能已不在选项里
+      categoryKey: categoryKey ?? activeCat ?? data?.categories[0]?.key,
       difficulty: 3,
     })
     setCustomOpen(true)
@@ -441,6 +456,7 @@ export default function Templates() {
 
   const openEdit = (t: TemplateItemInfo) => {
     setEditingCustom(t)
+    setCustomFullscreen(false)
     customForm.setFieldsValue({
       categoryKey: activeCat,
       name: t.name,
@@ -484,13 +500,52 @@ export default function Templates() {
   }
 
   /**
-   * 删除自建标签（用户反馈：新建标签后无法删除）。
+   * 删除分类（用户反馈：系统自带的分类也要能删）。
    *
-   * 有模板时先说明会连带删除模板与学习进度 —— 删除是显式动作，接口侧同样要求 force=1，
-   * 不在这里做静默级联（服务端对没带 force 的请求返回 409 + count）。
+   * 两条路语义不同，弹窗文案也必须不同，否则用户不知道自己的东西会不会一起没：
+   * - 自建标签：确实删除；有模板时说明会连带删除模板与学习进度 —— 删除是显式动作，
+   *   接口侧同样要求 force=1，不在这里做静默级联（服务端对没带 force 的请求返回 409 + count）。
+   * - 内置分类：大纲写在代码里，删的只是「这个用户看得到」的那一层（服务端记一条隐藏记录）。
+   *   课程内容、笔记、学习进度全部保留，随时可在「已删除分类」里恢复；但分类下若还挂着自己的
+   *   自建模板就先别删 —— 服务端会 409，这里提前说清楚，免得点完才吃一个报错。
    */
   const removeCategory = (category: TemplateCategoryInfo) => {
     const count = category.templates.length
+    const customCount = category.templates.filter((t) => t.custom).length
+
+    if (!category.custom) {
+      if (customCount > 0) {
+        modal.info({
+          title: `「${category.name}」下还有自建模板`,
+          content:
+            `这个分类里放着 ${customCount} 个你自己建/改过的模板。删除分类不会连带删除它们 —— ` +
+            '请先在模板卡片上「编辑模板」把分类改成别的，再回来删除这个分类。',
+          okText: '知道了',
+        })
+        return
+      }
+      modal.confirm({
+        title: `删除分类「${category.name}」？`,
+        content:
+          `删除后该分类与它的 ${count} 个内置课程会从模板库隐藏；` +
+          '你写过的模板内容、笔记与学习进度都会保留，随时可以在「已删除分类」里恢复。',
+        okText: '删除',
+        okButtonProps: { danger: true },
+        cancelText: '取消',
+        onOk: async () => {
+          try {
+            await del(`/api/templates/categories/${encodeURIComponent(category.key)}`)
+            message.success(`分类「${category.name}」已删除，可在「已删除分类」里恢复`)
+            if (activeCat === category.key) setActiveCat(undefined)
+            load()
+          } catch (e) {
+            message.error((e as Error).message)
+          }
+        },
+      })
+      return
+    }
+
     modal.confirm({
       title: `删除标签「${category.name}」？`,
       content:
@@ -517,6 +572,17 @@ export default function Templates() {
         }
       },
     })
+  }
+
+  /** 恢复被删除的内置分类（只删了隐藏记录，课程与进度本来就没动） */
+  const restoreCategory = async (key: string, name: string) => {
+    try {
+      await post(`/api/templates/categories/${encodeURIComponent(key)}/restore`)
+      message.success(`分类「${name}」已恢复`)
+      load()
+    } catch (e) {
+      message.error((e as Error).message)
+    }
   }
 
   // ---------- 例题练习 ----------
@@ -863,6 +929,11 @@ export default function Templates() {
           <Button size="small" type="text" icon={<PlusOutlined />} onClick={openCategoryCreate}>
             新建标签
           </Button>
+          {(data.hiddenCategories?.length ?? 0) > 0 && (
+            <Button size="small" type="text" icon={<HistoryOutlined />} onClick={() => setRestoreOpen(true)}>
+              已删除分类 {data.hiddenCategories!.length}
+            </Button>
+          )}
         </div>
       )}
 
@@ -940,10 +1011,15 @@ export default function Templates() {
                 )
               })}
             </div>
-            <div className="taxonomy-footer">
+            <div className="taxonomy-footer taxonomy-footer-actions">
               <Button size="small" type="text" icon={<PlusOutlined />} onClick={openCategoryCreate}>
                 新建标签
               </Button>
+              {(data.hiddenCategories?.length ?? 0) > 0 && (
+                <Button size="small" type="text" icon={<HistoryOutlined />} onClick={() => setRestoreOpen(true)}>
+                  已删除 {data.hiddenCategories!.length}
+                </Button>
+              )}
             </div>
           </aside>
         )}
@@ -956,18 +1032,16 @@ export default function Templates() {
                 <p className="band-desc" style={{ margin: 0, flex: 1 }}>
                   {cat.description}
                 </p>
-                {/* 自建标签可删除（内置课程分类不可删，服务端同样拒绝） */}
-                {cat.custom && (
-                  <Button
-                    size="small"
-                    type="text"
-                    danger
-                    icon={<DeleteOutlined />}
-                    onClick={() => removeCategory(cat)}
-                  >
-                    删除该标签
-                  </Button>
-                )}
+                {/* 两种分类都能删：自建标签真删（连带模板，需确认），内置分类删的是可见性（可恢复） */}
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={() => removeCategory(cat)}
+                >
+                  {cat.custom ? '删除该标签' : '删除该分类'}
+                </Button>
               </div>
               {cat.templates.length === 0 ? (
                 <Card>
@@ -1017,6 +1091,13 @@ export default function Templates() {
                           >
                             {t.name}
                           </span>
+                          {t.legacyName && (
+                            <Tooltip
+                              title={`这一讲按具体经典问题改过名，原来叫「${t.legacyName}」。改名只换标题，你之前写的代码、笔记与学习状态都还在这张卡片下。`}
+                            >
+                              <span className="template-legacy-name">原「{t.legacyName}」</span>
+                            </Tooltip>
+                          )}
                           <span className="template-stars" title={`难度 ${t.difficulty}/5`}>
                             {'★'.repeat(t.difficulty)}
                           </span>
@@ -1100,6 +1181,11 @@ export default function Templates() {
               </div>
               <div className="template-viewer-tags">
                 {viewingTemplate.custom && <Tag color="geekblue">自建</Tag>}
+                {viewingTemplate.legacyName && (
+                  <Tooltip title="按具体经典问题改过名；旧标题下写的代码、笔记与学习状态都还在这一讲">
+                    <Tag>原「{viewingTemplate.legacyName}」</Tag>
+                  </Tooltip>
+                )}
                 {viewingTemplate.tags.slice(0, 4).map((tag) => (
                   <Tag key={tag} color={tagColor(tag)}>
                     {tag}
@@ -1323,58 +1409,219 @@ export default function Templates() {
         />
       </Modal>
 
-      {/* 自建模板新建 / 编辑弹窗 */}
+      {/* 自建模板新建 / 编辑弹窗（可全屏为三栏：说明 / 实时预览 / 代码，与内置条目同一套外壳） */}
       <Modal
-        title={editingCustom ? '编辑自建模板' : '新建自建模板'}
+        title={
+          customFullscreen ? (
+            <div className="template-writer-title">
+              <span className="template-writer-kicker">{editingCustom ? '沉浸编辑' : '沉浸新建'}</span>
+              <span className="template-writer-name">{customName || '未命名模板'}</span>
+            </div>
+          ) : editingCustom ? (
+            '编辑自建模板'
+          ) : (
+            '新建自建模板'
+          )
+        }
         open={customOpen}
         onCancel={() => setCustomOpen(false)}
-        onOk={submitCustom}
-        okText={editingCustom ? '保存' : '创建'}
-        cancelText="取消"
-        width={720}
+        width={customFullscreen ? 'var(--app-viewport-width)' : 720}
+        className={`template-writer-modal${customFullscreen ? ' is-fullscreen' : ''}`}
+        footer={
+          <div className="template-writer-footer">
+            <Button
+              type="text"
+              icon={customFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+              onClick={() => setCustomFullscreen((v) => !v)}
+              aria-pressed={customFullscreen}
+            >
+              {customFullscreen ? '退出全屏' : '全屏编辑'}
+            </Button>
+            <Space size={8}>
+              <Button onClick={() => setCustomOpen(false)}>取消</Button>
+              <Button type="primary" onClick={submitCustom}>{editingCustom ? '保存' : '创建'}</Button>
+            </Space>
+          </div>
+        }
       >
-        <Form form={customForm} layout="vertical">
-          <Space size={12} style={{ display: 'flex' }} align="start">
-            <Form.Item name="categoryKey" label="分类" rules={[{ required: true, message: '选择分类' }]} style={{ width: 160 }}>
-              <Select
-                options={(data?.categories ?? []).map((c) => ({ value: c.key, label: c.name }))}
-              />
-            </Form.Item>
-            <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '填写名称' }]} style={{ flex: 1, minWidth: 240 }}>
-              <Input placeholder="如：线段树二分（自用版）" maxLength={100} />
-            </Form.Item>
-            <Form.Item name="difficulty" label="难度段位" rules={[{ required: true }]} style={{ width: 130 }}>
-              <Select options={TEMPLATE_TIER_OPTIONS} />
-            </Form.Item>
-          </Space>
-          <Form.Item name="tags" label="标签（与刷题标签同词表，回车添加）">
-            <Select mode="tags" open={false} tokenSeparators={[',', '|']} placeholder="线段树 / 二分 …" />
-          </Form.Item>
-          <Space size={12} style={{ display: 'flex' }}>
-            <Form.Item name="complexity" label="复杂度" style={{ width: 200 }}>
-              <Input placeholder="O(n log n)" maxLength={200} />
-            </Form.Item>
-            <Form.Item name="url" label="模板出处 / 讲解链接" style={{ flex: 1, minWidth: 280 }}>
-              <Input placeholder="https://..." maxLength={500} />
-            </Form.Item>
-          </Space>
-          <Form.Item name="idea" label="思路与备注">
-            <CodeEditor
-              language="markdown"
-              height={140}
-              maxLength={5000}
-              placeholder="自己的理解、适用边界……（Markdown 语法：列表 / 表格 / 代码块）"
-            />
-          </Form.Item>
-          <Form.Item name="code" label="模板代码">
-            <CodeEditor
-              language="cpp"
-              height={320}
-              maxLength={20000}
-              placeholder="粘贴 / 编写你的 C++ 模板……（语法高亮，支持 Tab 缩进）"
-            />
-          </Form.Item>
+        <Form
+          form={customForm}
+          layout="vertical"
+          // 全屏时 .template-writer 的 height:100% 要有人可继承：antd Form 自身是 auto 高度，
+          // 不在这里给满高，三栏会只按内容长高、底部空出一大块
+          className={customFullscreen ? 'template-writer-form is-fullscreen' : undefined}
+        >
+          {customFullscreen ? (
+            <div className="template-writer is-fullscreen">
+              {/* 全屏时属性字段收成一条薄带：正文区域的高度不该被表单吃掉 */}
+              <div className="template-writer-strip is-custom">
+                <div className="template-custom-strip-fields">
+                  <Form.Item name="categoryKey" label="分类" rules={[{ required: true, message: '选择分类' }]} style={{ width: 180 }}>
+                    <Select
+                      size="small"
+                      options={(data?.categories ?? []).map((c) => ({ value: c.key, label: c.name }))}
+                    />
+                  </Form.Item>
+                  <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '填写名称' }]} style={{ flex: 1, minWidth: 220 }}>
+                    <Input size="small" placeholder="如：线段树二分（自用版）" maxLength={100} />
+                  </Form.Item>
+                  <Form.Item name="difficulty" label="难度段位" rules={[{ required: true }]} style={{ width: 130 }}>
+                    <Select size="small" options={TEMPLATE_TIER_OPTIONS} />
+                  </Form.Item>
+                  <Form.Item name="tags" label="标签" style={{ flex: 1, minWidth: 200 }}>
+                    <Select size="small" mode="tags" open={false} tokenSeparators={[',', '|']} placeholder="线段树 / 二分 …" />
+                  </Form.Item>
+                  <Form.Item name="complexity" label="复杂度" style={{ width: 150 }}>
+                    <Input size="small" placeholder="O(n log n)" maxLength={200} />
+                  </Form.Item>
+                  <Form.Item name="url" label="出处 / 讲解链接" style={{ flex: 1, minWidth: 240 }}>
+                    <Input size="small" placeholder="https://..." maxLength={500} />
+                  </Form.Item>
+                </div>
+              </div>
+
+              <div className="template-writer-grid">
+                <section className="template-writer-pane" aria-label="Markdown 说明写入区">
+                  <div className="template-writer-pane-head">
+                    <span className="template-writer-pane-title">
+                      <span className="template-writer-pane-index">01</span>
+                      MD 说明
+                    </span>
+                    <span className="template-writer-pane-meta">{(customIdea ?? '').length} 字</span>
+                  </div>
+                  <div className="template-writer-pane-body">
+                    <Form.Item name="idea" noStyle>
+                      <CodeEditor
+                        fill
+                        language="markdown"
+                        maxLength={5000}
+                        placeholder="自己的理解、适用边界……（Markdown 语法：列表 / 表格 / 代码块）"
+                      />
+                    </Form.Item>
+                  </div>
+                </section>
+
+                <section className="template-writer-pane is-preview" aria-label="模板实时渲染预览">
+                  <div className="template-writer-pane-head">
+                    <span className="template-writer-pane-title">
+                      <span className="template-writer-pane-index">02</span>
+                      实时预览
+                    </span>
+                    <span className="template-writer-live"><i aria-hidden />跟随改动</span>
+                  </div>
+                  <div className="template-writer-preview-scroll">
+                    <TemplateDocument
+                      name={customName || '未命名模板'}
+                      custom
+                      tags={customTags ?? []}
+                      difficulty={customDifficulty}
+                      content={{
+                        idea: customIdea ?? '',
+                        code: customCode ?? '',
+                        complexity: customComplexity ?? '',
+                        url: customUrl ?? '',
+                      }}
+                      preview
+                    />
+                  </div>
+                </section>
+
+                <section className="template-writer-pane" aria-label="模板代码写入区">
+                  <div className="template-writer-pane-head">
+                    <span className="template-writer-pane-title">
+                      <span className="template-writer-pane-index">03</span>
+                      C++ 代码
+                    </span>
+                    <span className="template-writer-pane-meta">
+                      {(customCode ?? '').split('\n').length} 行
+                    </span>
+                  </div>
+                  <div className="template-writer-pane-body">
+                    <Form.Item name="code" noStyle>
+                      <CodeEditor
+                        fill
+                        language="cpp"
+                        maxLength={20000}
+                        placeholder="粘贴 / 编写你的 C++ 模板……（语法高亮，支持 Tab 缩进）"
+                      />
+                    </Form.Item>
+                  </div>
+                </section>
+              </div>
+            </div>
+          ) : (
+            <>
+              <Space size={12} style={{ display: 'flex' }} align="start">
+                <Form.Item name="categoryKey" label="分类" rules={[{ required: true, message: '选择分类' }]} style={{ width: 160 }}>
+                  <Select
+                    options={(data?.categories ?? []).map((c) => ({ value: c.key, label: c.name }))}
+                  />
+                </Form.Item>
+                <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '填写名称' }]} style={{ flex: 1, minWidth: 240 }}>
+                  <Input placeholder="如：线段树二分（自用版）" maxLength={100} />
+                </Form.Item>
+                <Form.Item name="difficulty" label="难度段位" rules={[{ required: true }]} style={{ width: 130 }}>
+                  <Select options={TEMPLATE_TIER_OPTIONS} />
+                </Form.Item>
+              </Space>
+              <Form.Item name="tags" label="标签（与刷题标签同词表，回车添加）">
+                <Select mode="tags" open={false} tokenSeparators={[',', '|']} placeholder="线段树 / 二分 …" />
+              </Form.Item>
+              <Space size={12} style={{ display: 'flex' }}>
+                <Form.Item name="complexity" label="复杂度" style={{ width: 200 }}>
+                  <Input placeholder="O(n log n)" maxLength={200} />
+                </Form.Item>
+                <Form.Item name="url" label="模板出处 / 讲解链接" style={{ flex: 1, minWidth: 280 }}>
+                  <Input placeholder="https://..." maxLength={500} />
+                </Form.Item>
+              </Space>
+              <Form.Item name="idea" label="思路与备注">
+                <CodeEditor
+                  language="markdown"
+                  height={140}
+                  maxLength={5000}
+                  placeholder="自己的理解、适用边界……（Markdown 语法：列表 / 表格 / 代码块）"
+                />
+              </Form.Item>
+              <Form.Item name="code" label="模板代码">
+                <CodeEditor
+                  language="cpp"
+                  height={320}
+                  maxLength={20000}
+                  placeholder="粘贴 / 编写你的 C++ 模板……（语法高亮，支持 Tab 缩进）"
+                />
+              </Form.Item>
+              <p className="template-writer-hint">打开「全屏编辑」后是三栏布局：左边写说明、中间实时渲染、右边写代码。</p>
+            </>
+          )}
         </Form>
+      </Modal>
+
+      {/* 已删除的内置分类：删除只是隐藏，这里给回去的路 */}
+      <Modal
+        title="已删除的分类"
+        open={restoreOpen}
+        onCancel={() => setRestoreOpen(false)}
+        width={440}
+        footer={<Button onClick={() => setRestoreOpen(false)}>关闭</Button>}
+      >
+        <p className="template-writer-hint" style={{ marginTop: 0 }}>
+          系统自带的分类删除后只是从模板库隐藏 —— 课程内容、你写过的模板、笔记与学习进度都还在，恢复后原样出现。
+        </p>
+        {(data.hiddenCategories?.length ?? 0) > 0 ? (
+          <div className="restore-cat-list">
+            {data.hiddenCategories!.map((c) => (
+              <div className="restore-cat-row" key={c.key}>
+                <span className="restore-cat-name">{c.name}</span>
+                <Button size="small" onClick={() => void restoreCategory(c.key, c.name)}>
+                  恢复
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="band-desc" style={{ margin: 0 }}>没有已删除的分类。</p>
+        )}
       </Modal>
       {/* 模板分类新建弹窗 */}
       <Modal

@@ -1367,6 +1367,14 @@ body {
   font-size: 11px;
 }
 
+/* 模板库侧栏底部是两个动作（新建标签 / 已删除分类）：190px 宽栏里竖排，别让按钮互相挤 */
+.taxonomy-footer-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
 /* 分类项 + 键盘排序控件的一行（P6-1）。
    CSS 用的是 `.reorder-host:hover > .reorder-controls`（**直接**子元素），
    所以分类按钮不能直接挂在 .taxonomy-list 下，必须包一层行容器。 */
@@ -3316,6 +3324,15 @@ button.dist-row:hover {
   min-height: 0;
 }
 
+/* 自建模板全屏：.template-writer 的父级是 antd Form（默认 auto 高度），
+   必须一起撑满，否则三栏只按内容长高、底部留白 */
+.template-writer-form.is-fullscreen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
 .template-writer-strip {
   flex: none;
   display: grid;
@@ -3371,6 +3388,73 @@ button.dist-row:hover {
 
 .template-writer-field.is-wide {
   flex: 1;
+}
+
+/* 自建模板全屏：没有「大纲要点」可显示，薄带里全是属性字段，改成独占一行的可换行 flex */
+.template-writer-strip.is-custom {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 10px 12px 4px;
+}
+
+.template-custom-strip-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 12px;
+  min-width: 0;
+}
+
+.template-custom-strip-fields .ant-form-item {
+  margin-bottom: 6px;
+}
+
+.template-custom-strip-fields .ant-form-item-label {
+  padding-bottom: 2px;
+}
+
+.template-custom-strip-fields .ant-form-item-label > label {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+/* 已删除分类清单（模板库 → 恢复入口） */
+.restore-cat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.restore-cat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.restore-cat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+/* 「一讲一题」重命名过的课程：卡片上照实标旧名。
+   内容是按 id 存的、改名不会丢，但标题换了用户会以为自己的东西没了 —— 旧名就是最直接的指引 */
+.template-legacy-name {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px dashed var(--line-soft);
+  border-radius: 4px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
 }
 
 .template-writer-grid {

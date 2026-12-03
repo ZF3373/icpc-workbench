@@ -1,12 +1,12 @@
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { CURRICULUM } from '../templates/curriculum.ts';
-import { listTemplateCategoryOptions } from '../templates/categories.ts';
+import { listHiddenCategories, listTemplateCategoryOptions } from '../templates/categories.ts';
 
 /**
  * 构建模板库摘要，注入 AI 助手系统提示词，让 AI 知道用户模板库中已有哪些模板。
  *
- * 内置模板来自 CURRICULUM 常量（181 条），用户写入的内容来自 template_progress 表；
+ * 内置模板来自 CURRICULUM 常量（199 条），用户写入的内容来自 template_progress 表；
  * 自定义模板来自 custom_templates 表。两者合并为紧凑的文本摘要。
  * 摘要只列清单不含代码正文——AI 需要某个模板的完整内容（代码风格参考、完善已有
  * 条目前的旧内容）时，用 read_template 工具按 id 自行查询，避免每轮对话都注入
@@ -50,7 +50,10 @@ export function buildTemplateLibrarySummary(db: Db): string {
   const lines: string[] = [];
 
   // 内置课程模板：按分类列出名称、难度、状态、模板 ID（供 AI 在 template-add 中引用以完善已有条目）
+  // 已删除（隐藏）的分类不列：模板库里看不见的东西，AI 不该再往里写
+  const hiddenKeys = new Set(listHiddenCategories(db).map((c) => c.key));
   for (const cat of CURRICULUM) {
+    if (hiddenKeys.has(cat.key)) continue;
     const items: string[] = [];
     for (const t of cat.templates) {
       const p = progress.get(t.id);
@@ -100,9 +103,10 @@ export function buildTemplateLibrarySummary(db: Db): string {
 
   const mastered = [...progress.values()].filter((p) => p.status === 'mastered').length;
   const withContent = [...progress.values()].filter((p) => p.hasContent).length;
+  const visibleTotal = CURRICULUM.filter((c) => !hiddenKeys.has(c.key)).reduce((n, c) => n + c.templates.length, 0);
 
   const parts = [
-    `内置模板 ${CURRICULUM.reduce((n, c) => n + c.templates.length, 0)} 个（已掌握 ${mastered}、已写入内容 ${withContent}），自定义模板 ${customRows.length} 个。`,
+    `内置模板 ${visibleTotal} 个（已掌握 ${mastered}、已写入内容 ${withContent}），自定义模板 ${customRows.length} 个。`,
     '分类与模板列表：',
     lines.join('\n'),
     '标注「✏已有内容」的条目用户已写过 code/idea；需要了解某个模板的完整内容（对齐代码风格、在旧内容基础上完善）时，用 read_template 工具按 id 查询，不要凭摘要猜测其代码风格。',

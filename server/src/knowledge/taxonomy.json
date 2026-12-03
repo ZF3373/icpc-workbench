@@ -32,7 +32,7 @@
         {
           "code": "intro.sort-advanced",
           "name": "高效排序与逆序对",
-          "fullName": "高效排序与逆序对",
+          "fullName": "手写归并排序与快速排序",
           "templateIds": [
             "intro-sort-advanced"
           ]
@@ -40,9 +40,17 @@
         {
           "code": "intro.simulation",
           "name": "模拟与实现",
-          "fullName": "模拟与实现",
+          "fullName": "玩具谜题（环形与朝向模拟）",
           "templateIds": [
             "intro-simulation"
+          ]
+        },
+        {
+          "code": "intro.cantor-table",
+          "name": "找规律",
+          "fullName": "Cantor 表（蛇形编号定位）",
+          "templateIds": [
+            "intro-cantor-table"
           ]
         },
         {
@@ -80,9 +88,17 @@
         {
           "code": "intro.brute-force",
           "name": "枚举与剪枝",
-          "fullName": "枚举与剪枝",
+          "fullName": "三连击（全排列枚举）",
           "templateIds": [
             "intro-brute-force"
+          ]
+        },
+        {
+          "code": "intro.subset-enum",
+          "name": "子集枚举",
+          "fullName": "选数（子集枚举 + 素性判定）",
+          "templateIds": [
+            "intro-subset-enum"
           ]
         },
         {
@@ -110,9 +126,25 @@
         {
           "code": "basic.two-pointers",
           "name": "双指针",
-          "fullName": "双指针（滑动窗口）",
+          "fullName": "Books（和不超 k 的最长区间）",
           "templateIds": [
             "basic-two-pointers"
+          ]
+        },
+        {
+          "code": "basic.window-count",
+          "name": "窗口计数",
+          "fullName": "逛画展（覆盖所有画家的最短窗口）",
+          "templateIds": [
+            "basic-window-color"
+          ]
+        },
+        {
+          "code": "basic.window-replace",
+          "name": "窗口替换",
+          "fullName": "Vasya and String（至多改 k 次的最长同色段）",
+          "templateIds": [
+            "basic-window-replace"
           ]
         },
         {
@@ -134,15 +166,39 @@
         {
           "code": "basic.greedy",
           "name": "贪心",
-          "fullName": "贪心（区间调度）",
+          "fullName": "线段覆盖（最多不相交区间）",
           "templateIds": [
             "basic-greedy"
           ]
         },
         {
+          "code": "basic.greedy-water",
+          "name": "短作业优先",
+          "fullName": "排队接水（短作业优先）",
+          "templateIds": [
+            "basic-greedy-water"
+          ]
+        },
+        {
+          "code": "basic.greedy-milk",
+          "name": "单价贪心",
+          "fullName": "混合牛奶（按单价采购）",
+          "templateIds": [
+            "basic-greedy-milk"
+          ]
+        },
+        {
+          "code": "basic.greedy-road",
+          "name": "差分贪心",
+          "fullName": "铺设道路（相邻差分的贪心下界）",
+          "templateIds": [
+            "basic-greedy-road"
+          ]
+        },
+        {
           "code": "basic.regret-greedy",
           "name": "反悔贪心",
-          "fullName": "反悔贪心",
+          "fullName": "工作安排（反悔贪心选任务）",
           "templateIds": [
             "basic-regret-greedy"
           ]
@@ -150,9 +206,25 @@
         {
           "code": "basic.binary-answer",
           "name": "二分答案",
-          "fullName": "二分答案",
+          "fullName": "砍树（最大化砍伐高度）",
           "templateIds": [
             "basic-binary-answer"
+          ]
+        },
+        {
+          "code": "basic.jump-stones",
+          "name": "二分答案 + 贪心",
+          "fullName": "跳石头（最小化最大间隔）",
+          "templateIds": [
+            "basic-jump-stones"
+          ]
+        },
+        {
+          "code": "basic.orgrimmar",
+          "name": "二分答案 + 最短路",
+          "fullName": "通往奥格瑞玛（二分答案 + 最短路）",
+          "templateIds": [
+            "basic-orgrimmar"
           ]
         },
         {
@@ -166,17 +238,49 @@
         {
           "code": "basic.doubling",
           "name": "倍增",
-          "fullName": "倍增",
+          "fullName": "跑路（2^k 步可达预处理）",
           "templateIds": [
             "basic-doubling"
           ]
         },
         {
+          "code": "basic.flag-plan",
+          "name": "倍增 + 区间覆盖",
+          "fullName": "国旗计划（倍增跳跃做区间覆盖）",
+          "templateIds": [
+            "basic-flag-plan"
+          ]
+        },
+        {
+          "code": "basic.epidemic-control",
+          "name": "树上倍增",
+          "fullName": "疫情控制（二分 + 树上倍增 + 贪心）",
+          "templateIds": [
+            "basic-epidemic-control"
+          ]
+        },
+        {
           "code": "basic.divide-conquer",
           "name": "分治",
-          "fullName": "分治",
+          "fullName": "逆序对（归并分治）",
           "templateIds": [
             "basic-divide-conquer"
+          ]
+        },
+        {
+          "code": "basic.closest-pair",
+          "name": "分治 + 几何",
+          "fullName": "平面最近点对（分治 + 跨中线扫描）",
+          "templateIds": [
+            "basic-closest-pair"
+          ]
+        },
+        {
+          "code": "basic.carpet-cover",
+          "name": "分治构造",
+          "fullName": "地毯填补（棋盘覆盖的分治构造）",
+          "templateIds": [
+            "basic-carpet-cover"
           ]
         },
         {
@@ -224,9 +328,17 @@
         {
           "code": "search.memo",
           "name": "记忆化搜索",
-          "fullName": "记忆化搜索",
+          "fullName": "滑雪（二维最长下降路径）",
           "templateIds": [
             "search-memo"
+          ]
+        },
+        {
+          "code": "search.memo-function",
+          "name": "递归缓存",
+          "fullName": "Function（递归定义直接缓存）",
+          "templateIds": [
+            "search-memo-function"
           ]
         },
         {
@@ -411,9 +523,17 @@
         {
           "code": "ds.sqrt-split",
           "name": "根号分治",
-          "fullName": "根号分治",
+          "fullName": "哈希冲突（按模数分块预处理）",
           "templateIds": [
             "ds-sqrt-split"
+          ]
+        },
+        {
+          "code": "ds.array-queries",
+          "name": "步长分治",
+          "fullName": "Array Queries（按步长分治）",
+          "templateIds": [
+            "ds-array-queries"
           ]
         },
         {
@@ -495,9 +615,17 @@
         {
           "code": "dp.state-design",
           "name": "DP 状态设计与转移",
-          "fullName": "DP 状态设计与转移（入门）",
+          "fullName": "数字三角形（路径最大和）",
           "templateIds": [
             "dp-state-design"
+          ]
+        },
+        {
+          "code": "dp.choir",
+          "name": "LIS 应用",
+          "fullName": "合唱队形（正反两遍 LIS 拼峰）",
+          "templateIds": [
+            "dp-choir"
           ]
         },
         {
@@ -1552,9 +1680,17 @@
         {
           "code": "misc.table-cast",
           "name": "打表与卡常",
-          "fullName": "打表与卡常",
+          "fullName": "质因子（分段打表）",
           "templateIds": [
             "misc-table-cast"
+          ]
+        },
+        {
+          "code": "misc.fast-io",
+          "name": "卡常",
+          "fullName": "矩阵乘法（循环顺序与取模卡常）",
+          "templateIds": [
+            "misc-fast-io"
           ]
         },
         {
@@ -1576,9 +1712,17 @@
         {
           "code": "misc.cdq-whole",
           "name": "CDQ 分治与整体二分",
-          "fullName": "CDQ 分治与整体二分",
+          "fullName": "陌上花开（三维偏序 CDQ）",
           "templateIds": [
             "misc-cdq-whole"
+          ]
+        },
+        {
+          "code": "misc.overall-binary",
+          "name": "整体二分",
+          "fullName": "MET-Meteors（整体二分）",
+          "templateIds": [
+            "misc-overall-binary"
           ]
         },
         {
