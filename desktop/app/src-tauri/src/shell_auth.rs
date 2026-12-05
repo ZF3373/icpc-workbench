@@ -170,6 +170,12 @@ fn spec_of(platform: &str) -> Option<&'static LoginSpec> {
     LOGIN_SPECS.iter().find(|s| s.platform == platform)
 }
 
+/// 代理平台的隐藏助手窗 label（查 AGENT_PLATFORMS 表）
+#[cfg(not(windows))]
+fn agent_worker(platform: &str) -> Option<&'static str> {
+    AGENT_PLATFORMS.iter().find(|(p, _, _)| *p == platform).map(|(_, w, _)| *w)
+}
+
 /// WebView 同源代理平台表：(platform, 隐藏助手窗 label, 站点首页 URL)。
 /// 这些站点前置 Cloudflare 且按客户端 TLS 指纹放行——Node 直连必被拦，唯一稳健通道
 /// 是壳内 WebView 同源抓取（QOJ 2026-10 / VJudge 2026-11 实测）。每个平台一个隐藏助手窗
@@ -286,6 +292,8 @@ const LOGIN_WATCH: Duration = Duration::from_secs(10 * 60);
 const IDENTIFY_EVERY: Duration = Duration::from_secs(10);
 /// QOJ 保活连续失败 N 次后弹出可见登录窗请人工过盾（挑战可能是交互式的）
 const KEEPALIVE_FAIL_SHOW: u32 = 2;
+/// 保活失败自动弹窗的冷却：挑战一直过不去时别每 40 分钟就弹一次（issue #77 的「反复跳出」）
+const KEEPALIVE_POPUP_COOLDOWN: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// 抓到的凭据：字段 key → 裸值（key 按 LoginSpec.fields 归并，取先到的非空值）
 type Creds = Vec<(String, String)>;
@@ -294,6 +302,8 @@ type Creds = Vec<(String, String)>;
 struct KeepaliveState {
     last: tokio::time::Instant,
     fails: u32,
+    /// 上次因保活失败自动弹出可见验证窗的时刻（冷却用）
+    last_popup: Option<tokio::time::Instant>,
 }
 
 /// 启动保活任务（setup 里调用一次）
@@ -319,6 +329,7 @@ async fn run(app: AppHandle) {
         .map(|_| KeepaliveState {
             last: tokio::time::Instant::now() - KEEPALIVE_EVERY + FIRST_KEEPALIVE_DELAY,
             fails: 0,
+            last_popup: None,
         })
         .collect();
     loop {
@@ -347,7 +358,7 @@ async fn run(app: AppHandle) {
         for (i, (platform, worker, url)) in AGENT_PLATFORMS.iter().enumerate() {
             if keepalive[i].last.elapsed() >= KEEPALIVE_EVERY {
                 keepalive[i].last = tokio::time::Instant::now();
-                keepalive_tick(&app, port, platform, worker, url, &mut keepalive[i].fails).await;
+                keepalive_tick(&app, port, platform, worker, url, &mut keepalive[i]).await;
             }
         }
     }
@@ -391,6 +402,12 @@ async fn handle_login(app: &AppHandle, port: u16, req: &PendingRequest) {
             }
         }
         if logged_in {
+            // macOS：首次登录的用户还没绑定账号，核心侧不算「已配置」，驱动不会自建助手窗；
+            // 这里显式拉一次，否则下面「等守护脚本上线」必然空等（Windows 由登录窗内脚本自己轮询）。
+            #[cfg(not(windows))]
+            if let Some(worker) = agent_worker(spec.platform) {
+                provision_agent_window(app, port, spec.platform, worker).await;
+            }
             // 回报成功前先等守护脚本上线：客户端收到成功后会立刻自动重检凭据，
             // 若此刻代理还没就绪，那次检测会超时变红，用户就会以为「登录了还是失败」
             let wait_start = tokio::time::Instant::now();
@@ -543,28 +560,44 @@ async fn handle_pull(app: &AppHandle, port: u16, req: &PendingRequest) {
 }
 
 /// 代理平台周期保活：刷新助手窗口（重导航续签 Cloudflare 凭据 + 重建守护脚本）；
-/// 连续失败多半是挑战需要人工交互，弹窗请人工过盾
-async fn keepalive_tick(app: &AppHandle, port: u16, platform: &str, worker: &str, url: &str, fails: &mut u32) {
+/// 连续失败多半是挑战需要人工交互，弹窗请人工过盾（同一平台 2 小时内最多弹一次）
+async fn keepalive_tick(app: &AppHandle, port: u16, platform: &str, worker: &str, url: &str, state: &mut KeepaliveState) {
     if !platform_configured(port, platform).await {
-        *fails = 0;
+        state.fails = 0;
         return;
     }
     let label = platform_label(platform);
     crate::logln(&format!("[shell-auth] 保活：刷新 {label} 助手窗口（续签 Cloudflare 凭据 + 重建守护脚本）"));
     match renew_agent(app, port, platform, worker, url).await {
         Some(message) => {
-            *fails = 0;
+            state.fails = 0;
             crate::logln(&format!("[shell-auth] {label} 保活完成（{message}）"));
             post_result(port, "keepalive", None, true, &message).await;
             return;
         }
         None => {
-            *fails += 1;
+            state.fails += 1;
         }
     }
-    if *fails >= KEEPALIVE_FAIL_SHOW {
+    if state.fails >= KEEPALIVE_FAIL_SHOW {
+        state.fails = 0;
+        // 冷却中（挑战一直过不去）不再弹窗：状态栏已如实报失败，反复弹窗只会打扰用户
+        let cooling = state
+            .last_popup
+            .map(|t| t.elapsed() < KEEPALIVE_POPUP_COOLDOWN)
+            .unwrap_or(false);
+        if cooling {
+            let message = format!("自动续签仍未成功：请到设置页点「刷新 {label} 助手窗口」手动完成验证");
+            crate::logln(&format!("[shell-auth] {label} 保活连续失败（弹窗冷却中，不重复弹出）"));
+            post_status(
+                port,
+                &json!({ "kind": "keepalive", "ok": false, "pushed": false, "message": message, "at": now_secs() }),
+            )
+            .await;
+            return;
+        }
         // 连续失败多半是挑战需要人工交互：弹出可见窗口，用户点一下即恢复
-        *fails = 0;
+        state.last_popup = Some(tokio::time::Instant::now());
         crate::logln(&format!("[shell-auth] {label} 保活连续失败，弹出登录窗口请人工完成验证"));
         let _ = ensure_window(
             app,
@@ -642,13 +675,18 @@ fn inject_agent(app: &AppHandle, label: &str, port: u16, platform: &str) {
     }
 }
 
-/// 助手窗（隐藏）的坐标：放到远离屏幕的位置。
-///
-/// macOS 不能用 visible(false)：WKWebView 的隐藏视图会被 WebKit 判为不可见，
-/// 于是降频甚至挂起定时器（守护脚本靠定时器轮询，一旦挂起同步就永远等不到结果）。
-/// 挪到屏幕外则是「显示中的窗口」，既不打扰用户，也不会触发降频。
-#[cfg(not(windows))]
-const AGENT_OFFSCREEN: f64 = 20_000.0;
+// macOS 助手窗为什么可以真正隐藏（issue #77 的结论）：
+//
+// 早期版本担心 `visible(false)` 会让 WebKit 把 WKWebView 判为不可见而降频/挂起定时器，
+// 于是改成「可见但挪到屏幕外」（`position(20_000, 20_000)`）。但 AppKit 会把窗口 frame
+// 约束回屏幕内（`constrainFrameRect:toScreen:`），「屏幕外的隐藏窗」实际落在屏幕右下角，
+// 表现为一个**真·可见的「QOJ 助手」窗口**，用户什么都没点它就冒出来。
+//
+// 隐藏窗其实不影响这条链路：macOS 的轮询由壳的原生驱动（`spawn_agent_driver`）承担，
+// 页面里没有常驻定时器（见 `MAC_AGENT_GRAB_FN`），只在被 `eval` 时执行一次同源 fetch；
+// 而 `background_throttling(Disabled)` 在 macOS 14+ 会关掉 WKWebView 的 inactive
+// scheduling，导航触发的 Cloudflare 挑战脚本照常跑。所以两个平台统一用 `visible(false)`，
+// 不再依赖「窗口坐标」这种会被系统改写的副作用（见 ensure_window 的 macOS 分支）。
 
 /// macOS 驱动一轮：从核心领一个任务 → 在助手窗页面里同源抓取 → 把结果回传核心。
 ///
@@ -761,19 +799,50 @@ async fn eval_json(app: &AppHandle, worker: &str, script: &str, timeout: Duratio
 /// 任务轮询。两种情况下 /next、/result 的语义都一样，适配器与解析层零改动。
 ///
 /// 没有助手窗时不能空转打核心：窗口未就绪就睡一会儿，等保活任务把它建出来。
+///
+/// ⚠ 只有「核心侧该平台已配置」才建窗（issue #77）：原先这里无条件拉起窗口，于是没配过
+/// QOJ / VJudge 账号的用户一开软件就看到两个助手窗弹出来；用户把它关掉，下一拍又被拉起来
+/// （关窗 = 窗口消失 = 触发重建），形成「反复跳出」。未配置就该完全不建窗——有了账号/
+/// 凭据之后下一轮探测会自己补上。
 #[cfg(not(windows))]
 fn spawn_agent_driver(app: AppHandle, platform: &'static str, worker: &'static str) {
     tauri::async_runtime::spawn(async move {
+        // 未配置时的探测节奏：起步 10 秒（用户刚绑定账号就点同步，窗口要尽快就绪），
+        // 一直没配置就逐步退避到 60 秒——GET /api/settings 不算小，别长期每 10 秒问一次
+        const PROBE_MIN: Duration = Duration::from_secs(10);
+        const PROBE_MAX: Duration = Duration::from_secs(60);
+        // 建窗失败后的重试间隔（别把「窗口建不出来」变成忙等）
+        const PROVISION_RETRY: Duration = Duration::from_secs(30);
+        let mut configured = false;
+        let mut probe_every = PROBE_MIN;
+        let mut last_probe = tokio::time::Instant::now() - PROBE_MIN;
+        let mut last_provision: Option<tokio::time::Instant> = None;
         loop {
             let Some(port) = current_port(&app) else {
                 tokio::time::sleep(POLL_TICK).await;
                 continue;
             };
             if app.get_webview_window(worker).is_none() {
-                // 窗口没建（保活 20 分钟才首建）或被用户关掉了：这里主动拉起，
-                // 否则「一开软件就同步」会白等 20 分钟，关窗后更是永远不再工作。
-                // 幂等：renew_agent 先 ensure_window 再导航，窗口已在时只是刷新。
-                provision_agent_window(&app, port, platform, worker).await;
+                // 窗口不在：只在「已配置」且过了重试冷却时才建，未配置就安静跳过
+                if last_probe.elapsed() >= probe_every {
+                    last_probe = tokio::time::Instant::now();
+                    configured = platform_configured(port, platform).await;
+                    probe_every = if configured {
+                        PROBE_MIN
+                    } else {
+                        (probe_every * 2).min(PROBE_MAX)
+                    };
+                }
+                let cooling = last_provision
+                    .map(|t| t.elapsed() >= PROVISION_RETRY)
+                    .unwrap_or(true);
+                if configured && cooling {
+                    last_provision = Some(tokio::time::Instant::now());
+                    // 窗口没建（保活 20 分钟才首建）或被系统关掉了：主动拉起，
+                    // 否则「一开软件就同步」会白等 20 分钟，关窗后更是永远不再工作。
+                    // 幂等：renew_agent 先 ensure_window 再导航，窗口已在时只是刷新。
+                    provision_agent_window(&app, port, platform, worker).await;
+                }
                 tokio::time::sleep(POLL_TICK).await;
                 continue;
             }
@@ -875,13 +944,12 @@ async fn ensure_window(app: &AppHandle, label: &str, url: &str, title: &str, vis
             }
             #[cfg(not(windows))]
             {
-                // macOS：不用 visible(false)（会被 WebKit 判为不可见而降频/挂起定时器），
-                // 改为把窗口挪到屏幕外——见 AGENT_OFFSCREEN 说明。background_throttling
-                // 只在 macOS 14+ 生效，两招都上，老系统也有保障。
+                // macOS：与 Windows 一样用 visible(false)，理由见文件头「macOS 助手窗为什么
+                // 可以真正隐藏」（旧写法「挪到屏幕外」会被 AppKit 拉回屏幕内 → 用户看到弹窗）。
+                // background_throttling 只在 macOS 14+ 生效，老系统靠驱动按需 eval，不依赖页面定时器。
                 builder = builder
                     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-                    .visible(true)
-                    .position(AGENT_OFFSCREEN, AGENT_OFFSCREEN);
+                    .visible(false);
                 if platform.is_some() {
                     // WKWebView 的 eval 不跨文档存活：每个新文档一开始就注入抓取函数
                     builder = builder.initialization_script(MAC_AGENT_GRAB_FN);
