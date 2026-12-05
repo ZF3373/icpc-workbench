@@ -5,6 +5,7 @@ import {
   REVIEW_REQUEST_TEXT,
   contestJumpWarning,
   reviewRequestText,
+  shouldWaitForContestList,
 } from '../src/pages/assistantContest.ts'
 
 /**
@@ -81,4 +82,14 @@ test('contestJumpWarning：说明推导失败原因并声明保留预填文本',
   assert.match(msg, /尚未同步|已被清理/)
   assert.match(msg, /已保留复盘请求文本/)
   assert.match(REVIEW_REQUEST_TEXT, /请复盘这场比赛/, '兜底预填文本仍是完整的复盘请求')
+})
+
+test('shouldWaitForContestList：清单未就绪必须等，不能提前清掉 ?contest= 参数', () => {
+  // 从赛事中心点「去 AI 复盘」时，清单是异步拉的：深链 effect 往往先于清单执行。
+  // 这时若先清地址栏参数，清单落定后 effect 重跑就看不到 ?contest=，整条深链被静默丢弃。
+  assert.equal(shouldWaitForContestList('codeforces:1877', null), true)
+  assert.equal(shouldWaitForContestList('codeforces:1877', []), false, '清单已落定（哪怕为空）就消费')
+  assert.equal(shouldWaitForContestList('codeforces:1877', [contest()]), false)
+  assert.equal(shouldWaitForContestList(null, null), false, '没有 contest 参数时不必等')
+  assert.equal(shouldWaitForContestList(null, []), false)
 })

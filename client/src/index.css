@@ -4799,6 +4799,147 @@ html.app-hidden *::after {
   margin-bottom: 0;
 }
 
+/* ---------- 助手气泡内部：思维链 / 校验提示 / 用量 / 生成中反馈 ---------- */
+
+/* 思维链：次级信息、默认折叠。样式走 token（原先是组件里的内联硬编码，
+   .ai-reasoning 这个类名在样式表里没有任何规则） */
+.ai-reasoning {
+  margin-bottom: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--overlay-2);
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.ai-reasoning-summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+  transition: color var(--dur-2) var(--ease-standard);
+}
+
+.ai-reasoning-summary:hover {
+  color: var(--text);
+}
+
+/* summary 是原生可聚焦元素：键盘展开时要有可见焦点 */
+.ai-reasoning-summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.ai-reasoning-body {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  opacity: 0.85;
+}
+
+/* 操作块没通过格式校验时的解释：与思维链同底，字号更小一档 */
+.ai-block-issues {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--overlay-2);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.ai-block-issues ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* 用量：右对齐 + 等宽数字，token 数变化时宽度不抖 */
+.ai-usage {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 首 token 到达前的占位：三点 + 文案，替代原先只有一个转圈的空气泡 */
+.ai-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.ai-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ai-thinking-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+  animation: ai-thinking-dot 1.2s var(--ease-standard) infinite;
+}
+
+.ai-thinking-dots i:nth-child(2) {
+  animation-delay: 150ms;
+}
+
+.ai-thinking-dots i:nth-child(3) {
+  animation-delay: 300ms;
+}
+
+@keyframes ai-thinking-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+/* 流式光标：只挂在「正在写字的那个块」末尾。
+   流式会把正文切成「已写定 / 还在增长」两个 .markdown-body（见 Markdown.tsx 的
+   MarkdownStreaming），所以必须限定到最后一个，否则两个块各挂一个光标。
+   代码卡 / 表格 / 列表 / 引用不挂：挂在容器上会另起一行，看起来像多出一行空白。 */
+.plan-chat-msg-assistant.is-streaming .assistant-message-text > .markdown-body:last-of-type > :last-child:not(pre):not(table):not(ul):not(ol):not(blockquote):not(.md-code-card):not(.md-table-wrap)::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  border-radius: 1.5px;
+  background: var(--brand);
+  animation: ai-caret-blink 1s steps(1, end) infinite;
+}
+
+@keyframes ai-caret-blink {
+  0% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-thinking-dots i,
+  .plan-chat-msg-assistant.is-streaming .assistant-message-text > .markdown-body:last-of-type > :last-child::after {
+    animation: none;
+  }
+}
+
 .plan-chat-input {
   display: flex;
   flex-wrap: wrap;
@@ -7196,6 +7337,58 @@ body {
   overflow: visible;
 }
 
+/* ---------- 指标卡列数：按「容器实际宽度」定，不按视口 ----------
+   auto-fit 在中等宽度下会把 4 张卡折成 3+1（末行一张孤卡，左重右轻）。
+   改为按卡片张数给固定列数，并让断点跟随指标带自身的宽度（容器查询）——
+   侧栏展开/收起、窗口缩放、整页缩放都会改变可用宽度，只看视口会算错。
+   阈值 = 列数 × 168px 最小卡宽 + (列数-1) × 12px 间距：
+     4 张：≥708px 四列 / 348–707px 两行两列 / <348px 单列
+     3 张：≥528px 三列 / <528px 单列
+     2 张：≥348px 两列 / <348px 单列
+   改阈值时三处要一起改：min-width、与之配对的 max-width（= min-width - 1）、
+   以及这里的注释。max-width 写错会让两档规则同时命中或同时落空。
+   不支持容器查询的环境退回上面的 auto-fit（与改动前一致）。 */
+.stats-strip-host {
+  container-type: inline-size;
+}
+
+@container (min-width: 708px) {
+  .stats-strip[data-count='4'] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 348px) and (max-width: 707px) {
+  .stats-strip[data-count='4'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 528px) {
+  .stats-strip[data-count='3'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 348px) {
+  .stats-strip[data-count='2'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 527px) {
+  .stats-strip[data-count='3'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 347px) {
+  .stats-strip[data-count='4'],
+  .stats-strip[data-count='2'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .stat-item {
   display: flex;
   flex-direction: column;
@@ -7204,7 +7397,6 @@ body {
   min-width: 0;
   padding: var(--card-pad);
   border: 1px solid var(--card-border);
-  border-right: 1px solid var(--card-border);
   border-radius: var(--card-radius);
   background: var(--surface);
 }
@@ -7991,6 +8183,13 @@ body {
 .stat-item[data-value-tone='neutral'] .stat-strip-icon {
   color: var(--text-2) !important;
   background: var(--surface-2) !important;
+}
+
+/* warn 档图标：与数值同色（Today「到期复习」有到期项时用）。
+   缺这条时数字是琥珀色、图标仍是中性灰，同一张卡里语义读不一致。 */
+.stat-item[data-value-tone='warn'] .stat-strip-icon {
+  color: var(--amber) !important;
+  background: var(--amber-soft) !important;
 }
 
 /* ============================================================

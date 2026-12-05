@@ -1315,8 +1315,9 @@ export function preprocessMath(text: string): string {
   // 裸数学包裹、符号归一化）看到的都是不含竖线的公式，表格结构全程安全
   const tableSafe = escapePipesInTableMath(marked)
   const normalized = normalizeMathSymbols(wrapBareMath(normalizeMathDelimiters(stripOuterCodeFence(tableSafe))))
-  // 最后一道闸：改写步骤（围栏转公式等）可能把哨兵塞进 $$ 里，KaTeX 遇私有区字符
-  // 会解析失败，宁可丢掉一个高亮也不能让公式崩掉
+  // 最后一道闸：改写步骤（围栏转公式、`\[…\]` 归一化等）可能把哨兵塞进公式里，
+  // KaTeX 遇私有区字符会解析失败。行内公式把哨兵提到公式外侧保住高亮，
+  // 块级公式才剔除（详见 markdownMark.ts 的 stripMarkSentinelsInMath）
   // 货币 $ 放在最末尾（issue #18）：此时 `$…$` 的配对关系就是 remark 将来看见的关系，
   // 前面的改写步骤也不会再往刚转义的 `\$` 里塞东西。
   return escapeCurrencyDollars(enhanceMathLayoutInText(stripMarkSentinelsInMath(normalized)))

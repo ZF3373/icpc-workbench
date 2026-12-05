@@ -178,20 +178,33 @@ export function needsMarkClose(text: string, skip?: (i: number) => boolean): boo
 }
 
 /**
- * 兜底：去掉落在 `$…$` / `$$…$$` **内部**的哨兵。
+ * 兜底：处理落在 `$…$` / `$$…$$` **内部**的哨兵。
  *
  * 正常路径下哨兵只会出现在公式之外（扫描阶段已跳过公式区），但围栏转公式、
- * 缩进块转公式等"改写"步骤可能把带哨兵的文本塞进 `$$` 里，而 KaTeX 遇到
- * 私有区字符会直接解析失败（公式退化成源码文本）。这里做最后一道闸：
- * 宁可丢掉一个高亮，也不能让公式崩掉。
+ * 缩进块转公式、`\[…\]` 归一化等"改写"步骤可能把带哨兵的文本塞进公式里，
+ * 而 KaTeX 遇到私有区字符会直接解析失败（公式退化成源码文本）。
+ *
+ * 这里做最后一道闸，且**分两种处理**：
+ *   · 行内公式 `$…$`：哨兵不能留在公式里，但**直接删掉会让高亮无声消失**——
+ *     用户看到的是"整句话被吞进公式、既没有底色也没有 `==`"（issue：亮色主题下
+ *     高亮完全不可见）。改为把开定界符提到公式前、闭定界符提到公式后：
+ *     高亮照常包住这段公式，KaTeX 也拿不到私有区字符。
+ *   · 块级公式 `$$…$$`：哨兵提到块外会落到不同父节点，rehypeMark 配不上对，
+ *     反而把字面 `==` 漏进正文（比丢高亮更糟），所以仍然剔除。
  */
 export function stripMarkSentinelsInMath(text: string): string {
   if (!text.includes(MARK_OPEN) && !text.includes(MARK_CLOSE)) return text
   return text
     .split(/(\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g)
-    .map((seg, i) =>
-      i % 2 === 1 ? seg.split(MARK_OPEN).join('').split(MARK_CLOSE).join('') : seg,
-    )
+    .map((seg, i) => {
+      if (i % 2 === 0) return seg
+      const opens = seg.split(MARK_OPEN).length - 1
+      const closes = seg.split(MARK_CLOSE).length - 1
+      if (opens === 0 && closes === 0) return seg
+      const body = seg.split(MARK_OPEN).join('').split(MARK_CLOSE).join('')
+      if (seg.startsWith('$$')) return body
+      return MARK_OPEN.repeat(opens) + body + MARK_CLOSE.repeat(closes)
+    })
     .join('')
 }
 

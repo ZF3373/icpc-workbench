@@ -94,6 +94,7 @@ import {
   REVIEW_REQUEST_TEXT,
   contestJumpWarning,
   reviewRequestText,
+  shouldWaitForContestList,
 } from './assistantContest'
 import type { ListCreateDraft, PlanCreateDraft, TemplateAddDraft } from '../aiBlocks'
 
@@ -936,7 +937,9 @@ export default function Assistant() {
           return prev
         })
       })
-      .catch(() => {})
+      // 加载失败也要让 contests 落定（空清单）：否则带 ?contest= 的深链会一直等下去，
+      // 参数留在地址栏、输入框也没有任何反馈。落成空清单后会走「推导不出该场」的提示分支。
+      .catch(() => setContests([]))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -947,24 +950,27 @@ export default function Assistant() {
    */
   useEffect(() => {
     const urlPlan = searchParams.get('plan')
-    if (urlPlan !== null) {
-      const v = Number(urlPlan)
-      if (Number.isInteger(v) && v > 0) updateActiveSessionPlanId(v)
-      setSearchParams({}, { replace: true })
-    }
     // ?ask=<预填文本>：外部学习资源（cp-algorithms 等）的「让 AI 中文讲解」入口。
     // 不建会话、不绑上下文——它只是一段现成的提问，用户仍可改完再发。
     const urlAsk = searchParams.get('ask')
+    const urlContest = searchParams.get('contest')
+    if (urlPlan === null && urlAsk === null && urlContest === null) return
+    // contest 要等清单加载完才能推导场次：清单未就绪时**不能先清参数**，
+    // 否则 contests 落定后本 effect 重跑时参数已经没了，深链被静默丢弃
+    //（表现：从赛事中心点「去 AI 复盘」后输入框毫无反应）。
+    if (shouldWaitForContestList(urlContest, contests)) return
+    // 参数确认能消费了才一次性清掉（plan / ask 都不依赖异步数据）
+    setSearchParams({}, { replace: true })
+    if (urlPlan !== null) {
+      const v = Number(urlPlan)
+      if (Number.isInteger(v) && v > 0) updateActiveSessionPlanId(v)
+    }
     if (urlAsk !== null) {
-      setSearchParams({}, { replace: true })
       const text = urlAsk.trim()
       // 输入框已有草稿时不覆盖：用户手写到一半的内容比深链预填更该保留
       if (text) setChatState((prev) => (prev.input.trim() ? prev : { ...prev, input: text }))
     }
-    const urlContest = searchParams.get('contest')
-    if (urlContest === null) return
-    setSearchParams({}, { replace: true })
-    if (contests === null) return // 清单未就绪：等 contests 落定后本 effect 重跑再消费
+    if (urlContest === null || contests === null) return
     const jumped = contests.find((c) => c.key === urlContest)
     if (jumped) {
       const session = createSession(undefined, undefined, jumped.key)
@@ -2100,8 +2106,16 @@ export default function Assistant() {
             {sending &&
               (!messages.some((m) => m.role === 'assistant' && m.content !== '') ||
                 messages[messages.length - 1]?.role !== 'assistant') && (
+              /* 首 token 到达前的占位：三点 + 文案，说明「在等模型」而不是卡住 */
               <div className="plan-chat-msg plan-chat-msg-assistant">
-                <Spin size="small" />
+                <span className="ai-thinking">
+                  <span className="ai-thinking-dots" aria-hidden>
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span>正在思考…</span>
+                </span>
               </div>
             )}
             </div>

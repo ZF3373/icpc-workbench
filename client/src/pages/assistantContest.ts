@@ -41,6 +41,21 @@ export function reviewRequestText(contest: ParticipatedContest): string {
 }
 
 /**
+ * `?contest=<key>` 深链是否要**等比赛清单就绪**再消费。
+ *
+ * 清单是异步拉的：从赛事中心点「去 AI 复盘」时，Assistant 挂载后的深链 effect 往往
+ * 先于清单到达执行。此时**绝不能先清地址栏参数** —— 参数一清，清单落定后 effect
+ * 重跑就再也看不到 `?contest=`，整条深链被静默丢弃（表现：点了按钮输入框毫无反应）。
+ * 所以「要等」时必须连参数一起原样留着。
+ */
+export function shouldWaitForContestList(
+  urlContest: string | null,
+  contests: ParticipatedContest[] | null,
+): boolean {
+  return urlContest !== null && contests === null
+}
+
+/**
  * `?contest=<key>` 从赛事中心跳转过来、但本地推导不出该场时的提示。
  * **不静默丢弃**：明确说明原因，并保留预填的复盘请求文本，让用户能手动选场。
  */

@@ -1020,11 +1020,12 @@ console.log('\n[12] 排版分层：标题色条 + 粗体着色 + 高亮着色')
 
 check('CSS 定义了三层重点着色（高亮 / 粗体），且用 Token 不用字面量', () => {
   const css = readFileSync(join(clientRoot, 'src', 'index.css'), 'utf8')
-  // 高亮：文字色 + 同色系淡底（--mark-text 是**正文专用**的深一档，不能直接用 --amber：
-  // 亮色主题下 --amber 在淡琥珀底上只有 2.05:1，见 test/contrastCheck.mjs）
+  // 高亮：文字色 + 同色系淡底。底色走**高亮专用**的 --mark-bg（比徽章用的 --amber-soft
+  // 实一档，长文本里的高亮才看得见）；文字色 --mark-text 是正文专用的深一档，不能直接用
+  // --amber（亮色主题下 --amber 在淡琥珀底上只有 2.05:1，见 test/contrastCheck.mjs）
   assert.ok(
-    /\.markdown-body mark[\s\S]{0,500}?background:\s*var\(--amber-soft\)/.test(css),
-    '高亮缺少 --amber-soft 底色',
+    /\.markdown-body mark[\s\S]{0,500}?background:\s*var\(--mark-bg\)/.test(css),
+    '高亮缺少 --mark-bg 底色',
   )
   assert.ok(
     /\.markdown-body mark[\s\S]{0,500}?color:\s*var\(--mark-text\)/.test(css),
@@ -1035,12 +1036,12 @@ check('CSS 定义了三层重点着色（高亮 / 粗体），且用 Token 不�
     /\.markdown-body strong\s*\{[^}]*color:\s*var\(--strong-text\)/.test(css),
     '粗体缺少 --strong-text 着色',
   )
-  // 两套主题都要声明这两个 Token（否则亮色主题会 fallback 到暗色值）
+  // 两套主题都要声明这三个 Token（否则亮色主题会 fallback 到暗色值）
   const rootAt = css.indexOf(':root')
   const root = css.slice(rootAt, css.indexOf('}', rootAt))
   const lightAt = css.indexOf("[data-theme='light']")
   const light = css.slice(lightAt, css.indexOf('}', lightAt))
-  for (const token of ['--mark-text', '--strong-text']) {
+  for (const token of ['--mark-bg', '--mark-text', '--strong-text']) {
     assert.ok(root.includes(`${token}:`), `:root（暗色）缺少 ${token}`)
     assert.ok(light.includes(`${token}:`), `亮色主题缺少 ${token}`)
   }

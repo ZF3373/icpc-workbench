@@ -286,9 +286,21 @@ describe('哨兵防伪造与公式兜底', () => {
     assert.equal(stripMarkSentinels(`${MARK_OPEN}${MARK_OPEN}`), '')
   })
 
-  it('stripMarkSentinelsInMath 去掉公式内的哨兵（KaTeX 遇私有区字符会解析失败）', () => {
-    // 哨兵**落在 `$…$` 内部**：必须剔除，否则 KaTeX 拿到私有区字符直接解析失败
-    assert.equal(stripMarkSentinelsInMath(`$x${MARK_OPEN}y${MARK_CLOSE}$`), '$xy$')
+  it('stripMarkSentinelsInMath：行内公式里的哨兵提到公式外侧，块级公式里才剔除', () => {
+    // 哨兵**落在 `$…$` 内部**：不能留在原地（KaTeX 拿到私有区字符直接解析失败），
+    // 但也不能直接删——那会让高亮无声消失（整句被吞进公式、既无底色也无 `==`）。
+    // 提到公式外侧后高亮照常包住这段公式。
+    assert.equal(
+      stripMarkSentinelsInMath(`$x${MARK_OPEN}y${MARK_CLOSE}$`),
+      `${MARK_OPEN}$xy$${MARK_CLOSE}`,
+    )
+    // 只欠一个开定界符（闭定界符在公式外）：开定界符同样提到公式前，配对关系不变
+    assert.equal(
+      stripMarkSentinelsInMath(`$x${MARK_OPEN}y$ 后半段${MARK_CLOSE}`),
+      `${MARK_OPEN}$xy$ 后半段${MARK_CLOSE}`,
+    )
+    // 块级公式跨段落：提到块外会落到不同父节点、rehypeMark 配不上对，反而漏出字面 `==`
+    assert.equal(stripMarkSentinelsInMath(`$$x${MARK_OPEN}y${MARK_CLOSE}z$$`), '$$xyz$$')
     // 哨兵在公式**外面**（`==$O(n)$==` 的正常形态）：必须保留，否则高亮丢了
     assert.equal(
       stripMarkSentinelsInMath(`${MARK_OPEN}$O(n)$${MARK_CLOSE}`),

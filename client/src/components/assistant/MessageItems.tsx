@@ -74,7 +74,9 @@ export const UserMessageItem = memo(function UserMessageItem({ m, index, flash, 
           )}
         </div>
       )}
-      {m.content && <div className="assistant-message-text"><Markdown text={m.content} /></div>}
+      {/* 用户气泡开 breaks：输入框里 Shift+Enter 的换行必须原样显示。
+          不开的话软换行会被折叠成一行，用户会以为消息被改过了。 */}
+      {m.content && <div className="assistant-message-text"><Markdown text={m.content} breaks /></div>}
       {/* 按钮行对纯附件消息（content 为空）同样渲染：否则粘贴图片直接发送后
           找不到「再次编辑」入口；「复制」无文本可复制，仅在有内容时出现 */}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
@@ -166,7 +168,8 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
     <div
       data-msg-index={index}
       data-role="assistant"
-      className={`plan-chat-msg plan-chat-msg-assistant${flash ? ' is-flash' : ''}`}
+      // is-streaming 只给「正在生成」的那一条：CSS 靠它在正文末尾挂流式光标
+      className={`plan-chat-msg plan-chat-msg-assistant${flash ? ' is-flash' : ''}${streaming ? ' is-streaming' : ''}`}
     >
       {m.reasoning && (
         <details
@@ -174,19 +177,9 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
           // 思考进行中（本条消息还在推流且正文未开始）自动展开，思维链实时可见；
           // 正文一开始或流结束后改为非受控，用户可自由开合（issue #27）
           open={streaming && !text.trim() ? true : undefined}
-          style={{
-            marginBottom: 8,
-            padding: '6px 12px',
-            background: 'var(--overlay-2)',
-            borderRadius: 6,
-            fontSize: 13,
-            color: 'var(--text-2)',
-          }}
         >
-          <summary style={{ cursor: 'pointer', userSelect: 'none', fontWeight: 500 }}>
-            💭 思考过程
-          </summary>
-          <div className="assistant-message-text assistant-message-reasoning" style={{ marginTop: 6, whiteSpace: 'pre-wrap', opacity: 0.85 }}>
+          <summary className="ai-reasoning-summary">💭 思考过程</summary>
+          <div className="assistant-message-text assistant-message-reasoning ai-reasoning-body">
             {m.reasoning}
           </div>
         </details>
@@ -317,19 +310,9 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
           块原文留在正文里可复制，这里只补原因 + 可操作建议。
           流式期间不显示 —— 块还在增长时必然是「未闭合」，每帧提示会闪。 */}
       {issues.length > 0 && !streaming && (
-        <div
-          style={{
-            marginTop: 8,
-            padding: '6px 10px',
-            borderRadius: 6,
-            background: 'var(--overlay-2)',
-            fontSize: 12,
-            lineHeight: 1.6,
-            color: 'var(--text-2)',
-          }}
-        >
+        <div className="ai-block-issues">
           ⚠️ 有 {issues.length} 个操作块没有通过格式校验，因此没有生成按钮（原文保留在正文里，可复制后让 AI 重写）：
-          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+          <ul>
             {issues.map((issue, k) => (
               <li key={`${issue.name}-${k}`}>
                 <code>{issue.name}</code>：{issue.reason}
@@ -339,14 +322,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
         </div>
       )}
       {m.usage && (
-        <div
-          style={{
-            marginTop: 4,
-            fontSize: 12,
-            color: 'var(--text-3)',
-            textAlign: 'right',
-          }}
-        >
+        <div className="ai-usage">
           📝 输入 {m.usage.prompt_tokens} / 输出 {m.usage.completion_tokens} token
         </div>
       )}

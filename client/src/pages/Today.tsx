@@ -17,6 +17,7 @@ import EmptyState from '../components/EmptyState'
 import InlineError from '../components/InlineError'
 import DueReviewList from '../components/DueReviewList'
 import TodayTasks from '../components/TodayTasks'
+import StatStrip from '../components/StatStrip'
 import { syncTargets, type TrainingAccount } from '../trainingAccounts'
 import { difficultyColor, tagColor } from '../ui'
 import { sortDueItems } from '../reviewDue'
@@ -297,57 +298,55 @@ export default function Today() {
         </Card>
       ) : (
         <>
-          {/* 能力概览条：数值语义色与 Dashboard 指标卡同一套 data-value-tone 机制
-              （core=靛蓝核心 / warn=琥珀待办 / positive=绿正向 / neutral=主文字） */}
-          <div className="stats-strip" style={{ marginBottom: 16 }}>
-            <div className="stat-item" data-value-tone="core">
-              <span className="stat-strip-icon stat-icon-cyan">
-                <BulbOutlined />
-              </span>
-              <div className="stat-text">
-                <span className="stat-label">估算能力值</span>
-                <strong>{plan.level}</strong>
-              </div>
-            </div>
-            <div className="stat-item" data-value-tone={plan.dueReviews > 0 ? 'warn' : 'neutral'}>
-              <span className="stat-strip-icon stat-icon-amber">
-                <ReadOutlined />
-              </span>
-              <div className="stat-text">
-                <span className="stat-label">到期复习</span>
-                <strong>{plan.dueReviews}</strong>
-              </div>
-            </div>
-            <div className="stat-item" data-value-tone="neutral">
-              <span className="stat-strip-icon stat-icon-blue">
-                <FireOutlined />
-              </span>
-              <div className="stat-text">
-                <span className="stat-label">连续打卡</span>
-                <strong>
-                  {streak?.current ?? 0}
-                  <span className="stat-suffix">天</span>
-                </strong>
-              </div>
-            </div>
-            <div className="stat-item" data-value-tone="positive">
-              <span className="stat-strip-icon stat-icon-green">
-                <CheckCircleOutlined />
-              </span>
-              <div className="stat-text">
-                <span className="stat-label">今日计划</span>
-                <strong>
-                  {plan.planProgress ? (
+          {/* 能力概览条：与 Dashboard / 日历 / 模板库共用 StatStrip（数值语义色同一套
+              data-value-tone：core=靛蓝核心 / warn=琥珀待办 / positive=绿正向 / neutral=主文字） */}
+          <div style={{ marginBottom: 16 }}>
+            <StatStrip
+              items={[
+                {
+                  label: '估算能力值',
+                  value: plan.level,
+                  icon: <BulbOutlined />,
+                  tone: 'cyan',
+                  valueTone: 'core',
+                  // 估算值必须能追问口径：悬浮在卡片上就能看到构成，不必翻到页面底部
+                  tip: levelDetailTip(plan.levelDetail),
+                },
+                {
+                  label: '到期复习',
+                  value: plan.dueReviews,
+                  icon: <ReadOutlined />,
+                  tone: 'amber',
+                  valueTone: plan.dueReviews > 0 ? 'warn' : 'neutral',
+                },
+                {
+                  label: '连续打卡',
+                  value: (
+                    <>
+                      {streak?.current ?? 0}
+                      <span className="stat-suffix">天</span>
+                    </>
+                  ),
+                  icon: <FireOutlined />,
+                  tone: 'blue',
+                  valueTone: 'neutral',
+                },
+                {
+                  label: '今日计划',
+                  value: plan.planProgress ? (
                     <>
                       {plan.planProgress.checked}/{plan.planProgress.total}
                       <span className="stat-suffix">项</span>
                     </>
                   ) : (
                     '—'
-                  )}
-                </strong>
-              </div>
-            </div>
+                  ),
+                  icon: <CheckCircleOutlined />,
+                  tone: 'green',
+                  valueTone: 'positive',
+                },
+              ]}
+            />
           </div>
 
           <TodayTasks tasks={plan.planTasks ?? []} busyIds={busyTaskIds} onToggle={(task) => void toggleTask(task)} onConfirmAc={() => void confirmAcTasks()} />
