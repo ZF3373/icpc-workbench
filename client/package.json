@@ -35,7 +35,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^7.9.0",
+    "react-router-dom": "^7.18.7",
     "recharts": "^3.10.1",
     "rehype-highlight": "^7.0.2",
     "rehype-katex": "^7.0.1",
