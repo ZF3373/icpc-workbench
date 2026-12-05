@@ -31,6 +31,7 @@
     "source-map-js": "^1.2.2",
     "katex": "^0.19.1",
     "body-parser": "1.20.9",
-    "react-router": "^7.18.7"
+    "react-router": "^7.18.7",
+    "cross-spawn": "^7.1.1"
   }
 }
