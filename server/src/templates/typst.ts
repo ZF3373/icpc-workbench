@@ -18,15 +18,33 @@ const EXPORT_STATUS_LABEL: Record<string, string> = {
   mastered: '已掌握',
 };
 
+/**
+ * 简约版式：除链接外不用彩色，层级只靠字号、字重与灰度区分。
+ * 星标同样降为灰阶——满星深灰、空星浅灰，不与正文抢注意力。
+ */
 const difficultyStars = (difficulty: number): string =>
-  `#text(fill: rgb("#d97706"))[${'★'.repeat(difficulty)}]` +
-  (difficulty < 5 ? `#text(fill: luma(185))[${'☆'.repeat(5 - difficulty)}]` : '');
-
-/** 小节标签（思路与备注 / 模板代码等），自产字符串，不涉及用户内容。 */
-const sectionLabel = (value: string): string =>
-  `#text(weight: 600, size: 10.5pt, fill: rgb("#1f4e79"))[${value}]`;
+  `#text(fill: luma(75))[${'★'.repeat(difficulty)}]` +
+  (difficulty < 5 ? `#text(fill: luma(205))[${'☆'.repeat(5 - difficulty)}]` : '');
 
 const text = (value: string): string => `#text(${typstString(value)})`;
+
+/** 次要信息（段位 / 状态）统一降为灰字，不做色块。 */
+const muted = (value: string): string => `#text(fill: luma(100))[${text(value)}]`;
+
+const tierText = (difficulty: number): string =>
+  `${difficultyStars(difficulty)} #h(3pt) ${muted(templateTierLabel(difficulty))}`;
+
+const statusText = (status: string): string => muted(EXPORT_STATUS_LABEL[status] ?? status);
+
+/**
+ * 小节标签（思路与备注 / 模板代码等），自产字符串，不涉及用户内容。
+ *
+ * 走 heading 而非裸文本：Typst 的标题自带「不与后文分页」的行为，标签因此
+ * 不会孤零零留在页底；outlined: false 保证它不会混进目录。
+ * 样式写死在标题体内（加粗近黑），与笔记里的 ## 小标题（半粗灰）拉开层级。
+ */
+const sectionHeading = (value: string): string =>
+  `#heading(level: 4, outlined: false)[#text(weight: 700, fill: rgb("#1f2328"))[${text(value)}]]`;
 
 const typstBinaryName = process.platform === 'win32' ? 'typst.exe' : 'typst';
 
@@ -137,6 +155,250 @@ export async function compileTypstToPdf(
   }
 }
 
+// ---------------------------------------------------------------------------
+// 版式
+// ---------------------------------------------------------------------------
+
+type CustomExportItem = ExportBundle['customTemplates'][number];
+type BuiltinExportItem = ExportBundle['builtinNotes'][number];
+
+/** 条目之间只靠标题的左侧色条与间距分隔：不画横线，避免横线被挤到页首变成孤线。 */
+const ENTRY_SEPARATOR = '\n\n';
+
+/**
+ * 页面、字体与全局元素样式。
+ *
+ * 版式取向：简约 + 易查。除链接外不用彩色，层级只靠字号、字重与灰度；
+ * 正文与代码比常见导出略大、行距略宽，条目之间用一条浅灰细线断开。
+ * 注意：测试对其中几行有精确断言（`#set text(\n  font:`、`breakable: true,`、
+ * `#counter(page).display`），调整时保持这些片段原样。
+ */
+function pageSetup(): string[] {
+  return [
+    '#set page(',
+    '  paper: "a4",',
+    '  margin: (x: 20mm, y: 20mm),',
+    '  header: context {',
+    '    if counter(page).get().first() > 1 [',
+    '      #set align(right)',
+    '      #set text(size: 8pt, fill: luma(150))',
+    '      ICPC 算法模板库',
+    '    ]',
+    '  },',
+    '  footer: context [',
+    '    #set align(center)',
+    '    #set text(size: 8pt, fill: luma(140))',
+    '    #counter(page).display("第 1 页 / 共 1 页", both: true)',
+    '  ],',
+    ')',
+    '#set text(',
+    '  font: ("Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "SimSun", "DejaVu Sans"),',
+    '  size: 10.5pt,',
+    '  lang: "zh",',
+    '  region: "cn",',
+    ')',
+    '#set par(justify: true, leading: 0.85em, spacing: 0.9em)',
+    // 标题层级：条目本身是 level 3，笔记内的小标题落在 4~6 级，逐级收紧。
+    '#show heading.where(level: 1): set text(size: 18pt, weight: 700, fill: rgb("#1f2328"))',
+    '#show heading.where(level: 2): set text(size: 13.5pt, weight: 700, fill: rgb("#1f2328"))',
+    '#show heading.where(level: 2): set block(above: 1.9em, below: 0.7em)',
+    '#show heading.where(level: 3): set text(size: 12pt, weight: 700, fill: rgb("#1f2328"))',
+    // 条目标题上方一条浅灰细线：细线属于标题块的一部分，会随标题一起换页，
+    // 不会像独立分隔线那样被挤到页首变成孤线。
+    '#show heading.where(level: 3): set block(',
+    '  above: 1.8em,',
+    '  below: 0.55em,',
+    '  width: 100%,',
+    '  inset: (top: 6pt, left: 0pt, right: 0pt, bottom: 0pt),',
+    '  stroke: (top: 0.5pt + luma(215)),',
+    ')',
+    '#show heading.where(level: 4): set text(size: 9.5pt, weight: 600, fill: luma(70))',
+    '#show heading.where(level: 4): set block(above: 1.1em, below: 0.45em)',
+    '#show heading.where(level: 5): set text(size: 9.5pt, weight: 600, fill: luma(95))',
+    '#show heading.where(level: 5): set block(above: 1em, below: 0.4em)',
+    '#show heading.where(level: 6): set text(size: 9pt, weight: 600, fill: luma(115))',
+    '#show outline: set text(size: 9.5pt, fill: luma(60))',
+    // 代码：等宽字体带 CJK 兜底；块级 raw 必须可跨页，否则长模板整块跳页。
+    // 只留极浅的底色、不描边，视觉上从正文里"浮"出来即可。
+    '#show raw: set text(font: ("Cascadia Code", "Consolas", "Sarasa Mono SC", "Noto Sans Mono CJK SC", "DejaVu Sans Mono", "Microsoft YaHei"), size: 9.5pt)',
+    '#show raw.where(block: true): set text(size: 9pt)',
+    '#show raw.where(block: true): block.with(',
+    '  breakable: true,',
+    '  width: 100%,',
+    '  inset: 10pt,',
+    '  radius: 3pt,',
+    '  fill: luma(250),',
+    '  above: 8pt,',
+    '  below: 8pt,',
+    ')',
+    '#show raw.where(block: false): box.with(',
+    '  fill: luma(244),',
+    '  inset: (x: 3pt, y: 1pt),',
+    '  outset: (y: 2pt),',
+    '  radius: 2pt,',
+    ')',
+    '#set list(indent: 0.55em, spacing: 0.7em, body-indent: 0.5em)',
+    '#set enum(indent: 0.55em, spacing: 0.7em, body-indent: 0.5em)',
+    '#show link: set text(fill: rgb("#2563eb"))',
+    '#show quote: set block(',
+    '  stroke: (left: 2pt + luma(205)),',
+    '  inset: (x: 10pt, y: 4pt),',
+    '  width: 100%,',
+    '  above: 8pt,',
+    '  below: 8pt,',
+    ')',
+    // 表格：细网格 + 上下留白，表头靠加粗与浅底区分（底色由 markdownTypst 给出）。
+    '#set table(stroke: 0.4pt + luma(220), inset: 5.5pt)',
+    '#show table: it => block(above: 8pt, below: 8pt, it)',
+    '',
+  ];
+}
+
+/** 首页抬头：标题 + 一行灰色统计信息，不加色块与粗线。 */
+function titleBlock(bundle: ExportBundle, exportedAt: string, total: number): string[] {
+  return [
+    `#heading(level: 1)[${text('ICPC 算法模板库 · 导出')}]`,
+    '',
+    `#text(size: 9pt, fill: luma(120))[${text(
+      `自建模板 ${bundle.customCount} 篇 · 内置模板笔记 ${bundle.builtinNoteCount} 篇 · 共 ${total} 篇 · 导出时间 ${exportedAt}`,
+    )}]`,
+    '',
+  ];
+}
+
+interface MetaField {
+  label: string;
+  /** 已渲染好的 Typst 内容：用户文本一律经 text() 或行内 markdown 转义。 */
+  value: string;
+  /** 跨满整行的字段（出处 / 笔记）：值占 3 列，避免长 URL 被挤成竖排。 */
+  wide?: boolean;
+}
+
+interface MetaInput {
+  category: string;
+  difficulty: number;
+  tags: string[];
+  complexity: string | null;
+  url: string | null;
+  status: string;
+  note: string | null;
+  urlLabel: string;
+}
+
+const metaLabel = (value: string): string => `#text(fill: luma(130))[${text(value)}]`;
+
+function buildMetaFields(input: MetaInput): MetaField[] {
+  const fields: MetaField[] = [
+    { label: '分类', value: text(input.category) },
+    { label: '难度', value: tierText(input.difficulty) },
+  ];
+  if (input.tags.length > 0) fields.push({ label: '标签', value: text(input.tags.join('、')) });
+  if (input.complexity) fields.push({ label: '复杂度', value: text(input.complexity) });
+  if (input.status !== 'todo') fields.push({ label: '状态', value: statusText(input.status) });
+  if (input.url) {
+    fields.push({
+      label: input.urlLabel,
+      value: `#link(${typstString(input.url)})[${text(input.url)}]`,
+      wide: true,
+    });
+  }
+  if (input.note) fields.push({ label: '笔记', value: renderInlineMarkdownSafe(input.note), wide: true });
+  return fields;
+}
+
+/**
+ * 元信息：把「分类 / 难度 / 标签 / 复杂度 / 状态」压成两列标签对，
+ * 出处与笔记各自跨满整行。无底色、无边框，只靠灰标签与栅格对齐——
+ * 比原先 7 行竖排项目符号紧凑，也比带底色的卡片安静。
+ */
+function renderMeta(fields: MetaField[]): string {
+  if (fields.length === 0) return '';
+  const narrow = fields.filter((field) => !field.wide);
+  const wide = fields.filter((field) => field.wide);
+  const cells: string[] = [];
+  for (let i = 0; i < narrow.length; i += 2) {
+    const left = narrow[i]!;
+    const right = narrow[i + 1];
+    // grid 的实参处于代码模式，单元格一律包成 [...] 内容块，
+    // 其内部回到标记模式，#text/#link 等产物因此合法。
+    cells.push(`[${metaLabel(left.label)}]`, `[${left.value}]`);
+    if (right) cells.push(`[${metaLabel(right.label)}]`, `[${right.value}]`);
+    else cells.push('[]', '[]'); // 补空单元格，保持四列栅格对齐
+  }
+  for (const field of wide) {
+    cells.push(`[${metaLabel(field.label)}]`, `grid.cell(colspan: 3)[${field.value}]`);
+  }
+  return [
+    '#block(above: 2pt, below: 10pt, breakable: false)[',
+    '#set text(size: 9.5pt)',
+    '#grid(',
+    '  columns: (auto, 1fr, auto, 1fr),',
+    '  column-gutter: 10pt,',
+    '  row-gutter: 4pt,',
+    `  ${cells.join(',\n  ')},`,
+    ')',
+    ']',
+  ].join('\n');
+}
+
+function renderCustomEntry(index: number, item: CustomExportItem): string {
+  const blocks: string[] = [
+    `#heading(level: 3)[${text(`${index}. ${item.name}`)}]`,
+    renderMeta(
+      buildMetaFields({
+        category: item.category,
+        difficulty: item.difficulty,
+        tags: item.tags,
+        complexity: item.complexity,
+        url: item.url,
+        status: item.status,
+        note: item.note,
+        urlLabel: '出处',
+      }),
+    ),
+  ];
+  const idea = renderMarkdownToTypst(item.idea.trim());
+  if (idea) blocks.push(sectionHeading('思路与备注'), idea);
+  if (item.code.trim()) {
+    // block: true 必须显式给出 —— #raw(字符串) 默认是行内 raw，
+    // 会被 raw.where(block: false) 的 show 规则包成不可跨页的盒子。
+    blocks.push(
+      sectionHeading('模板代码'),
+      `#raw(block: true, lang: "cpp", ${typstString(item.code.trimEnd())})`,
+    );
+  }
+  return blocks.join('\n\n');
+}
+
+function renderBuiltinEntry(index: number, item: BuiltinExportItem): string {
+  const blocks: string[] = [
+    `#heading(level: 3)[${text(`${index}. ${item.name}`)}]`,
+    renderMeta(
+      buildMetaFields({
+        category: item.category,
+        difficulty: item.difficulty,
+        tags: item.tags,
+        complexity: item.complexity,
+        url: item.url,
+        status: item.status,
+        note: item.note,
+        urlLabel: '参考链接',
+      }),
+    ),
+  ];
+  const outline = renderMarkdownToTypst(item.outline);
+  if (outline) blocks.push(sectionHeading('大纲要点'), outline);
+  const idea = item.idea?.trim() ? renderMarkdownToTypst(item.idea.trim()) : '';
+  if (idea) blocks.push(sectionHeading('我的思路'), idea);
+  if (item.code?.trim()) {
+    blocks.push(
+      sectionHeading('我的模板'),
+      `#raw(block: true, lang: "cpp", ${typstString(item.code.trimEnd())})`,
+    );
+  }
+  return blocks.join('\n\n');
+}
+
 /**
  * 将模板导出 bundle 直接渲染为 Typst 文档。
  *
@@ -147,136 +409,63 @@ export async function compileTypstToPdf(
  */
 export function renderTemplatesTypst(bundle: ExportBundle): string {
   const exportedAt = new Date(bundle.exportedAt).toLocaleString('zh-CN', { hour12: false });
-  const out: string[] = [
-    '#set page(',
-    '  paper: "a4",',
-    '  margin: (x: 18mm, y: 18mm),',
-    '  header: context {',
-    '    if counter(page).get().first() > 1 [',
-    '      #set align(right)',
-    '      #set text(size: 8pt, fill: luma(150))',
-    '      ICPC 算法模板库',
-    '    ]',
-    '  },',
-    '  footer: context [',
-    '    #set align(center)',
-    '    #set text(size: 8pt, fill: luma(130))',
-    '    #counter(page).display("第 1 页 / 共 1 页", both: true)',
-    '  ],',
-    ')',
-    '#set text(',
-    '  font: ("Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "SimSun", "DejaVu Sans"),',
-    '  size: 10pt,',
-    '  lang: "zh",',
-    '  region: "cn",',
-    ')',
-    '#set par(justify: true, leading: 0.75em)',
-    // 标题层级：条目本身是 level 3，笔记内的小标题落在 4~6 级，逐级收紧。
-    '#show heading.where(level: 1): set text(size: 20pt, weight: 800, fill: rgb("#12283d"))',
-    '#show heading.where(level: 2): set text(size: 14.5pt, weight: 700, fill: rgb("#17324f"))',
-    '#show heading.where(level: 2): set block(above: 1.6em, below: 0.8em)',
-    '#show heading.where(level: 3): set text(size: 12.5pt, weight: 700, fill: rgb("#1f4e79"))',
-    '#show heading.where(level: 3): set block(above: 1.45em, below: 0.6em)',
-    '#show heading.where(level: 4): set text(size: 10.5pt, weight: 700, fill: rgb("#2b5c8a"))',
-    '#show heading.where(level: 4): set block(above: 1.1em, below: 0.5em)',
-    '#show heading.where(level: 5): set text(size: 10pt, weight: 600, fill: rgb("#2b5c8a"))',
-    '#show heading.where(level: 5): set block(above: 1em, below: 0.45em)',
-    '#show heading.where(level: 6): set text(size: 9.5pt, weight: 600, fill: rgb("#52606d"))',
-    // 代码：等宽字体带 CJK 兜底；块级 raw 必须可跨页，否则长模板整块跳页。
-    '#show raw: set text(font: ("Cascadia Code", "Consolas", "Sarasa Mono SC", "Noto Sans Mono CJK SC", "DejaVu Sans Mono", "Microsoft YaHei"), size: 9pt)',
-    '#show raw.where(block: true): set text(size: 8.5pt)',
-    '#show raw.where(block: true): block.with(',
-    '  breakable: true,',
-    '  width: 100%,',
-    '  inset: 9pt,',
-    '  radius: 4pt,',
-    '  fill: rgb("#f7f8fa"),',
-    '  stroke: 0.5pt + rgb("#d8dee6"),',
-    '  above: 7pt,',
-    '  below: 7pt,',
-    ')',
-    '#show raw.where(block: false): box.with(',
-    '  fill: rgb("#eef1f5"),',
-    '  inset: (x: 3pt, y: 1.5pt),',
-    '  outset: (y: 2pt),',
-    '  radius: 2pt,',
-    ')',
-    '#set list(indent: 0.55em, spacing: 0.72em, body-indent: 0.5em)',
-    '#set enum(indent: 0.55em, spacing: 0.72em, body-indent: 0.5em)',
-    '#show link: set text(fill: rgb("#2563eb"))',
-    '#show quote: set block(fill: rgb("#fafbfc"), stroke: (left: 2pt + rgb("#c9d4e0")), inset: (x: 10pt, y: 6pt), width: 100%)',
-    '#set table(stroke: 0.5pt + rgb("#cfd6df"), inset: 5.5pt)',
-    '',
-    `#heading(level: 1)[${text('ICPC 算法模板库 · 导出')}]`,
-    '',
-    `#text(size: 9pt, fill: luma(110), ${typstString(`导出时间：${exportedAt}`)}) \\`,
-    `#text(size: 9pt, fill: luma(110), ${typstString(`自建模板：${bundle.customCount} 篇 · 内置模板笔记：${bundle.builtinNoteCount} 篇`)})`,
-    '',
-    '#line(length: 100%, stroke: 1.1pt + rgb("#1f4e79"))',
-    '',
-  ];
+  const total = bundle.customCount + bundle.builtinNoteCount;
+  const out: string[] = [...pageSetup(), ...titleBlock(bundle, exportedAt, total)];
 
-  if (bundle.customCount === 0 && bundle.builtinNoteCount === 0) {
-    out.push(text('暂无可导出的模板 —— 你还没有自建模板，也没有在内置课程条目里写入模板内容。'), '');
+  if (total === 0) {
+    out.push(
+      `#text(fill: luma(100))[${text('暂无可导出的模板 —— 你还没有自建模板，也没有在内置课程条目里写入模板内容。')}]`,
+      '',
+    );
     return out.join('\n');
   }
 
-  let index = 0;
+  // 目录：两篇以上才值得（单篇模板的目录只是噪音）。
+  // 只收 2/3 级（分节 + 条目），条目内的小节标签是 outlined: false 的 4 级标题。
+  if (total >= 2) {
+    out.push(
+      '#block(above: 0.8em, below: 0.4em)[',
+      `#text(size: 11pt, weight: 700, fill: rgb("#1f2328"))[${text('目录')}]`,
+      ']',
+      '#outline(title: none, target: heading.where(level: 2).or(heading.where(level: 3)))',
+      '',
+    );
+  }
+
+  const sections: string[] = [];
   if (bundle.customCount > 0) {
-    out.push(`#heading(level: 2)[${text(`一、自建模板（${bundle.customCount} 篇）`)}]`, '');
+    const entries: string[] = [];
+    let index = 0;
     for (const item of bundle.customTemplates) {
       index += 1;
-      out.push(`#heading(level: 3)[${text(`${index}. ${item.name}`)}]`, '');
-      out.push(`- *分类：* ${text(item.category)}`);
-      out.push(`- *难度：* ${difficultyStars(item.difficulty)} ${text(templateTierLabel(item.difficulty))}`);
-      if (item.tags.length) out.push(`- *标签：* ${text(item.tags.join('、'))}`);
-      if (item.complexity) out.push(`- *复杂度：* ${text(item.complexity)}`);
-      if (item.url) out.push(`- *出处：* #link(${typstString(item.url)})[${text(item.url)}]`);
-      if (item.status !== 'todo') {
-        out.push(`- *状态：* ${text(EXPORT_STATUS_LABEL[item.status] ?? item.status)}`);
-      }
-      if (item.note) out.push(`- *笔记：* ${renderInlineMarkdownSafe(item.note)}`);
-      out.push('');
-      if (item.idea.trim()) {
-        out.push(sectionLabel('思路与备注'), '', renderMarkdownToTypst(item.idea.trim()), '');
-      }
-      if (item.code.trim()) {
-        // block: true 必须显式给出 —— #raw(字符串) 默认是行内 raw，
-        // 会被 raw.where(block: false) 的 show 规则包成不可跨页的盒子。
-        out.push(sectionLabel('模板代码'), '', `#raw(block: true, lang: "cpp", ${typstString(item.code.trimEnd())})`, '');
-      }
-      out.push('#line(length: 100%, stroke: 0.3pt + luma(225))', '');
+      entries.push(renderCustomEntry(index, item));
     }
+    sections.push(
+      [
+        `#heading(level: 2)[${text(`一、自建模板（${bundle.customCount} 篇）`)}]`,
+        '',
+        entries.join(ENTRY_SEPARATOR),
+      ].join('\n'),
+    );
   }
 
   if (bundle.builtinNoteCount > 0) {
     const section = bundle.customCount > 0 ? '二' : '一';
-    out.push(
-      `#heading(level: 2)[${text(`${section}、内置模板笔记（${bundle.builtinNoteCount} 篇）`)}]`,
-      '',
-    );
-    let builtinIndex = 0;
+    const entries: string[] = [];
+    let index = 0;
     for (const item of bundle.builtinNotes) {
-      builtinIndex += 1;
-      out.push(`#heading(level: 3)[${text(`${builtinIndex}. ${item.name}`)}]`, '');
-      out.push(`- *分类：* ${text(item.category)}`);
-      out.push(`- *难度：* ${difficultyStars(item.difficulty)} ${text(templateTierLabel(item.difficulty))}`);
-      if (item.tags.length) out.push(`- *标签：* ${text(item.tags.join('、'))}`);
-      if (item.complexity) out.push(`- *复杂度：* ${text(item.complexity)}`);
-      if (item.url) out.push(`- *参考链接：* #link(${typstString(item.url)})[${text(item.url)}]`);
-      if (item.status !== 'todo') {
-        out.push(`- *状态：* ${text(EXPORT_STATUS_LABEL[item.status] ?? item.status)}`);
-      }
-      if (item.note) out.push(`- *笔记：* ${renderInlineMarkdownSafe(item.note)}`);
-      out.push('');
-      out.push(sectionLabel('大纲要点'), '', renderMarkdownToTypst(item.outline), '');
-      if (item.idea?.trim()) out.push(sectionLabel('我的思路'), '', renderMarkdownToTypst(item.idea.trim()), '');
-      if (item.code?.trim()) {
-        out.push(sectionLabel('我的模板'), '', `#raw(block: true, lang: "cpp", ${typstString(item.code.trimEnd())})`, '');
-      }
-      out.push('#line(length: 100%, stroke: 0.3pt + luma(225))', '');
+      index += 1;
+      entries.push(renderBuiltinEntry(index, item));
     }
+    sections.push(
+      [
+        `#heading(level: 2)[${text(`${section}、内置模板笔记（${bundle.builtinNoteCount} 篇）`)}]`,
+        '',
+        entries.join(ENTRY_SEPARATOR),
+      ].join('\n'),
+    );
   }
+  out.push(sections.join('\n\n'), '');
 
   return out.join('\n');
 }
