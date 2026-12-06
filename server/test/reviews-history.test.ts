@@ -60,6 +60,8 @@ test('复习记录合并同题镜像，保留当时档位、间隔与系数，�
   assert.deepEqual(body.items[0], {
     id: second, platform: 'luogu', problemKey: 'CF1234A', reviewedAt: '2026-10-16T01:00:00.000Z',
     feedback: 'easy', stageBefore: 3, stageAfter: 1, dueOn: '2026-10-12', intervalDays: 5, factor: 0.7,
+    // FSRS 审计字段（issue #76）：老记录/阶梯模式下都是 null
+    scheduler: null, stabilityAfter: null, retrievability: null,
   });
   const fromMirror = await fetch(`${base}/${mirror.itemId}/history`).then(r => r.json());
   assert.deepEqual(fromMirror, body);

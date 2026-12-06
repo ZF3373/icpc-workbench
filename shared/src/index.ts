@@ -388,6 +388,22 @@ export interface WeaknessProfile {
 
 export type ReviewFeedback = 'hard' | 'ok' | 'easy';
 
+/**
+ * 复习排期算法（issue #76）：ladder = 固定间隔阶梯（原有），fsrs = FSRS-6 记忆强度自适应。
+ * 类型定义在 fsrs.ts（调度算法的实现处），这里只做转发，避免两处各写一份枚举。
+ */
+export type { ReviewSchedulerId, FsrsGrade } from './fsrs.ts';
+import type { ReviewSchedulerId } from './fsrs.ts';
+
+/** 复习调度配置（GET /api/reviews/scheduler） */
+export interface ReviewSchedulerSettings {
+  scheduler: ReviewSchedulerId;
+  /** 目标记忆保留率（fsrs 生效），0.7–0.97 */
+  retention: number;
+  /** 最长间隔天数（fsrs 生效），7–3650 */
+  maxInterval: number;
+}
+
 export interface ReviewPlanTask {
   id: number;
   title: string;
@@ -399,6 +415,16 @@ export interface ReviewFeedbackResult {
   nextDueOn: string;
   eventId: number;
   planTasks: ReviewPlanTask[];
+  /** 本次用的排期算法（issue #76）：ladder = 固定阶梯，fsrs = 记忆强度自适应 */
+  scheduler?: ReviewSchedulerId;
+  /** 本次落定的间隔天数（含留存系数 / FSRS 反解结果） */
+  intervalDays?: number;
+  /** 生效的留存系数（仅阶梯模式） */
+  factor?: number;
+  /** FSRS 状态（仅 fsrs 模式）：稳定度（天）/ 难度（1–10）/ 复习当时的可提取概率 */
+  stability?: number | null;
+  difficulty?: number | null;
+  retrievability?: number | null;
 }
 
 /** 一次复习的历史快照，间隔与系数均为当时实际生效值。 */
@@ -413,6 +439,12 @@ export interface ReviewHistoryEvent {
   dueOn: string;
   intervalDays: number;
   factor: number;
+  /** 当时生效的排期算法；老记录（FSRS 上线前）为 null */
+  scheduler: ReviewSchedulerId | null;
+  /** FSRS：本次反馈后的记忆稳定度（天） */
+  stabilityAfter: number | null;
+  /** FSRS：复习当时的可提取概率（0–1） */
+  retrievability: number | null;
 }
 
 export interface ReviewHistory {
@@ -433,10 +465,19 @@ export interface ReviewItem {
   difficulty: number | null;
   url: string | null;
   tags: string[];
-  /** 间隔阶梯档位（0 起步） */
+  /** 间隔阶梯档位（0 起步）；FSRS 模式下按实际间隔反查最近档位，仅供展示与回退 */
   stage: number;
-  /** 当前档位对应的间隔天数（基线；实际排期还乘了留存系数） */
+  /** 当前档位对应的间隔天数（基线；实际排期还乘了留存系数 / 由 FSRS 反解） */
   intervalDays: number;
+  /** 本条目实际生效的排期算法（与全局设置同源；前端据此决定显示「第 N 档」还是「稳定度」） */
+  scheduler: ReviewSchedulerId;
+  /** FSRS 记忆稳定度（天）；未在 FSRS 模式下复习过为 null */
+  stability: number | null;
+  /** FSRS 记忆难度（1–10，越大越难记）；未在 FSRS 模式下复习过为 null。
+   *  刻意不叫 difficulty：同一个对象里 difficulty 已经表示「题目平台难度」，重名会互相覆盖 */
+  memoryDifficulty: number | null;
+  /** FSRS 模式下三种反馈各自会排到的天数（按钮提示用）；阶梯模式为 null */
+  preview: { hard: number; ok: number; easy: number } | null;
   /** 该条目累计复习次数 / 其中判为「困难（失手）」的次数（来自 review_events） */
   reviewCount: number;
   lapseCount: number;

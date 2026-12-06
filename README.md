@@ -6,6 +6,8 @@
 
 桌面体验与同步更新：新增链接加入复习库、关闭驻留托盘、掌握度地图原题跳转、Fantasy 风格与自定义背景，并修复牛客多来源记录同步、接入 VJudge。详见[本次更新说明](docs/updates/2026-10-30-desktop-review-sync.md)。
 
+复习库调度：新增可选的 **FSRS** 排期（设置 →「复习调度」），按记忆稳定度与目标保留率算间隔，固定阶梯仍是默认。详见[本次更新说明](docs/updates/2026-12-06-review-fsrs.md)。
+
 ## 功能
 
 - **多平台刷题导入**：Codeforces / AtCoder / 牛客 / DashOJ / PTA / VJudge 自动同步（官方或公开接口，增量去重；PTA 公开题集免登录，填 Cookie 额外覆盖「我加入的题集」）；牛客整合在线编程、ACM 练习和竞赛提交；洛谷 / 代码源 / LeetCode / 计蒜客配置 Cookie 后自动同步；全平台支持手动导入（JSON / CSV / 表单）
@@ -59,6 +61,7 @@
   - **复习队列检索**：可按平台筛选，按题号、题名、知识点或笔记搜索；多个关键词同时匹配，保留原有到期顺序，支持一键清除条件。条目若带笔记，点击「查看笔记」弹出卡片查看，卡片内带字号缩放、可直接进入编辑。
   - **复习记录回看**：复习库、今日训练和日历均可打开单题记录，原题与镜像的历史合并查看。分页展示每次反馈、档位前后、原定到期日、提前/逾期天数、当时实际安排的间隔和留存系数；查看记录不改变排期或打卡。
   - **日历里的复习不计入打卡**：月历格子有到期复习时显示「复习 N」角标（逾期转红），当天面板在计划任务下方单列复习区。复习条目不是计划任务，因此**不参与打卡进度与连续打卡天数**——否则复习会污染「今天完成了多少」的口径；日历格子上的 `已完成/总数` 仍然只统计计划任务
+  - **可选 FSRS 排期（issue #76）**：设置 →「复习调度」可在**固定阶梯**与 **FSRS** 之间二选一。FSRS 不看「第几档」，只看两个量——记忆稳定度 S（记忆衰减到 90% 可提取所需的间隔天数）与难度 D（1–10）；每次反馈按评级推进这两个量，再由目标保留率反解下次间隔（保留率 0.9 时约等于 S，调到 0.95 复习量明显变密）。于是同一档位的题不再一刀切同一天：练得熟的题自己拉长、反复失手的题自己提前。三个按钮映射到 FSRS 的 Again/Good/Easy（**困难 = 记为遗忘**，与前文的失手口径一致；不占用 Hard——那在 FSRS 里是「勉强想起来」的通过档），复习库页悬停按钮会直接显示三种选择各自排到几天后。**切换不改写已有到期日**，只影响之后的反馈，否则一按开关整片日历就会抖动；首次反馈按当时评级建立初始记忆状态，此前的复习记录仍然计入失手统计。每次反馈把 scheduler / 稳定度 / 可提取概率写进 `review_events`，「这次为什么排到 37 天后」事后仍可解释。算法为内联实现（`shared/src/fsrs.ts`，权重与 ts-fsrs v5 的 FSRS-6 默认值逐位一致），前后端共用同一份纯函数，不额外引入构建依赖
 - **模板库**：200 节内置算法模板课程（分 11 大类，从「入门基础」到「STL 与杂项」按学习依赖链排序；一讲只讲一个经典算法或经典问题，课程名就是能直接搜到做法的那一级——如「归并排序」「快速排序」「平面最近点对」「区间调度」「滑动窗口：和不超 k 的最长区间」，OJ 原题名（跑路 / 逛画展 / 砍树）只作例题出现，不再有「分治 / 倍增 / 贪心」这类跨算法通用思想占位；难度以入门/铜牌/银牌/金牌/争冠五档段位标注），学习状态/笔记/进度追踪；支持自建分类归类整理（自建标签可删除），整套模板可一键导出 Markdown / PDF 存档分享；AI 讨论中沉淀模板时可指定写入的目标标签；自建模板支持 Tab 缩进的代码编辑框（Tab 缩进、Shift+Tab 反缩进、回车自动缩进，保留撤销栈）；思路备注配备 Markdown 编辑器（格式工具栏、粘贴图片、实时预览），支持完整 Markdown 渲染（GFM 表格/删除线/代码块 + 数学公式，行内 `$...$` 与块级 `$$...$$`，兼容 Obsidian 语法）；页头可切换缩进空格数（2/4，本地持久化）
 - **写题历史**：数据概览页一键查询「我在哪些平台写过哪些题」——按题目汇总（提交/AC 次数）或逐条提交两种视图，平台筛选、全部 AC / 未通过过滤，直达原题链接
 - **赛事中心**：Codeforces / AtCoder / 洛谷 / 牛客 / 计蒜客 / QOJ / DashOJ / 代码源 / LeetCode **九平台**场次聚合（即将开始 / 进行中 / 最近结束，单源失败自动降级），支持全量赛程搜索、平台/比赛分类筛选与分页，手动刷新会重新获取上游日程；**「我关注的」页签**：日历每场比赛旁有 ★ 关注按钮，关注后在「我关注的」页签集中查看（开赛倒计时、已结束的保留 30 天），**赛前提醒只对已关注的比赛弹出**，未关注的比赛不再打扰；「我参加的」页签汇总各平台参赛记录（本地提交推导 + CF/AtCoder/洛谷/牛客参赛历史，带排名与 Rating 变化），支持按名称/场次/账号搜索、补题进度与参赛依据筛选、最近参赛或最近活动排序，一键跳转 AI 助手复盘该场；筛选与页码保留在网址中，返回时恢复。CF/AtCoder 缺少总题数时会后台分批补齐官方题单，完成后自动更新并持久缓存；虚拟赛同样支持，AtCoder 历史共用题按当前场次的官方题单计数。只有已取得官方总题数时才判断是否全部 AC，缺少题数或提交明细会显示进度待确认；QOJ 单纯补题不计参赛，训练推测记录单独标明。官方赛程不再由 Rating 结算时间倒推；日历暂缺时保留已验证的赛程，首末提交近似时间明确标注。刷新失败保留已加载记录并允许重试。参赛记录**逐账号拉取**：同平台每个绑定账号各自增量、各自记状态，一个账号失败（如小号 Cookie 过期）不掩盖另一个已拉到的数据；同一场比赛多个号都参加过时列表仍只出一条，成绩优先取正式参赛提交较多的账号并标注「多账号参赛」，赛中 AC 与排名、Rating 绑定同一账号，当前 AC 合并全部账号，缺少赛时 AC 身份时明确标为下限，AI 复盘的逐题时间线按账号分别标注（避免把小号的练手提交当成主力的临场发挥）
@@ -321,8 +324,12 @@ PATCH /api/templates/:id/note     # 学习笔记（body: { note }）
 GET  /api/reviews                 # 复习队列（含每题 reviewCount/lapseCount；?due=1 只看到期与逾期；?date=YYYY-MM-DD 取指定日该复习的题，该日=今天时含逾期）
 GET  /api/reviews/calendar        # 月历角标（?month=YYYY-MM）：[{ date, due, overdue }]，逾期只挂在今天那一格
 GET  /api/reviews/due-count       # 复习负载分布：count=今日该做（逾期+到期），另回 overdue/dueToday/next7/total
+GET  /api/reviews/scheduler       # 当前排期算法 { scheduler: ladder|fsrs, retention, maxInterval }（issue #76）
+POST /api/reviews/scheduler       # 切换排期算法 / 目标保留率 / 最长间隔（body 任选 scheduler / retention / maxInterval）
 POST /api/reviews/:id/feedback    # 复习反馈（hard 退两档 / ok 进一档 / easy 进两档）→ 乘留存系数后排期，并写一行 review_events
-                                   # 返回 { stage, nextDueOn, intervalDays, factor }；POST /api/reviews 加入时按题号错峰排到 3–6 天后首刷
+                                   # FSRS 模式改由记忆稳定度+目标保留率反解间隔（记为 Again/Good/Easy），同样写日志
+                                   # 返回 { scheduler, stage, nextDueOn, intervalDays, factor, stability, difficulty, retrievability }
+                                   # POST /api/reviews 加入时按题号错峰排到 3–6 天后首刷
 GET  /api/contests                # 九平台赛事聚合（CF/AtCoder/洛谷/牛客/计蒜客/QOJ/DashOJ/代码源/LeetCode；?type=upcoming|running|finished&platform=&q=&category=&limit=&offset=&refresh=1；返回 contests/total/categories/failures/followed）
 GET  /api/contests/follows        # 我关注的比赛列表（ reminders 只对这里面的比赛生效）
 GET  /api/contests/follows/:key   # 是否已关注（{ key, followed }）
@@ -584,8 +591,10 @@ curl -s -X POST http://127.0.0.1:3001/mcp \
 |---|---|---|
 | `list_review_queue` | 复习队列全量；`due=true` 只看到期，`date` 看某天到期 | `due` `date` |
 | `add_to_review_queue` | 加入复习队列（已在队列则幂等返回当前到期日） | `platform` `problemKey` |
-| `review_feedback` | 提交复习反馈并重排下次到期（`hard` 退两档 / `ok` 进一档 / `easy` 进两档） | `id` `feedback` |
+| `review_feedback` | 提交复习反馈并重排下次到期（阶梯：`hard` 退两档 / `ok` 进一档 / `easy` 进两档；FSRS：记为 Again/Good/Easy，按记忆稳定度反解间隔） | `id` `feedback` |
 | `remove_from_review_queue` | 移出复习队列（连带复习事件记录） | `id` |
+| `get_review_scheduler` | 读取复习排期算法（ladder / fsrs）与目标保留率、最长间隔（issue #76） | — |
+| `set_review_scheduler` | 切换排期算法 / 调保留率 / 调最长间隔（不改写已有到期日） | `scheduler` `retention` `maxInterval` |
 
 #### 比赛
 

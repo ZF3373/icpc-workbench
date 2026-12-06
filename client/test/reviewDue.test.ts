@@ -6,7 +6,16 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { countDue, dueText, sortDueItems, FEEDBACK_META } from '../src/reviewDue.ts'
+import {
+  FEEDBACK_META,
+  countDue,
+  dueText,
+  feedbackMeta,
+  feedbackTip,
+  scheduleMeta,
+  sortDueItems,
+  stabilityLabel,
+} from '../src/reviewDue.ts'
 import type { ReviewItem } from '../src/types.ts'
 
 const TODAY = '2026-10-07'
@@ -106,9 +115,45 @@ describe('countDue', () => {
 })
 
 describe('FEEDBACK_META', () => {
-  it('三个反馈档位齐全，且困难标红', () => {
-    assert.deepEqual(FEEDBACK_META.map((f) => f.key), ['hard', 'ok', 'easy'])
-    assert.equal(FEEDBACK_META.find((f) => f.key === 'hard')?.danger, true)
-    assert.equal(FEEDBACK_META.find((f) => f.key === 'ok')?.danger, false)
+  it('两种算法的三个反馈档位都齐全，且困难标红', () => {
+    for (const meta of [FEEDBACK_META.ladder, FEEDBACK_META.fsrs]) {
+      assert.deepEqual(meta.map((f) => f.key), ['hard', 'ok', 'easy'])
+      assert.equal(meta.find((f) => f.key === 'hard')?.danger, true)
+      assert.equal(meta.find((f) => f.key === 'ok')?.danger, false)
+    }
+  })
+
+  it('feedbackMeta 按算法选文案，缺省回退阶梯', () => {
+    assert.match(feedbackMeta('fsrs')[0].tip, /Again/)
+    assert.match(feedbackMeta('ladder')[0].tip, /退回两档/)
+    assert.match(feedbackMeta(undefined)[0].tip, /退回两档/)
+  })
+})
+
+describe('scheduleMeta / feedbackTip', () => {
+  it('阶梯模式显示第 N 档，FSRS 模式显示稳定度而不是档位', () => {
+    const ladder = item({ id: 1, nextDueOn: TODAY, scheduler: 'ladder', stage: 2, intervalDays: 14 })
+    assert.match(scheduleMeta(ladder), /第 3 档/)
+    assert.match(scheduleMeta(ladder), /间隔 14 天/)
+    const fsrs = item({
+      id: 2, nextDueOn: TODAY, scheduler: 'fsrs', stage: 2, intervalDays: 37, stability: 35.2, memoryDifficulty: 6.1,
+    })
+    assert.match(scheduleMeta(fsrs), /稳定度 35\.2 天/)
+    assert.match(scheduleMeta(fsrs), /间隔 37 天/)
+    assert.doesNotMatch(scheduleMeta(fsrs), /第 3 档/)
+  })
+
+  it('FSRS 预览把三种选择各自的天数写进按钮提示', () => {
+    const fsrs = item({ id: 3, nextDueOn: TODAY, scheduler: 'fsrs', preview: { hard: 2, ok: 18, easy: 40 } })
+    assert.match(feedbackTip(fsrs, { key: 'ok', tip: '掌握' }), /约 18 天后/)
+    const ladder = item({ id: 4, nextDueOn: TODAY, scheduler: 'ladder', preview: null })
+    assert.equal(feedbackTip(ladder, { key: 'ok', tip: '掌握' }), '掌握')
+  })
+
+  it('stabilityLabel 把稳定度翻译成可读分档', () => {
+    assert.equal(stabilityLabel(null), '未建立')
+    assert.equal(stabilityLabel(1), '很生疏')
+    assert.equal(stabilityLabel(20), '较稳')
+    assert.equal(stabilityLabel(365), '长期记住')
   })
 })

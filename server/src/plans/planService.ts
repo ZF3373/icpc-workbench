@@ -1112,7 +1112,7 @@ function reviewTasksForPlan(db: Db, startDate: string, days: number): PlanTaskIn
     platform: i.platform,
     problemKey: i.problemKey,
     url: i.url ?? undefined,
-    note: `复习库到期（第 ${i.stage + 1} 档 / 间隔 ${i.intervalDays} 天${
+    note: `复习库到期（${i.scheduler === 'fsrs' ? 'FSRS' : `第 ${i.stage + 1} 档`} / 间隔 ${i.intervalDays} 天${
       i.lapseCount > 0 ? `，失手 ${i.lapseCount} 次` : ''
     }）${i.nextDueOn < startDate ? `；原定 ${i.nextDueOn} 已逾期` : ''}`,
   })).filter((t) => t.date <= endDate);

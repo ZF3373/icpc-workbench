@@ -42,6 +42,19 @@ export function nextStage(stage: number, feedback: ReviewFeedback): number {
   return Math.min(s + 1, MAX_STAGE);
 }
 
+/**
+ * 反过来：给定天数落在哪一档（最接近且不小于的档位）。
+ *
+ * 只给 FSRS 模式用：那里的间隔是连续值，但界面与会话记录仍按「第 N 档」展示，
+ * 切回阶梯算法时也需要一个能接得上的 stage。取「不小于」而不是四舍五入——
+ * 档位只用于展示与回退，宁可显示得更长一点，也不要在回退时把间隔缩短一截。
+ */
+export function stageForIntervalDays(days: number): number {
+  const value = Number.isFinite(days) ? Math.max(1, days) : REVIEW_INTERVALS[0];
+  const index = REVIEW_INTERVALS.findIndex((interval) => interval >= value);
+  return index === -1 ? MAX_STAGE : index;
+}
+
 /** 当地时区 YYYY-MM-DD（与 planService.today 口径一致：UTC 日期） */
 export function dateAfterDays(baseDate: string, days: number): string {
   const d = new Date(`${baseDate}T00:00:00Z`);

@@ -15,8 +15,15 @@ import type { Db } from '../db/index.ts';
 import { localToday } from '../dates.ts';
 import { safeTags } from '../analysis/stats.ts';
 import { intervalDaysForStage, dateAfterDays } from './schedule.ts';
+import { elapsedDaysSince, fsrsParamsOf, readReviewScheduler } from './scheduler.ts';
 import { knowledgeTagsSql } from '../knowledge/store.ts';
-import type { PlatformId, ReviewCalendarDay, ReviewItem } from '../../../shared/src/index.ts';
+import { fsrsPreviewIntervals } from '../../../shared/src/fsrs.ts';
+import type {
+  PlatformId,
+  ReviewCalendarDay,
+  ReviewItem,
+  ReviewSchedulerId,
+} from '../../../shared/src/index.ts';
 
 interface RawReviewRow {
   id: number;
@@ -31,6 +38,9 @@ interface RawReviewRow {
   added_at: string;
   last_reviewed_at: string | null;
   next_due_on: string;
+  fsrs_stability: number | null;
+  fsrs_difficulty: number | null;
+  last_interval_days: number | null;
   review_count: number;
   lapse_count: number;
 }
@@ -40,6 +50,13 @@ export const REVIEW_SELECT_SQL = (db: Db): string => `
   SELECT ri.id, p.platform, p.problem_key, p.title, p.difficulty, p.url,
          ${knowledgeTagsSql(db)},
          ri.stage, ri.note, ri.added_at, ri.last_reviewed_at, ri.next_due_on,
+         -- FSRS 状态必须改名：review_items.difficulty 与 problems.difficulty 同名，
+         -- 直接选出来会被后者覆盖，界面上「题目难度」就悄悄变成了「记忆难度」。
+         ri.stability AS fsrs_stability,
+         ri.difficulty AS fsrs_difficulty,
+         -- FSRS 的间隔是连续值（37 天），用档位反推会显示成 30 天，取最近一次实际排定的间隔。
+         (SELECT re.interval_days FROM review_events re
+           WHERE re.review_item_id = ri.id ORDER BY re.id DESC LIMIT 1) AS last_interval_days,
          (SELECT COUNT(*) FROM review_events re WHERE re.review_item_id = ri.id) AS review_count,
          (SELECT COALESCE(SUM(CASE WHEN re.feedback = 'hard' THEN 1 ELSE 0 END), 0)
             FROM review_events re WHERE re.review_item_id = ri.id) AS lapse_count
@@ -50,7 +67,36 @@ export const REVIEW_SELECT_SQL = (db: Db): string => `
 /** 排序：到期日升序，其次难度升序（无难度沉底）——先做最该做的，再挑简单的热身 */
 const ORDER_BY = ' ORDER BY ri.next_due_on, p.difficulty IS NULL, p.difficulty';
 
-export function toReviewItem(r: RawReviewRow): ReviewItem {
+/**
+ * 投影行 → 对外的 ReviewItem。
+ *
+ * `scheduler` 由调用方从设置里读一次传入（不要每行都去读设置表）。间隔天数的口径分两种算法：
+ * - ladder：当前档位对应的基线天数（实际排期还乘了留存系数，界面上写的是「第 N 档」）；
+ * - fsrs：**上一次反馈实际排定的间隔**（review_events.interval_days 最新一条）——
+ *   FSRS 的间隔是连续值，用档位反推会把 37 天显示成 30 天，比不显示还误导。
+ */
+export function toReviewItem(
+  r: RawReviewRow,
+  scheduler: ReviewSchedulerId = 'ladder',
+  /** FSRS 参数（保留率 / 最长间隔）：调用方每次列表读一次设置后传入，不要逐行读设置表 */
+  params: ReturnType<typeof fsrsParamsOf> | null = null,
+): ReviewItem {
+  const intervalDays = scheduler === 'fsrs' && r.last_interval_days !== null
+    ? r.last_interval_days
+    : intervalDaysForStage(r.stage);
+  // FSRS 模式下顺手算三种反馈各自会排到几天后（纯数学、无查询）：
+  // 复习库页把它放进按钮提示，「这次该点哪个」才有依据，而不是凭感觉。
+  // 阶梯模式下不算——那里的间隔由留存系数决定，每算一次都要多跑好几条 SQL。
+  const preview = scheduler === 'fsrs' && params
+    ? fsrsPreviewIntervals(
+        {
+          stability: r.fsrs_stability,
+          difficulty: r.fsrs_difficulty,
+          elapsedDays: elapsedDaysSince(r.last_reviewed_at, new Date()),
+        },
+        params,
+      )
+    : null;
   return {
     id: r.id,
     platform: r.platform as PlatformId,
@@ -60,7 +106,11 @@ export function toReviewItem(r: RawReviewRow): ReviewItem {
     url: r.url,
     tags: safeTags(r.tags),
     stage: r.stage,
-    intervalDays: intervalDaysForStage(r.stage),
+    intervalDays,
+    scheduler,
+    stability: r.fsrs_stability,
+    memoryDifficulty: r.fsrs_difficulty,
+    preview,
     reviewCount: r.review_count,
     lapseCount: r.lapse_count,
     note: r.note,
@@ -68,6 +118,13 @@ export function toReviewItem(r: RawReviewRow): ReviewItem {
     lastReviewedAt: r.last_reviewed_at,
     addedAt: r.added_at,
   };
+}
+
+/** 一次读取调度设置，映射整批行（三个列表入口共用，避免逐行读设置表） */
+function withScheduler(db: Db, rows: RawReviewRow[]): ReviewItem[] {
+  const settings = readReviewScheduler(db);
+  const params = settings.scheduler === 'fsrs' ? fsrsParamsOf(settings) : null;
+  return rows.map((row) => toReviewItem(row, settings.scheduler, params));
 }
 
 /** 全队列（复习库页「全部队列」用），可按是否只看到期过滤 */
@@ -84,7 +141,7 @@ export function listReviewItems(
     params.push(today);
   }
   const rows = db.prepare(sql + ORDER_BY).all(...params) as unknown as RawReviewRow[];
-  return rows.map(toReviewItem);
+  return withScheduler(db, rows);
 }
 
 /**
@@ -97,7 +154,7 @@ export function listReviewItemsOn(db: Db, userId: number, date: string, today = 
       ? `${REVIEW_SELECT_SQL(db)} WHERE ri.user_id = ? AND ri.next_due_on <= ?`
       : `${REVIEW_SELECT_SQL(db)} WHERE ri.user_id = ? AND ri.next_due_on = ?`;
   const rows = db.prepare(sql + ORDER_BY).all(userId, date) as unknown as RawReviewRow[];
-  return rows.map(toReviewItem);
+  return withScheduler(db, rows);
 }
 
 /** 今天及以前到期的全部条目（今日训练用；等于 listReviewItemsOn(today)） */
@@ -195,7 +252,7 @@ export function listUpcomingReviewItems(
         WHERE ri.user_id = ? AND ri.next_due_on <= ?${ORDER_BY} LIMIT ?`,
     )
     .all(userId, to, limit) as unknown as RawReviewRow[];
-  return rows.map(toReviewItem);
+  return withScheduler(db, rows);
 }
 
 /** 窗口内到期条目总数（listUpcomingReviewItems 可能被 limit 截断，提示词需要说明「共 N 条」） */

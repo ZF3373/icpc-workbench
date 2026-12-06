@@ -67,9 +67,65 @@ export function reviewTimingText(reviewedAt: string, dueOn: string): string {
   return days > 0 ? `逾期 ${days} 天` : days < 0 ? `提前 ${-days} 天` : '按期复习'
 }
 
-/** 反馈按钮的元信息：与复习库页共用同一套文案与档位后果说明 */
-export const FEEDBACK_META = [
-  { key: 'hard' as const, label: '困难', tip: '困难 · 退回两档（不是从头再来）', danger: true },
-  { key: 'ok' as const, label: '掌握', tip: '掌握 · 前进一档', danger: false },
-  { key: 'easy' as const, label: '轻松', tip: '轻松 · 跳进两档', danger: false },
-]
+/**
+ * 反馈按钮的元信息：复习库 / 今日训练 / 日历共用同一套文案。
+ *
+ * 两种排期算法的「按钮后果」完全不同，提示文案必须跟着算法走（issue #76）：
+ * - ladder：档位推进，困难 = 退回两档；
+ * - fsrs：困难 = 判定为遗忘（Again，稳定度回落到失手值）、掌握 = Good、轻松 = Easy，
+ *   具体排到几天后由当时的记忆状态算出，按钮上给不出定数，只能说明语义。
+ * 定数由服务端按条目的记忆状态算好（ReviewItem.preview），这里只负责拼进提示。
+ */
+export const FEEDBACK_META = {
+  ladder: [
+    { key: 'hard' as const, label: '困难', tip: '困难 · 退回两档（不是从头再来）', danger: true },
+    { key: 'ok' as const, label: '掌握', tip: '掌握 · 前进一档', danger: false },
+    { key: 'easy' as const, label: '轻松', tip: '轻松 · 跳进两档', danger: false },
+  ],
+  fsrs: [
+    { key: 'hard' as const, label: '困难', tip: '困难 · 记为遗忘（Again）：稳定度回落到失手值，间隔大幅缩短', danger: true },
+    { key: 'ok' as const, label: '掌握', tip: '掌握 · 记为记住（Good）：稳定度按本次可提取概率增长', danger: false },
+    { key: 'easy' as const, label: '轻松', tip: '轻松 · 记为轻松（Easy）：稳定度额外加成', danger: false },
+  ],
+} as const
+
+/** 按算法取反馈按钮元信息（缺省阶梯，兼容尚未下发 scheduler 的旧数据/旧服务端） */
+export function feedbackMeta(scheduler?: string) {
+  return scheduler === 'fsrs' ? FEEDBACK_META.fsrs : FEEDBACK_META.ladder
+}
+
+/**
+ * 反馈按钮的提示文案：FSRS 模式下把「这一档会排到几天后」直接算给用户看
+ * （服务端已按条目算好 preview，前端只查表），阶梯模式仍只说明档位后果。
+ */
+export function feedbackTip(item: ReviewItem, meta: { key: 'hard' | 'ok' | 'easy'; tip: string }): string {
+  const days = item.preview?.[meta.key]
+  if (item.scheduler === 'fsrs' && typeof days === 'number') return `${meta.tip} · 约 ${days} 天后`
+  return meta.tip
+}
+
+/**
+ * 条目的排期表述（tooltip 与卡片内文案共用）：
+ * - ladder：第 N 档 / X 天
+ * - fsrs：稳定度 X.X 天 / 间隔 X 天（没复习过的新条目还没有稳定度）
+ */
+export function scheduleMeta(item: ReviewItem): string {
+  const parts = [`间隔 ${item.intervalDays} 天`]
+  if (item.scheduler === 'fsrs') {
+    parts.push(item.stability ? `稳定度 ${item.stability.toFixed(1)} 天` : '尚未建立记忆状态')
+    if (item.memoryDifficulty) parts.push(`记忆难度 ${item.memoryDifficulty.toFixed(1)}`)
+  } else {
+    parts.push(`第 ${item.stage + 1} 档`)
+  }
+  return parts.join(' · ')
+}
+
+/** 稳定度的口语化分档（给界面一个「这题记牢了吗」的快速判断） */
+export function stabilityLabel(stability: number | null): string {
+  if (stability === null) return '未建立'
+  if (stability < 3) return '很生疏'
+  if (stability < 10) return '刚记牢'
+  if (stability < 30) return '较稳'
+  if (stability < 120) return '稳定'
+  return '长期记住'
+}

@@ -1,8 +1,12 @@
 import { Router } from 'express';
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
-import { dateAfterDays, firstReviewDelayDays, scheduleNext } from '../reviews/schedule.ts';
-import { collectRetentionSignals, retentionFactor } from '../reviews/retention.ts';
+import { dateAfterDays, firstReviewDelayDays } from '../reviews/schedule.ts';
+import {
+  readReviewScheduler,
+  saveReviewScheduler,
+  scheduleNextReview,
+} from '../reviews/scheduler.ts';
 import {
   listReviewItems,
   listReviewItemsOn,
@@ -100,6 +104,26 @@ export function reviewsRoutes(db: Db): Router {
     });
   });
 
+  // GET /api/reviews/scheduler → 当前排期算法（梯 / FSRS）与 FSRS 参数
+  // POST /api/reviews/scheduler  body: { scheduler?, retention?, maxInterval? }
+  //
+  // 复习调度的选择器（issue #76）。放在 /api/reviews 下而不是 /api/settings，
+  // 是因为它只影响复习排期：设置页的「复习调度」卡片、复习库页的算法标识、
+  // MCP 工具拿到的都是同一份配置，一个入口比跨页两套开关更难走散。
+  // 路由必须注册在 /:id 系列之前（GET /scheduler 否则会被当成 id 命中失败）。
+  r.get('/scheduler', (_req, res) => {
+    res.json(readReviewScheduler(db));
+  });
+
+  r.post('/scheduler', (req, res) => {
+    try {
+      res.json(saveReviewScheduler(db, req.body ?? {}));
+    } catch (error) {
+      // saveReviewScheduler 抛出的都是可直接展示的校验文案（不含 SQL 细节）
+      res.status(400).json({ error: error instanceof Error ? error.message : '保存失败' });
+    }
+  });
+
   // GET /api/reviews/:id/history → 当前用户同题（含镜像）的分页复习记录
   r.get('/:id/history', (req, res) => {
     const id = Number(req.params.id);
@@ -128,47 +152,75 @@ export function reviewsRoutes(db: Db): Router {
     }
     const item = db
       .prepare(
-        `SELECT ri.id, ri.stage, ri.next_due_on, ri.problem_id, p.platform, p.problem_key
+        `SELECT ri.id, ri.stage, ri.next_due_on, ri.problem_id, ri.last_reviewed_at,
+                ri.stability, ri.difficulty, p.platform, p.problem_key
            FROM review_items ri JOIN problems p ON p.id = ri.problem_id
           WHERE ri.id = ? AND ri.user_id = ?`,
       )
       .get(id, DEFAULT_USER_ID) as
-      | { id: number; stage: number; next_due_on: string; problem_id: number; platform: string; problem_key: string }
+      | {
+          id: number;
+          stage: number;
+          next_due_on: string;
+          problem_id: number;
+          last_reviewed_at: string | null;
+          stability: number | null;
+          difficulty: number | null;
+          platform: string;
+          problem_key: string;
+        }
       | undefined;
     if (!item) return res.status(404).json({ error: '复习条目不存在' });
 
-    const reviewedAt = new Date().toISOString();
-    const signals = collectRetentionSignals(db, DEFAULT_USER_ID, {
-      id: item.id,
-      problemId: item.problem_id,
-      platform: item.platform,
-      problemKey: item.problem_key,
-    });
-    const factor = retentionFactor(signals);
+    const reviewedAt = new Date();
     const date = todayStr();
-    const next = scheduleNext(item.stage, feedback, date, factor);
+    // 排期只在 reviews/scheduler.ts 里算：阶梯与 FSRS 两条路都要落到同一张
+    // review_items.next_due_on 上，分头实现迟早会让今日训练/日历/复习库对不上。
+    const next = scheduleNextReview(
+      db,
+      DEFAULT_USER_ID,
+      {
+        id: item.id,
+        problemId: item.problem_id,
+        platform: item.platform,
+        problemKey: item.problem_key,
+        stage: item.stage,
+        stability: item.stability,
+        difficulty: item.difficulty,
+        lastReviewedAt: item.last_reviewed_at,
+      },
+      feedback,
+      date,
+      reviewedAt,
+    );
     let eventId: number;
     db.exec('BEGIN');
     try {
       db.prepare(
-        'UPDATE review_items SET stage = ?, next_due_on = ?, last_reviewed_at = ? WHERE id = ?',
-      ).run(next.stage, next.nextDueOn, reviewedAt, id);
-      // 留痕：档位会被下一次覆盖，「忘过几次 / 当时逾期几天 / 实际排了几天」只能靠日志回答。
+        `UPDATE review_items
+            SET stage = ?, stability = ?, difficulty = ?, next_due_on = ?, last_reviewed_at = ?
+          WHERE id = ?`,
+      ).run(next.stage, next.stability, next.difficulty, next.nextDueOn, reviewedAt.toISOString(), id);
+      // 留痕：档位会被下一次覆盖，「忘过几次 / 当时逾期几天 / 实际排了几天 / 谁算的」只能靠日志回答。
       const event = db.prepare(
         `INSERT INTO review_events
-           (user_id, review_item_id, problem_id, reviewed_at, feedback, stage_before, stage_after, due_on, interval_days, factor)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (user_id, review_item_id, problem_id, reviewed_at, feedback, stage_before, stage_after, due_on,
+            interval_days, factor, scheduler, stability_after, retrievability)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         DEFAULT_USER_ID,
         item.id,
         item.problem_id,
-        reviewedAt,
+        reviewedAt.toISOString(),
         feedback,
         item.stage,
         next.stage,
         item.next_due_on,
         next.intervalDays,
-        factor,
+        next.factor,
+        next.scheduler,
+        next.stability,
+        next.retrievability,
       );
       eventId = Number(event.lastInsertRowid);
       db.exec('COMMIT');
@@ -177,7 +229,19 @@ export function reviewsRoutes(db: Db): Router {
       throw e;
     }
     const planTasks = reviewPlanTasks(db, DEFAULT_USER_ID, problemIdentity({ platform: item.platform, problemKey: item.problem_key }), date);
-    res.json({ ok: true, ...next, factor, eventId, planTasks });
+    res.json({
+      ok: true,
+      scheduler: next.scheduler,
+      stage: next.stage,
+      nextDueOn: next.nextDueOn,
+      intervalDays: next.intervalDays,
+      factor: next.factor,
+      stability: next.stability,
+      difficulty: next.difficulty,
+      retrievability: next.retrievability,
+      eventId,
+      planTasks,
+    });
   });
 
   // 反馈已保存后单独确认任务；取消弹窗不会撤销复习，也不会擅自增加打卡。

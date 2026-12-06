@@ -17,7 +17,8 @@ export function reviewHistory(db: Db, userId: number, identity: string, page: nu
     FROM review_events re WHERE ${where}`).get(userId, identity) as { total: number; lapseCount: number };
   const items = db.prepare(`SELECT re.id, p.platform, p.problem_key AS problemKey,
       re.reviewed_at AS reviewedAt, re.feedback, re.stage_before AS stageBefore, re.stage_after AS stageAfter,
-      re.due_on AS dueOn, re.interval_days AS intervalDays, re.factor
+      re.due_on AS dueOn, re.interval_days AS intervalDays, re.factor,
+      re.scheduler, re.stability_after AS stabilityAfter, re.retrievability
     FROM review_events re JOIN problems p ON p.id = re.problem_id
     WHERE ${where}
     ORDER BY julianday(re.reviewed_at) DESC, re.id DESC LIMIT ? OFFSET ?`)

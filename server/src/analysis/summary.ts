@@ -98,6 +98,8 @@ export interface ReviewScheduleItem {
   /** 间隔阶梯档位（0 起步）与当前档位对应天数 */
   stage: number;
   intervalDays: number;
+  /** 排期算法（issue #76）：fsrs 时「第 N 档」不再有意义，汇总里改用 FSRS 表述 */
+  scheduler: string;
   /** 该条目累计复习次数 / 其中判为困难的次数 */
   reviewCount: number;
   lapseCount: number;
@@ -375,6 +377,7 @@ function loadReviewQueue(db: Db, userId: number): PracticeSummary['reviewQueue']
       nextDueOn: i.nextDueOn,
       stage: i.stage,
       intervalDays: i.intervalDays,
+      scheduler: i.scheduler,
       reviewCount: i.reviewCount,
       lapseCount: i.lapseCount,
     })),
@@ -528,7 +531,7 @@ export function renderSummaryMarkdown(s: PracticeSummary): string {
     for (const r of s.reviewQueue.upcoming) {
       const overdue = r.nextDueOn < today ? ' ⚠已逾期' : '';
       L.push(
-        `| ${r.nextDueOn}${overdue} | ${r.platform}/${r.problemKey}《${r.title}》 | ${r.difficulty ?? '未知'} | 第 ${r.stage + 1} 档（${r.intervalDays} 天）${r.lapseCount > 0 ? `，失手 ${r.lapseCount} 次` : ''} | ${r.reviewCount} | ${r.url ?? ''} |`,
+        `| ${r.nextDueOn}${overdue} | ${r.platform}/${r.problemKey}《${r.title}》 | ${r.difficulty ?? '未知'} | ${r.scheduler === 'fsrs' ? `FSRS 间隔 ${r.intervalDays} 天` : `第 ${r.stage + 1} 档（${r.intervalDays} 天）`}${r.lapseCount > 0 ? `，失手 ${r.lapseCount} 次` : ''} | ${r.reviewCount} | ${r.url ?? ''} |`,
       );
     }
     const truncated = s.reviewQueue.upcomingTotal - s.reviewQueue.upcoming.length;
@@ -590,7 +593,7 @@ export function renderSummaryForPrompt(s: PracticeSummary): string {
     for (const r of s.reviewQueue.upcoming) {
       const overdue = r.nextDueOn < today ? '［已逾期］' : '';
       L.push(
-        `  - ${r.nextDueOn}${overdue} ${r.platform}/${r.problemKey}《${r.title}》难度${r.difficulty ?? '未知'} 第${r.stage + 1}档/${r.intervalDays}天${r.lapseCount > 0 ? ` 失手${r.lapseCount}次` : ''}${r.url ? ` ${r.url}` : ''}`,
+        `  - ${r.nextDueOn}${overdue} ${r.platform}/${r.problemKey}《${r.title}》难度${r.difficulty ?? '未知'} ${r.scheduler === 'fsrs' ? `FSRS间隔${r.intervalDays}天` : `第${r.stage + 1}档/${r.intervalDays}天`}${r.lapseCount > 0 ? ` 失手${r.lapseCount}次` : ''}${r.url ? ` ${r.url}` : ''}`,
       );
     }
     const truncated = s.reviewQueue.upcomingTotal - s.reviewQueue.upcoming.length;

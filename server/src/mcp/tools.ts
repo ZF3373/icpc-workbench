@@ -627,7 +627,7 @@ export const MCP_TOOLS: McpToolDef[] = [
   ),
   tool(
     'review_feedback',
-    '提交一次复习反馈并自动重排下次到期日（hard/ok/easy 三档影响间隔倍率）。',
+    '提交一次复习反馈并自动重排下次到期日（阶梯模式按档位推进；FSRS 模式记为 Again/Good/Easy，按记忆稳定度反解间隔）。',
     {
       id: { type: 'number', description: '复习条目 id（见 list_review_queue）' },
       feedback: { type: 'string', description: '复习感受', enum: ['hard', 'ok', 'easy'] },
@@ -641,6 +641,29 @@ export const MCP_TOOLS: McpToolDef[] = [
     ['id', 'feedback'],
   ),
   tool(
+    'get_review_scheduler',
+    '读取复习排期算法：ladder（固定阶梯）/ fsrs（记忆强度自适应）与目标保留率、最长间隔（issue #76）。',
+    {},
+    async (_a, ctx) => ctx.get('/api/reviews/scheduler'),
+  ),
+  tool(
+    'set_review_scheduler',
+    '切换复习排期算法或调整 FSRS 参数（目标保留率 0.7–0.97、最长间隔 7–3650 天）。切换不改写已有到期日，只影响之后的反馈。',
+    {
+      scheduler: { type: 'string', description: '排期算法', enum: ['ladder', 'fsrs'] },
+      retention: { type: 'number', description: '目标记忆保留率（仅 fsrs），0.7–0.97，越高复习越密' },
+      maxInterval: { type: 'number', description: '最长间隔天数（仅 fsrs），7–3650' },
+    },
+    async (a, ctx) => {
+      const body: Record<string, unknown> = {};
+      const scheduler = str(a.scheduler);
+      if (scheduler) body.scheduler = scheduler;
+      if (a.retention !== undefined) body.retention = Number(a.retention);
+      if (a.maxInterval !== undefined) body.maxInterval = Number(a.maxInterval);
+      if (Object.keys(body).length === 0) throw new ToolError('至少给出 scheduler / retention / maxInterval 之一');
+      return ctx.post('/api/reviews/scheduler', body);
+    },
+  ),  tool(
     'remove_from_review_queue',
     '把条目移出复习队列（连带复习事件记录）。',
     { id: { type: 'number', description: '复习条目 id' } },

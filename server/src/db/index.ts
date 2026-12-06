@@ -172,6 +172,16 @@ function migrate(db: Db): void {
   fixVjudgeProblemIdentities(db);
   // v0.14 数据修复：复习条目按**题目身份**去重（同一道题多行时只留一条，见 dedupeReviewItemsByIdentity）
   dedupeReviewItemsByIdentity(db);
+  // v0.16: FSRS 排期（issue #76）需要记住「这题的记忆稳定度/难度」与「这次排期是谁算的」。
+  // 全部可空：老库的历史行保持 NULL 语义 = 还没在 FSRS 模式下复习过，
+  // 下一次反馈时按首次复习初始化（不回溯重算历史排期，避免升级瞬间日历整体抖动）。
+  const reviewCols = columnsOf('review_items');
+  if (!reviewCols.has('stability')) db.exec('ALTER TABLE review_items ADD COLUMN stability REAL');
+  if (!reviewCols.has('difficulty')) db.exec('ALTER TABLE review_items ADD COLUMN difficulty REAL');
+  const reviewEventCols = columnsOf('review_events');
+  if (!reviewEventCols.has('scheduler')) db.exec('ALTER TABLE review_events ADD COLUMN scheduler TEXT');
+  if (!reviewEventCols.has('stability_after')) db.exec('ALTER TABLE review_events ADD COLUMN stability_after REAL');
+  if (!reviewEventCols.has('retrievability')) db.exec('ALTER TABLE review_events ADD COLUMN retrievability REAL');
 }
 
 /**

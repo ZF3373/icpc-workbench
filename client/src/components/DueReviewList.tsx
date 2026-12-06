@@ -5,7 +5,7 @@ import PlatformTag from './PlatformTag'
 import ReviewHistoryDrawer from './ReviewHistoryDrawer'
 import { difficultyColor } from '../ui'
 import { useReviewFeedback } from '../useReviewFeedback'
-import { dueText, FEEDBACK_META } from '../reviewDue'
+import { dueText, feedbackMeta, feedbackTip, scheduleMeta } from '../reviewDue'
 import type { ReviewItem } from '../types'
 
 /**
@@ -50,12 +50,14 @@ export default function DueReviewList({
                 </Tag>
                 {!compact && (
                   <Tooltip
-                    title={`间隔 ${item.intervalDays} 天 · 第 ${item.stage + 1} 档 · 已复习 ${item.reviewCount} 次${
+                    title={`${scheduleMeta(item)} · 已复习 ${item.reviewCount} 次${
                       item.lapseCount > 0 ? `（其中 ${item.lapseCount} 次判为困难）` : ''
                     }`}
                   >
                     <span className="due-review-meta">
-                      第 {item.stage + 1} 档 / {item.intervalDays} 天
+                      {item.scheduler === 'fsrs'
+                        ? `稳定度 ${item.stability ? item.stability.toFixed(1) : '未建立'} 天 / 间隔 ${item.intervalDays} 天`
+                        : `第 ${item.stage + 1} 档 / ${item.intervalDays} 天`}
                       {item.lapseCount > 0 && (
                         <span style={{ color: 'var(--amber)' }}> · 失手 {item.lapseCount} 次</span>
                       )}
@@ -74,8 +76,8 @@ export default function DueReviewList({
               )}
             </div>
             <Space size={6} wrap className="due-review-actions">
-              {FEEDBACK_META.map((f) => (
-                <Tooltip key={f.key} title={f.tip}>
+              {feedbackMeta(item.scheduler).map((f) => (
+                <Tooltip key={f.key} title={feedbackTip(item, f)}>
                   <Button
                     size="small"
                     type={f.key === 'ok' ? 'primary' : 'default'}
@@ -94,7 +96,9 @@ export default function DueReviewList({
         )
       })}
       <p className="muted-note" style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}>
-        <ReadOutlined /> 反馈即推进复习排期：困难 → 退回两档；掌握 → 前进一档；轻松 → 跳进两档。
+        <ReadOutlined /> {items[0]?.scheduler === 'fsrs'
+          ? '反馈即推进复习排期：FSRS 按本次记忆强度算下次间隔——困难 = 记为遗忘，掌握 = 记住，轻松 = 记得很牢。'
+          : '反馈即推进复习排期：困难 → 退回两档；掌握 → 前进一档；轻松 → 跳进两档。'}
       </p>
       <ReviewHistoryDrawer key={historyItem?.id ?? 'closed'} item={historyItem} onClose={() => setHistoryItem(null)} />
     </div>

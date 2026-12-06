@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import dayjs from 'dayjs'
 import { Drawer, Pagination, Skeleton, Space, Tag, Timeline } from 'antd'
 import { api } from '../api'
-import { FEEDBACK_META, reviewTimingText } from '../reviewDue'
+import { FEEDBACK_META, reviewTimingText, stabilityLabel } from '../reviewDue'
 import type { ReviewHistory, ReviewItem } from '../../../shared/src/index.ts'
 import EmptyState from './EmptyState'
 import InlineError from './InlineError'
@@ -49,7 +49,9 @@ export default function ReviewHistoryDrawer({ item, onClose }: { item: ReviewIte
             <span>其中困难 <b className="mono">{history.lapseCount}</b> 次</span>
           </Space>
           <Timeline items={history.items.map(event => {
-            const meta = FEEDBACK_META.find(feedback => feedback.key === event.feedback)
+            // 按**当时**生效的算法取文案：FSRS 上线前的老记录 scheduler 为 null，仍按阶梯描述
+            const meta = (event.scheduler === 'fsrs' ? FEEDBACK_META.fsrs : FEEDBACK_META.ladder)
+              .find(feedback => feedback.key === event.feedback)
             const color = event.feedback === 'hard' ? 'red' : event.feedback === 'easy' ? 'green' : 'blue'
             return {
               key: event.id,
@@ -60,9 +62,16 @@ export default function ReviewHistoryDrawer({ item, onClose }: { item: ReviewIte
                   <Tag color={color}>{meta?.label ?? event.feedback}</Tag>
                   <span>{reviewTimingText(event.reviewedAt, event.dueOn)}</span>
                 </Space>
-                <p style={{ margin: '8px 0' }}>第 {event.stageBefore + 1} 档 → 第 {event.stageAfter + 1} 档 · 当时安排 {event.intervalDays} 天后复习</p>
+                <p style={{ margin: '8px 0' }}>
+                  {event.scheduler === 'fsrs'
+                    ? `FSRS 排期 · 复习时可提取概率 ${event.retrievability !== null ? `${Math.round(event.retrievability * 100)}%` : '—'} · 安排 ${event.intervalDays} 天后复习`
+                    : `第 ${event.stageBefore + 1} 档 → 第 ${event.stageAfter + 1} 档 · 当时安排 ${event.intervalDays} 天后复习`}
+                </p>
                 <p className="muted-note" style={{ margin: '4px 0' }}>
-                  原定到期 {event.dueOn} · 留存系数 ×{event.factor.toFixed(2)}
+                  原定到期 {event.dueOn} ·{' '}
+                  {event.scheduler === 'fsrs'
+                    ? `复习后稳定度 ${event.stabilityAfter !== null ? `${event.stabilityAfter.toFixed(1)} 天` : '—'}（${event.stabilityAfter !== null ? stabilityLabel(event.stabilityAfter) : '未建立'}）`
+                    : `留存系数 ×${event.factor.toFixed(2)}`}
                 </p>
                 <Space size={6} wrap><PlatformTag id={event.platform} /><span className="mono">{event.problemKey}</span></Space>
               </div>,

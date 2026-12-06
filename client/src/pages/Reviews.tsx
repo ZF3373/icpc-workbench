@@ -14,7 +14,7 @@ import ReviewHistoryDrawer from '../components/ReviewHistoryDrawer'
 import { difficultyColor, platformName } from '../ui'
 import { del, get, patch, post } from '../api'
 import { useReviewFeedback } from '../useReviewFeedback'
-import { FEEDBACK_META, dueText, filterReviewItems } from '../reviewDue'
+import { dueText, feedbackMeta, feedbackTip, filterReviewItems, scheduleMeta } from '../reviewDue'
 import type { ReviewItem } from '../types'
 import { PLATFORMS, type PlatformId } from '../../../shared/src/index.ts'
 
@@ -93,6 +93,9 @@ export default function Reviews() {
     }
   }
 
+  // 队列内所有条目的算法是同一个（同一条服务端设置），取第一条即可；
+  // 空队列时回退到阶梯文案（此时按钮也不渲染，只是给默认值一个稳定来源）。
+  const feedbackItems = feedbackMeta(items[0]?.scheduler)
   const dueCount = items.filter((i) => i.nextDueOn <= dayjs().format('YYYY-MM-DD')).length
   const filteredItems = filterReviewItems(items, query, platform === 'all' ? undefined : platform)
   const hasFilters = query.trim() !== '' || platform !== 'all'
@@ -171,7 +174,9 @@ export default function Reviews() {
           {filter === 'due' ? (
             <EmptyState
               title="暂无到期的复习"
-              description="复习项会按 3/7/14/30/60/120/240/480 天的间隔排期，今天没有到期的说明都还在间隔期内。也可以直接看整个队列。"
+              // 空态时 items 为空、读不到 scheduler：不写死某种算法的具体档位，
+              // 否则切到 FSRS 后空态仍在念「3/7/14/30/60」的阶梯，与实际排期口径对不上
+              description="复习项按各自的间隔排期，今天没有到期的说明都还没到该复习的那天；可以切到「全部队列」看待复习的题与具体间隔。"
               actions={[
                 { label: '去题目管理加题', type: 'primary', onClick: () => nav('/problems') },
                 { label: '查看全部队列', type: 'default', onClick: () => setFilter('all') },
@@ -212,7 +217,7 @@ export default function Reviews() {
                       </span>
                     )}
                     <Tooltip
-                      title={`间隔 ${item.intervalDays} 天 · 第 ${item.stage + 1} 档 · 已复习 ${item.reviewCount} 次${
+                      title={`${scheduleMeta(item)} · 已复习 ${item.reviewCount} 次${
                         item.lapseCount > 0 ? `（其中 ${item.lapseCount} 次判为困难）` : ''
                       }`}
                     >
@@ -240,7 +245,7 @@ export default function Reviews() {
                         <>
                           <span>{platformName(item.platform)}</span>
                           <span>{due.text}</span>
-                          <span>间隔 {item.intervalDays} 天 · 第 {item.stage + 1} 档</span>
+                          <span>{scheduleMeta(item)}</span>
                           {item.reviewCount > 0 && <span>已复习 {item.reviewCount} 次</span>}
                         </>
                       )}
@@ -254,8 +259,8 @@ export default function Reviews() {
                 <div className="review-item-actions">
                   {/* ≤768px：反馈 / 编辑 / 移除按钮行由横排转竖排下沉，避免窄屏被压成两行截断 */}
                   <Space size={6} wrap className="card-actions-row">
-                    {FEEDBACK_META.map((f) => (
-                      <Tooltip key={f.key} title={f.tip}>
+                    {feedbackItems.map((f) => (
+                      <Tooltip key={f.key} title={feedbackTip(item, f)}>
                         <Button
                           size="small"
                           type={f.key === 'ok' ? 'primary' : 'default'}
@@ -329,7 +334,7 @@ export default function Reviews() {
               <span>{platformName(editing.platform)}</span>
               {editing.difficulty != null && <span>难度 {editing.difficulty}</span>}
               <span>{dueText(editing).text}</span>
-              <span>间隔 {editing.intervalDays} 天 · 第 {editing.stage + 1} 档</span>
+              <span>{scheduleMeta(editing)}</span>
               {editing.reviewCount > 0 && <span>已复习 {editing.reviewCount} 次</span>}
               {editing.tags.length > 0 && <span>{editing.tags.slice(0, 4).join(' / ')}</span>}
             </>

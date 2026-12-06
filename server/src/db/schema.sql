@@ -274,6 +274,10 @@ CREATE TABLE IF NOT EXISTS review_items (
   added_at         TEXT NOT NULL DEFAULT (datetime('now')),
   last_reviewed_at TEXT,
   next_due_on      TEXT NOT NULL,                  -- YYYY-MM-DD 下次到期日
+  -- FSRS 记忆状态（issue #76）：NULL = 该条目还没在 FSRS 模式下复习过。
+  -- 与 stage 并存而不是替换：stage 是「第 N 档」的展示口径，也是切回阶梯算法时的接手点。
+  stability        REAL,                           -- 记忆稳定度（天）：可提取概率掉到 90% 的时间
+  difficulty       REAL,                           -- 难度 1–10：越大越难记
   UNIQUE (user_id, problem_id)
 );
 CREATE INDEX IF NOT EXISTS idx_review_items_due ON review_items(user_id, next_due_on);
@@ -293,7 +297,12 @@ CREATE TABLE IF NOT EXISTS review_events (
   stage_after    INTEGER NOT NULL,
   due_on         TEXT NOT NULL,                    -- 复习时原本的到期日（reviewed_at 晚于它即逾期）
   interval_days  INTEGER NOT NULL,                 -- 本次落定的实际间隔（已含留存系数）
-  factor         REAL NOT NULL DEFAULT 1           -- 生效的留存系数，便于审计排期为何变长/变短
+  factor         REAL NOT NULL DEFAULT 1,          -- 生效的留存系数，便于审计排期为何变长/变短
+  -- FSRS 排期审计（issue #76）：只有 FSRS 模式下的反馈才写这三列，阶梯模式保持 NULL。
+  -- 没有它们，用户问「这次为什么排到 37 天后」就只剩一个间隔天数，无法解释是稳定度还是保留率的变化。
+  scheduler      TEXT,                             -- ladder / fsrs（当时实际生效的算法）
+  stability_after REAL,                            -- 本次反馈后的记忆稳定度（天）
+  retrievability REAL                              -- 复习当时的可提取概率（0–1）
 );
 CREATE INDEX IF NOT EXISTS idx_review_events_item ON review_events(review_item_id, reviewed_at);
 CREATE INDEX IF NOT EXISTS idx_review_events_user ON review_events(user_id, problem_id);

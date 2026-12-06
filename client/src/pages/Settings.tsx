@@ -48,6 +48,7 @@ import { BackupCard } from './settings/BackupCard'
 import { WebDavSyncCard } from './settings/WebDavSyncCard'
 import { ClistCard, type ClistSettingsView } from './settings/ClistCard'
 import { ProblemVisibilityCard } from './settings/ProblemVisibilityCard'
+import { ReviewSchedulerCard } from './settings/ReviewSchedulerCard'
 
 interface SettingsData {
   ai: SettingsAiData
@@ -1399,6 +1400,12 @@ export default function Settings() {
       </Col>
 
       {/* 难度回填的第三方备选源（issue #57）：凭据只在这里配一次，回填卡上才有可用的勾选项 */}
+      {/* 复习调度（issue #76）：固定阶梯 / FSRS 二选一。放在数据管理组之前，
+          因为它决定「这道题下次什么时候再来」，属于日常使用策略而不是备份/同步类配置 */}
+      <Col span={24} id="settings-review-scheduler">
+        <ReviewSchedulerCard />
+      </Col>
+
       <Col span={24} id="settings-clist">
         <ClistCard
           clist={data.clist ?? { username: '', configured: false, keyMasked: '' }}
