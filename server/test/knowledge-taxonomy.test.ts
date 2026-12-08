@@ -13,7 +13,8 @@ const NEW_COARSE_CODES = [
 test('粗粒度 code 全部存在于 taxonomy 且合法', () => {
   const tax = loadTaxonomy();
   // v6（2026-10）：两轮对照 XCPC 思维导图补位——入门基础大类 + 34 讲，再全量覆盖审计补 17 讲
-  assert.equal(tax.version, 6);
+  // v7（2026-12）：模板库分类整理——「记忆化搜索」两讲并轨，删除 search.memo-function
+  assert.equal(tax.version, 7);
   for (const code of NEW_COARSE_CODES) {
     assert.ok(isValidCode(code), `${code} 应在 taxonomy 中`);
   }

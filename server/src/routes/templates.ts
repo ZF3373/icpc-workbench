@@ -467,7 +467,7 @@ export function templatesRoutes(db: Db, options: TemplatesRouteOptions = {}): Ro
         name: cat.name,
         description: cat.description,
         custom: false,
-        // 延伸阅读（cp-algorithms）挂在**分类**上而不是逐讲挂：课程 200 讲与站点 163 篇
+        // 延伸阅读（cp-algorithms）挂在**分类**上而不是逐讲挂：课程 199 讲与站点 163 篇
         // 并非一一对应（数据结构只有 10 篇却覆盖 26 讲），逐讲配对必然错配。
         // 自建分类不注入——用户建的标签与外部大纲没有对应关系。
         refs: readingRefsOf(cat.key),
