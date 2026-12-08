@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "categories": [
     {
       "key": "intro",
@@ -339,14 +339,6 @@
           "fullName": "记忆化搜索（网格最长下降路径）",
           "templateIds": [
             "search-memo"
-          ]
-        },
-        {
-          "code": "search.memo-function",
-          "name": "递归缓存",
-          "fullName": "记忆化搜索（递归定义直接缓存）",
-          "templateIds": [
-            "search-memo-function"
           ]
         },
         {

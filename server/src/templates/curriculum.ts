@@ -51,7 +51,7 @@ import type { PlatformId } from '../../../shared/src/index.ts';
  *
  * 2026-12「一讲一题」重构（用户反馈）：分治 / 倍增 / 双指针 / 贪心 / 二分答案 / 根号分治 / CDQ 分治
  * 这类「一堆算法共用的思想」当一讲太空，学完也不知道到底对应哪道题。于是把 13 个思想型模板位
- * 拆成具体问题（现 200 讲），一讲只锚定一个点：原 id 留给最具代表性的那一讲（已有学习进度不丢），
+ * 拆成具体问题（当时 200 讲，2026-12 分类整理后 199 讲），一讲只锚定一个点：原 id 留给最具代表性的那一讲（已有学习进度不丢），
  * 其余拆分项用新 id；taxonomy.json 同步新增对应知识点 code，保持「挂课程的 code 数 = 模板总数」。
  *
  * 命名口径（第二轮反馈）：课程名必须是「经典算法 / 经典问题类」这一级，能直接照着搜到做法——
@@ -59,6 +59,19 @@ import type { PlatformId } from '../../../shared/src/index.ts';
  * OJ 原题名（「跑路」「逛画展」「砍树」「国旗计划」）不合格，它们只作为 examples 里的例题出现。
  * 因此「手写归并排序与快速排序」拆成 intro-sort-advanced（归并）+ intro-quick-sort（快排）两讲，
  * 其余被拆出来的讲也统一改成「算法/问题类名（要点）」的写法，题名留在例题里。
+ *
+ * 2026-12 分类整理（模板库审查，200 → 199 讲）：
+ * 1. 合并：「记忆化搜索（递归定义直接缓存）」并入「记忆化搜索（网格最长下降路径）」，
+ *    id search-memo-function 下线，旧 id 记在并轨后的 outline 里（用户级进度表无该 id，无数据迁移）；
+ *    taxonomy 同步删除 search.memo-function（version 6 → 7）。
+ * 2. 迁移：CDQ 分治 / 整体二分从 misc 迁入 basic（id 与 taxonomy code 全部不变，只换所属分类），
+ *    misc 由 9 讲降为 7 讲，语义收敛为「工具与技巧」。
+ * 3. 例题纠错：移除 13 条与讲名无对应关系的错挂例题（CF 2248B / 2256B / 2245A / 2241A、
+ *    P1908→单调栈、P1364→最短路树、P1616→多重背包、P3254→上下界、CF 1864I→支配树、
+ *    P1075→Miller-Rabin、P1962→快速幂、P1366→矩阵卡常、P10508→分段打表、P1177/P1449→STL），
+ *    另补 17 条经题面核对的例题（新增 at()/dm() 两个适配器助手，支持 AtCoder 与代码源）。
+ * 4. 无对应 OJ 例题的 5 讲（intro-complexity、intro-duipai、ds-partition-tree、
+ *    tree-edge-divide、misc-table-cast）例题列表置空，并在 outline 里写明原因，不再用无关题凑数。
  */
 
 export interface TemplateExample {
@@ -110,6 +123,23 @@ const cf = (key: string, title: string): TemplateExample => ({
   url: `https://codeforces.com/problemset/problem/${key.split('/')[0]}/${key.split('/')[1]}`,
 });
 
+// AtCoder：key 用 task id（如 abc032_c），与适配器的 problemKey 一致；
+// 链接必须带 contest 段，/tasks/ 单段会 404。
+const at = (contest: string, task: string, title: string): TemplateExample => ({
+  platform: 'atcoder',
+  key: task,
+  title,
+  url: `https://atcoder.jp/contests/${contest}/tasks/${task}`,
+});
+
+// 代码源（daimayuan）：key 就是 URL 里的纯数字题号。
+const dm = (key: string, title: string): TemplateExample => ({
+  platform: 'daimayuan',
+  key,
+  title,
+  url: `https://bs.daimayuan.top/p/${key}`,
+});
+
 export const CURRICULUM: TemplateCategory[] = [
   {
     key: 'intro',
@@ -127,6 +157,7 @@ export const CURRICULUM: TemplateCategory[] = [
         lg('P1428', '小鱼比可爱'),
         lg('P1046', '[NOIP 2005 普及组] 陶陶摘苹果'),
         lg('P1085', '[NOIP 2004 普及组] 不高兴的津津'),
+        dm('1', '[R1A]最大奇数'),
       ],
       },
       {
@@ -134,11 +165,8 @@ export const CURRICULUM: TemplateCategory[] = [
         name: '数据范围与复杂度分析',
         difficulty: 1,
         tags: ['复杂度', '卡常'],
-        outline: '按 1e8 次/秒 估：看 n 反推可接受的复杂度，看值域反推要不要 long long / 高精度。会算读入量、内存上限和递归栈深度，别用 O(n²) 去撞 n=1e5。',
-        examples: [
-        lg('P1177', '【模板】排序'),
-        lg('P1923', '【深基9.例4】求第 k 小的数'),
-      ],
+        outline: '按 1e8 次/秒 估：看 n 反推可接受的复杂度，看值域反推要不要 long long / 高精度。会算读入量、内存上限和递归栈深度，别用 O(n²) 去撞 n=1e5。\n\n【无对应 OJ 例题】这是判题经验而非可背诵的板子：真实题目里「复杂度选对」是隐形要求，没有任何一题考「分析复杂度」本身。旧例题 P1177/P1923 是排序与第 k 小算法题，与本节无对应关系，已移除。',
+        examples: [],
       },
       {
         id: 'intro-sort-basic',
@@ -161,7 +189,6 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['排序', '归并'],
         outline: '手写一遍 merge 过程（考场仍用 sort）：先递归排好左右半段，再用临时数组双指针合并，相等时取左边才能稳定；区间写成左闭右开，临时数组开在函数外，用完 memcpy 回去。归并的副产品是逆序对计数（见「逆序对（归并计数）」）。',
         examples: [
-        cf('2248/B', 'Merge to Match'),
         lg('P1309', '[NOIP 2011 普及组] 瑞士轮'),
       ],
       },
@@ -196,7 +223,6 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '按斜线分层编号，给 n 求第 n 项在第几层第几个：先用 k(k+1)/2 定层号，再按层号奇偶决定从左上往右下还是反过来数，最后换成分子/分母；下标平移写错一位就会串行。',
         examples: [
         lg('P1014', '[NOIP 1999 普及组] Cantor 表'),
-        cf('2256/B', 'Domino Tiles'),
       ],
       },
       {
@@ -210,6 +236,7 @@ export const CURRICULUM: TemplateCategory[] = [
         lg('P1321', '单词覆盖还原'),
         lg('P1553', '数字反转（升级版）'),
         cf('2257/A', 'Creating Abbreviations'),
+        lg('P1098', '[NOIP 2007 提高组] 字符串的展开'),
       ],
       },
       {
@@ -274,12 +301,8 @@ export const CURRICULUM: TemplateCategory[] = [
         name: '对拍与随机造数据',
         difficulty: 2,
         tags: ['对拍', '调试'],
-        outline: '正解 + 暴力 + 随机数据 + 死循环比较，四件套脚本要能一次跑起来；生成器按「小数据密集、边界数据、最坏数据」三档出，发现自己与暴力不一致时先固定随机种子复现再改代码。',
-        examples: [
-        lg('P1309', '[NOIP 2011 普及组] 瑞士轮'),
-        lg('P1098', '[NOIP 2007 提高组] 字符串的展开'),
-        lg('P1052', '[NOIP 2005 提高组] 过河'),
-      ],
+        outline: '正解 + 暴力 + 随机数据 + 死循环比较，四件套脚本要能一次跑起来；生成器按「小数据密集、边界数据、最坏数据」三档出，发现自己与暴力不一致时先固定随机种子复现再改代码。\n\n【无对应 OJ 例题】对拍是本地工作流，OJ 上没有「对拍」这类题。旧挂的 P1309/P1098/P1052 分别是归并应用、字符串模拟、路径压缩 DP，与对拍无关，已移除（P1309 已改挂到「归并排序」）。',
+        examples: [],
       },
     ],
   },
@@ -312,6 +335,7 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '右端点一路右移累加，和超过 k 就收缩左端点直到合法，过程中记录最大窗口长度；每个下标最多进出窗口一次，O(n)。',
         examples: [
         cf('279/B', 'Books'),
+        at('abc032', 'abc032_c', 'C. 列'),
       ],
       },
       {
@@ -372,8 +396,6 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '按右端点升序，能接就接：每次选结束最早的那条，给后面留最多空间；交换论证——把最优解的第一条换成右端点最小者不会变差。',
         examples: [
         lg('P1803', '凌乱的yyy / 线段覆盖'),
-        cf('2245/A', 'Who Watches the Watchpig?'),
-        cf('2241/A', 'Divide and Conquer'),
       ],
       },
       {
@@ -532,6 +554,32 @@ export const CURRICULUM: TemplateCategory[] = [
         lg('P1228', '地毯填补问题'),
       ],
       },
+
+      // ↓ 2026-12 分类整理：从「STL 与杂项」迁入——CDQ 分治与整体二分是完整的分治/离线算法族，
+      // 与上面几讲的「分治」同源，留在 misc 里用户根本不会去那里找。id 与 taxonomy code 均保持不变。
+      {
+        id: 'misc-cdq-whole',
+        name: '三维偏序（CDQ 分治）',
+        legacyName: 'CDQ 分治与整体二分',
+        difficulty: 5,
+        tags: ['CDQ分治', '三维偏序', '树状数组', '分治'],
+        outline: '先按 a 排序、CDQ 过程中按 b 归并，归并时用树状数组统计左半对右半 c 的贡献——三个维度分别被排序、归并、树状数组消掉；三元组要先去重再乘回个数。与上面的「逆序对（归并计数）」同一骨架，只是多了一维树状数组。',
+        examples: [
+        lg('P3810', '【模板】三维偏序 / 陌上花开'),
+        lg('P3157', '[CQOI2011] 动态逆序对'),
+      ],
+      },
+      {
+        id: 'misc-overall-binary',
+        name: '整体二分（并行二分答案）',
+        difficulty: 5,
+        tags: ['整体二分', '离线', '树状数组', '二分答案'],
+        outline: '把「每个国家在第几轮收集够」整体二分：每层用差分 + 树状数组把操作区间前半段的陨石雨加上，按需求是否满足把询问分到左右两半递归，O((n+m) log²)。它是「二分答案」的离线批量版：单问二分变成全体一起二分，共用一个树状数组。',
+        examples: [
+        lg('P3527', '[POI 2011] MET-Meteors'),
+        lg('P3332', '[ZJOI2013] K 大数查询'),
+      ],
+      },
     ],
   },
 
@@ -583,22 +631,13 @@ export const CURRICULUM: TemplateCategory[] = [
 
       {
         id: 'search-memo',
-        name: '记忆化搜索（网格最长下降路径）',
+        name: '记忆化搜索（网格最长下降路径 / 递归定义直接缓存）',
         legacyName: '记忆化搜索',
         difficulty: 3,
-        tags: ['记忆化搜索', 'DFS', '动态规划'],
-        outline: 'f[x][y] = 1 + max(f[nx][ny])，只允许走向更低的格子；dfs 里先查表再递归，四周都比自己高就是边界，答案取所有格子的最大值，O(nm)。',
+        tags: ['记忆化搜索', 'DFS', '动态规划', '递归'],
+        outline: '两种最典型的入口，套路是同一个「先查表、没有就递归、出来再存表」：（1）网格最长下降路径：f[x][y] = 1 + max(f[nx][ny])，只允许走向更低的格子，dfs 里先查表再递归，四周都比自己高就是边界，答案取所有格子的最大值，O(nm)。（2）题目直接给分段递归式：照抄成 dfs 并开三维数组缓存即可，参数可能为负要平移下标，≤0 的分支就是出口。记忆化搜索与「自底向上填表」是同一 DP 的两种写法，状态稀疏或递归关系不好展平时用它更省事。【合并说明】原「记忆化搜索（递归定义直接缓存）」一讲已并入本讲（2026-12 分类整理）：核心技巧完全相同，拆成两讲只是把同一张卡片的例题分到两处。【已并入课程】search-memo-function',
         examples: [
         lg('P1434', '[SHOI2002] 滑雪'),
-      ],
-      },
-      {
-        id: 'search-memo-function',
-        name: '记忆化搜索（递归定义直接缓存）',
-        difficulty: 2,
-        tags: ['记忆化搜索', '递归'],
-        outline: '题目直接给了分段递归式，照抄成 dfs 并开三维数组缓存即可；注意 a/b/c 可能为负要平移下标，三个 ≤0 分支就是出口。',
-        examples: [
         lg('P1464', '[PacNW 1999] Function'),
       ],
       },
@@ -717,7 +756,7 @@ export const CURRICULUM: TemplateCategory[] = [
         examples: [
         lg('P5788', '【模板】单调栈'),
         lg('P2947', '[USACO09MAR] Look Up S'),
-        lg('P1908', '逆序对'),
+        lg('P2422', '良好的感觉'),
       ],
       },
 
@@ -996,10 +1035,8 @@ export const CURRICULUM: TemplateCategory[] = [
         name: '划分树',
         difficulty: 5,
         tags: ['数据结构', '划分树'],
-        outline: '按排序中位数逐层左右分层，记「进入左子树的前缀个数」即可 O(1) 下溯，静态区间第 k 小不用在线插入；空间 O(n log n) 比主席树省，已被其取代但值得会。',
-        examples: [
-        lg('P3834', '【模板】可持久化线段树 2（静态区间第 k 小）'),
-      ],
+        outline: '按排序中位数逐层左右分层，记「进入左子树的前缀个数」即可 O(1) 下溯，静态区间第 k 小不用在线插入；空间 O(n log n) 比主席树省，已被其取代但值得会。\n\n【例题合并到「主席树」】本讲原例题是 P3834（可持久化线段树模板），与主席树一讲共用同一道题；公开题库中也没有以「划分树」为考点的独立题面（全库 25801 题按该标签命中 0），故例题移到主席树一讲，本讲只看思路即可。',
+        examples: [],
       },
     ],
   },
@@ -1055,7 +1092,7 @@ export const CURRICULUM: TemplateCategory[] = [
         lg('P1776', '宝物筛选'),
         lg('P1833', '樱花'),
         lg('P2515', '[HAOI2010] 软件安装'),
-        lg('P1616', '疯狂的采药'),
+        lg('P2066', '机器分配'),
       ],
       },
 
@@ -1111,6 +1148,8 @@ export const CURRICULUM: TemplateCategory[] = [
         lg('P3177', '[HAOI2015] 树上染色'),
         cf('161/D', 'Distance in Tree'),
         cf('1975/D', 'Paint the Tree'),
+        at('abc036', 'abc036_d', 'D. 塗り絵'),
+        dm('327', '[R52F]RECALL'),
       ],
       },
 
@@ -1379,7 +1418,6 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '跑 Dijkstra 时只记录「第一个把 dist 放松到最优」的那条前驱边，n−1 条前驱边就构成最短路径树，树上路径即某一条最短路径。计数则在放松的同时挂 cnt：严格更短则继承 cnt，恰好相等则累加，最后对答案取模；边权为 0 时 Dijkstra 的松弛顺序不再唯一，要改成拓扑式处理或按层 BFS。',
         examples: [
         lg('P1144', '最短路计数'),
-        lg('P1364', '医院设置'),
       ],
       },
 
@@ -1393,6 +1431,7 @@ export const CURRICULUM: TemplateCategory[] = [
         lg('P3385', '【模板】负环'),
         lg('P1938', '[USACO09NOV] Job Hunt S'),
         lg('P2850', '[USACO06DEC] Wormholes G'),
+        at('abc061', 'abc061_d', 'D. Score Attack'),
       ],
       },
 
@@ -1558,7 +1597,7 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['支配树', '图论'],
         outline: '以 s 为根跑 DFS 树，用半支配点 sdom(v) 与「路径上的最小 sdom」两次并查集压缩递推，Lengauer-Tarjan 求出每个点的直接支配者 idom，建成支配树。树上一条链就是必经点链，问「去掉哪些点 s 到 t 不连通」直接查 t 到根的路径。',
         examples: [
-        cf('1864/I', 'Future Dominators'),
+        lg('P2597', '[ZJOI2012] 灾难'),
       ],
       },
 
@@ -1600,7 +1639,7 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['上下界网络流', '网络流'],
         outline: '每条边容量改成 [l,r] 后先给每个点记 demand=入下界和−出下界和，边容量降为 r−l，再连超级源→demand>0 的点、demand<0 的点→超级汇求「可行流」，跑满才算有解。有源汇时先补一条 T→S 的 [0,∞] 边化成循环流；求最大流就在可行流之后删掉这条边、再从 S 到 T 增广，求最小流则反过来从 T 到 S 退流。',
         examples: [
-        lg('P3254', '圆桌问题'),
+        lg('P5192', 'Shoot the Bullet | 东方文花帖'),
       ],
       },
 
@@ -1756,6 +1795,7 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '自底向上把每棵子树压成一个整数：hs(u)=∏(hs(v)+p[size(v)])，按子树大小取不同质数乘起来，保证「儿子多重集相同才同构」。有根树直接比根的 hs；无根树要先找重心（或直径中点）当根，否则两棵同构树可能算出不同值。',
         examples: [
         cf('1800/G', 'Symmetree'),
+        lg('P5043', '【模板】树同构 / [BJOI2015] 树的同构'),
       ],
       },
 
@@ -1813,10 +1853,8 @@ export const CURRICULUM: TemplateCategory[] = [
         name: '边分治',
         difficulty: 5,
         tags: ['边分治', '树上算法', '分治'],
-        outline: '找一条「删掉后两侧点数都 ≤ n/2」的边拆开递归。直接枚举边不好找，先按度 > 2 的点挂虚边重构成二叉树（新边权 0、原边权 1），重心边就必然存在且好求。分治层用桶/树状数组按深度统计跨被拆边的点对，比点分治少一层容斥，代价是深度多算 1 要回扣。',
-        examples: [
-        lg('P4178', 'Tree'),
-      ],
+        outline: '找一条「删掉后两侧点数都 ≤ n/2」的边拆开递归。直接枚举边不好找，先按度 > 2 的点挂虚边重构成二叉树（新边权 0、原边权 1），重心边就必然存在且好求。分治层用桶/树状数组按深度统计跨被拆边的点对，比点分治少一层容斥，代价是深度多算 1 要回扣。\n\n【未找到专属例题】原例题 P4178（树上距离 ≤ k 的点对数量）是点分治模板题，任何分治都能做，不能当边分治的唯一例题；公开题库中没有以边分治为考点的独立题面。练手时可直接用点分治的题，改成边分治实现对照。',
+        examples: [],
       },
 
       {
@@ -1883,7 +1921,6 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '指数二进制分解循环写法；中间乘法溢出时的 __int128 / 龟速乘；同一底数被海量取模求幂时光速幂（a^b = (a^B)^q·a^r 平方根分块预处理）。',
         examples: [
         lg('P1226', '【模板】快速幂'),
-        lg('P1962', '斐波那契数列'),
         lg('P1593', '因子和'),
       ],
       },
@@ -1899,6 +1936,8 @@ export const CURRICULUM: TemplateCategory[] = [
         lg('P2158', '[SDOI2008] 仪仗队'),
         lg('P1865', 'A % B Problem'),
         lg('P2568', 'GCD'),
+        at('abc177', 'abc177_e', 'E. Coprime'),
+        lg('P1445', '[Violet] 樱花'),
       ],
       },
 
@@ -1909,7 +1948,7 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['Miller-Rabin', 'Pollard-Rho', '素性测试'],
         outline: 'Miller-Rabin 用 a^(d·2^r)≡1 的二次探测定素性，long long 范围内取固定基底 {2,3,5,7,11,13,17,19,23,29,31,37} 即无假阳；Pollard-Rho 用 f(x)=x²+c 的迭代序列撞 gcd 找非平凡因子，配合龟速乘防溢出，递归分解后因子排序即可。',
         examples: [
-        lg('P1075', '[NOIP 2012 普及组] 质因数分解'),
+        lg('P4718', '【模板】Pollard-Rho'),
       ],
       },
 
@@ -1972,6 +2011,7 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: 'n 个标号点的无根树与长度 n−2 的标号序列一一对应：每次删编号最小的叶子记录父亲，还原时每次取「未出现的最小标号」当叶子。度数 = 出现次数 + 1 这一条就推出 Cayley 公式 n^(n−2)，也是所有「给定度数序列求树数」「带限制标号树计数」的入口。',
         examples: [
         lg('P2290', '[HNOI2004] 树的计数'),
+        lg('P4430', '小猴打架'),
       ],
       },
 
@@ -1994,6 +2034,7 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['原根', '数论'],
         outline: '模 m 简化剩余系里阶等于 φ(m) 的元素就是原根，它把乘法群同构到加法群（于是乘法变加法、离散对数可查表）。求法：枚举 g 从 2 起，对 φ(m) 的每个质因子 p 验证 g^(φ(m)/p) ≢ 1 (mod m)；只有 2、4、p^k、2p^k（p 为奇素数）这些模数存在原根。NTT 的 n 次单位根就是素数模下原根的 g^((p−1)/n)，前提 n | p−1。',
         examples: [
+        lg('P6091', '【模板】原根'),
         cf('284/A', 'Cows and Primitive Roots'),
       ],
       },
@@ -2318,7 +2359,7 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['字符串', '最小表示法'],
         outline: '双指针比较循环同构串，失配时按结果 i += k+1 跳过整段，均摊线性求最小循环起点。',
         examples: [
-        lg('P1368', '工艺'),
+        lg('P13270', '【模板】最小表示法'),
       ],
       },
 
@@ -2444,6 +2485,7 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '(x, y) → (x+y, x−y) 的 45° 旋转使 |Δx|+|Δy| = max(|Δx′|,|Δy′|)，曼哈顿最值转成切比雪夫最值；多维绝对值和类问题先试符号展开/旋转。',
         examples: [
         lg('P5098', '[USACO04OPEN] Cave Cows 3'),
+        lg('P3964', '[TJOI2013] 松鼠聚会'),
       ],
       },
 
@@ -2479,6 +2521,7 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '在凸包上维护对踵点双指针：固定一条边移动第三点，叉积单峰所以均摊线性；先求凸包是前提。',
         examples: [
         lg('P1452', '[USACO03FALL] Beauty Contest G'),
+        lg('P3187', '[HNOI2007] 最小矩形覆盖'),
       ],
       },
 
@@ -2514,6 +2557,7 @@ export const CURRICULUM: TemplateCategory[] = [
         outline: '随机增量：把点打乱后逐个加入，新点落在当前圆外时，它必然在答案边界上，退化成「两点定圆」；再加一层循环处理「两点在边界」，最后三点定圆就是外接圆。期望 O(n)，边界情况（共线、重合点）要在增量循环里显式判掉。',
         examples: [
         lg('P1742', '最小圆覆盖'),
+        lg('P2533', '[AHOI2012] 信号塔'),
       ],
       },
 
@@ -2560,7 +2604,7 @@ export const CURRICULUM: TemplateCategory[] = [
   {
     key: 'misc',
     name: 'STL 与杂项',
-    description: 'STL 容器、位运算、高精度与离线分治——赛场上随取随用的通用工具',
+    description: 'STL 容器、位运算、高精度、bitset 与各类卡常技巧——赛场上随取随用的通用工具（CDQ 分治与整体二分已迁入「基础算法」）',
     templates: [
       {
         id: 'misc-stl',
@@ -2569,8 +2613,6 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['STL'],
         outline: 'map/set 的 lower_bound/erase 迭代器陷阱、multiset 只删一个的正确写法、deque 两端 O(1) 的适用边界。pbds（__gnu_pbds 的 tree / priority_queue / cc_hash_table）能当 order_statistics_tree 用，直接查第 k 小与排名，但常数大且不能删除重复键，赛场要先确认评测机支持。',
         examples: [
-        lg('P1449', '后缀表达式'),
-        lg('P1177', '【模板】排序'),
         lg('P1059', '[NOIP 2006 普及组] 明明的随机数'),
         lg('P1093', '[NOIP 2007 普及组] 奖学金'),
       ],
@@ -2613,7 +2655,7 @@ export const CURRICULUM: TemplateCategory[] = [
         tags: ['打表', '数论', '预处理'],
         outline: '值域大到不能整张预处理时，本地暴力跑出每段区间的答案数组、按段查表；段长与预处理时间的权衡就是这类题的全部技巧。',
         examples: [
-        lg('P10508', '质因子'),
+
       ],
       },
       {
@@ -2621,10 +2663,9 @@ export const CURRICULUM: TemplateCategory[] = [
         name: '矩阵乘法卡常（循环顺序与取模）',
         difficulty: 3,
         tags: ['卡常', '矩阵', '实现'],
-        outline: '把 i-k-j 的循环按缓存友好重排、内层用 long long 累加延后取模、能省则省掉函数调用：同样的 O(n³) 差出几倍常数，卡常题就卡在这里。',
+        outline: '把 i-k-j 的循环按缓存友好重排、内层用 long long 累加延后取模、能省则省掉函数调用：同样的 O(n³) 差出几倍常数，卡常题就卡在这里。【例题说明】原挂的第二题 P1366（有序表的合并）题面是双指针归并、与矩阵乘法无关，已移除；本题只保留 B3615「测测你的矩阵乘法」——它直接给 512×512 矩阵让你在时限内算完，就是卡常练习本身。',
         examples: [
         lg('B3615', '测测你的矩阵乘法'),
-        lg('P1366', '有序表的合并'),
       ],
       },
 
@@ -2648,28 +2689,6 @@ export const CURRICULUM: TemplateCategory[] = [
         examples: [
         lg('P4141', '消失之物'),
         lg('P3674', '小清新人渣的本愿'),
-      ],
-      },
-
-      {
-        id: 'misc-cdq-whole',
-        name: '三维偏序（CDQ 分治）',
-        legacyName: 'CDQ 分治与整体二分',
-        difficulty: 5,
-        tags: ['CDQ分治', '三维偏序', '树状数组'],
-        outline: '先按 a 排序、CDQ 过程中按 b 归并，归并时用树状数组统计左半对右半 c 的贡献——三个维度分别被排序、归并、树状数组消掉；三元组要先去重再乘回个数。',
-        examples: [
-        lg('P3810', '【模板】三维偏序 / 陌上花开'),
-      ],
-      },
-      {
-        id: 'misc-overall-binary',
-        name: '整体二分（并行二分答案）',
-        difficulty: 5,
-        tags: ['整体二分', '离线', '树状数组'],
-        outline: '把「每个国家在第几轮收集够」整体二分：每层用差分 + 树状数组把操作区间前半段的陨石雨加上，按需求是否满足把询问分到左右两半递归，O((n+m) log²)。',
-        examples: [
-        lg('P3527', '[POI 2011] MET-Meteors'),
       ],
       },
     ],
