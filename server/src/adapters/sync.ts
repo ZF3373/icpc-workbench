@@ -7,6 +7,7 @@ import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { insertNormalized } from '../import/importService.ts';
 import { getAdapter } from './registry.ts';
+import { enrichVjudgeRemoteIds } from './vjudge.ts';
 import { effectiveCredentials } from './accountCreds.ts';
 import { ManualImportRequiredError, SyncError, type FetchOptions, type SyncErrorCode } from './types.ts';
 import { cancelAutoContinue, scheduleAutoContinue } from './syncScheduler.ts';
@@ -431,6 +432,12 @@ async function runSyncPlatform(
       maxSubmissions,
     });
     const rows = await adapter.fetchUserSubmissions(handle, fetchOpts);
+    // 转发站去重（VJudge）：在已绑定的原 OJ 上提交时，VJudge 只是把请求转发出去，
+    // 原站也会留下一条记录。两边都绑了账号、各同步一次，同一次提交就入库两次
+    // （提交数翻倍、AC 率被腰斩、热力图一天两点）。原站提交号是唯一能把它们认成同一条的
+    // 凭据 —— 列表接口不下发它，每条新增记录要单独问一次 /solution/data/{runId}
+    //（公开可读）。只问本次新增的转发行，已入库的行不再重复请求。
+    if (platform === 'vjudge') await enrichVjudgeRemoteIds(rows);
     setSyncPhase(platform, 'saving');
     truncated = fetchOpts.truncated === true;
     waitedMs = fetchOpts.waitedMs ?? 0;

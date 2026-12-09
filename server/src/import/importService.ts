@@ -12,6 +12,27 @@ export interface InsertResult {
 }
 
 /**
+ * 转发站配对的时间容差（毫秒）。
+ *
+ * VJudge 把提交转发给原站时，两边记录的提交时刻会差几秒到几分钟（实测 0–30s，比赛
+ * 高峰期因为排队转发更久）。15 分钟足够覆盖真实抖动，又足够窄到不会把「同一道题上
+ * 先后两次不同的提交」错配成一次（后者间隔通常在几秒到几分钟）。
+ *
+ * 配对还要求判定相同，并且只在「原站这一行还没入库、但库里有一条 VJudge 转发行」时才
+ * 启用 —— 正常数据里它几乎不会触发，触发时的错误代价也就被压到最低。
+ */
+const FORWARD_PAIR_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * 转发站平台（把提交中转给别的判题机、自己不留独立提交号的平台）。
+ *
+ * 目前只有 VJudge：它在已绑定的原 OJ 账号上提交时，只是把请求转发出去，原站会留下真正的
+ * 提交记录。这些平台的行**本身**就是「转发记录」，不能反过来参与「谁是被转发的那条」的
+ * 匹配 —— 否则同一批 VJudge 记录之间会互相吞掉（同一道题的两次不同提交被并成一次）。
+ */
+const FORWARDING_PLATFORMS: ReadonlySet<PlatformId> = new Set<PlatformId>(['vjudge']);
+
+/**
  * language 列兜底守卫（同步与导入共用此写入路径）：
  * 平台把语言下发成数字（洛谷的 langId）或 CSV/Excel 单元格带 ".0" 尾巴时，原样绑进
  * TEXT 列会被 SQLite 按 REAL 渲染成 "34.0"——既不是语言名，又会被界面当成名字展示。
@@ -71,9 +92,41 @@ export function insertNormalized(
   const sourcePlatform = opts.sourcePlatform;
   const insertSub = db.prepare(
     `INSERT OR IGNORE INTO submissions
-       (user_id, platform, account, problem_id, verdict, language, submitted_at, external_id, context, submission_url)
-     VALUES (?, ?, ?, (SELECT id FROM problems WHERE platform = ? AND problem_key = ?), ?, ?, ?, ?, ?, ?)`,
+       (user_id, platform, account, problem_id, verdict, language, submitted_at, external_id, context,
+        submission_url, remote_external_id)
+     VALUES (?, ?, ?, (SELECT id FROM problems WHERE platform = ? AND problem_key = ?), ?, ?, ?, ?, ?, ?, ?)`,
   );
+  /**
+   * 反向认领（原站这时候才同步到）：库里已经有一条「把这次提交转发进来」的 VJudge 记录，
+   * 现在原站自己也同步到了同一次提交 —— 原站那行信息更全（有 language / context / 真实
+   * 提交页），所以升级它：把来源平台改成原站、提交号换成原站提交号，VJudge 那行随之让位。
+   *
+   * 为什么必须做这一步（而不只是「插的时候跳过」）：两个账号的同步顺序不确定，原站先同步
+   * 时插进去的是原站行，VJudge 后同步靠插入期去重挡住；反过来 VJudge 先同步时，原站那条
+   * 提交的插入会**成功**（键不同），于是又变成两行。
+   */
+  const adoptForwardedRow = db.prepare(
+    `UPDATE submissions
+        SET platform = ?, external_id = ?, submission_url = ?, language = COALESCE(?, language),
+            verdict = ?
+      WHERE id = ?`,
+  );
+  /**
+   * 「把这次提交转发进来的那条 VJudge 记录」找出来。
+   *
+   * 匹配口径刻意宽松一档：`remote_external_id` 有值就用它（新数据路径，精确）；
+   * 还没回填的老行（v0.17 之前由 VJudge 同步进来的行）改按「同题目行 + 时间邻近」
+   * 兜底 —— 首次同步接上之后会顺带回填 remote_external_id，此后走精确匹配。
+   */
+  const findForwardedRow = db.prepare(
+    `SELECT id FROM submissions
+      WHERE user_id = ? AND platform = 'vjudge' AND problem_id = ? AND verdict = ?
+        AND (remote_external_id = ?
+             OR (remote_external_id IS NULL AND submitted_at >= ? AND submitted_at <= ?))
+      ORDER BY (remote_external_id IS NULL), ABS(julianday(submitted_at) - julianday(?)), id
+      LIMIT 1`,
+  );
+  const stampRemote = db.prepare('UPDATE submissions SET remote_external_id = ? WHERE id = ?');
   // 老行回填语境：INSERT OR IGNORE 会跳过已存在的同账号提交号，而 context 列是后加的
   //（历史行全为 NULL）。同步数据天然重复出现，跳过插入时顺手把语境补上，下次同步即完成回填。
   const backfillContext = db.prepare(
@@ -112,6 +165,20 @@ export function insertNormalized(
     `SELECT 1 FROM submissions s JOIN problems p ON s.problem_id = p.id
      WHERE s.user_id = ? AND s.platform = ? AND p.problem_key = ? AND s.verdict = ?
      LIMIT 1`,
+  );
+
+  /**
+   * 转发站（VJudge）同步进来的行 ↔ 它在原站的提交号。
+   *
+   * 判定必须跨平台、跨账号：`(user_id, platform, account, external_id)` 唯一键在
+   * 「VJudge 账号转发出去的那次提交」与「原 OJ 账号自己那次提交」之间毫无交集 ——
+   * platform 不同、external_id 也不同，INSERT OR IGNORE 会老老实实插出第二行。
+   * 结果就是同一次提交被算成两次（提交数翻倍、AC 率被腰斩、热力图一天两点）。
+   */
+  const findRemoteSubmission = db.prepare(
+    `SELECT 1 FROM submissions
+      WHERE user_id = ? AND platform = ? AND external_id = ?
+      LIMIT 1`,
   );
 
   let imported = 0;
@@ -178,9 +245,53 @@ export function insertNormalized(
           continue;
         }
       }
+      const sourcePlatformOfRow = sourcePlatform ?? s.problem.platform;
+      const remoteId = s.remoteExternalId;
+      // 转发站去重（VJudge ⇄ 原站）。同一次提交在两站各有一条记录，两个同步顺序都得挡住：
+      // 1) 原站先入库 —— 这条 VJudge 记录在原站已经有对应提交 → 跳过，不插第二行；
+      // 2) VJudge 先入库 —— 现在原站同步到了，把库里那条转发记录升级成原站身份，也不新增。
+      // 升级方向有意「原站优先」：原站记录带 language / context / 真实提交页与完整旁证，
+      // VJudge 的转发记录只有判定和时刻。两条路径都以原站提交号为凭据，时间差与题号写法
+      // 都不影响判定。
+      if (remoteId !== undefined && sourcePlatformOfRow !== s.problem.platform) {
+        // 方向一：VJudge 转发行 → 原站已入库？
+        if (findRemoteSubmission.get(userId, s.problem.platform, remoteId)) {
+          skipped += 1;
+          continue;
+        }
+      } else if (sourcePlatformOfRow === s.problem.platform && !FORWARDING_PLATFORMS.has(sourcePlatformOfRow)) {
+        // 方向二：原站行 → 库里先有的是 VJudge 那条转发行？有就把那条升级成原站身份。
+        // 两个匹配口径：已回填过 remote_external_id 的走精确匹配；v0.17 之前入库的老行
+        // 还没有这一列，退回「同题目行 + 时间邻近」——接上之后顺手把它回填。
+        const at = Date.parse(s.submittedAt);
+        const forwarded = Number.isFinite(at)
+          ? (findForwardedRow.get(
+              userId,
+              problem.id,
+              s.verdict,
+              s.externalId,
+              new Date(at - FORWARD_PAIR_WINDOW_MS).toISOString(),
+              new Date(at + FORWARD_PAIR_WINDOW_MS).toISOString(),
+              s.submittedAt,
+            ) as { id: number } | undefined)
+          : undefined;
+        if (forwarded) {
+          adoptForwardedRow.run(
+            s.problem.platform,
+            s.externalId,
+            resolveSubmissionUrl(s.problem.platform, s.externalId, s.submissionUrl),
+            normalizeLanguageCell(s.language),
+            s.verdict,
+            forwarded.id,
+          );
+          stampRemote.run(s.externalId, forwarded.id);
+          imported += 1;
+          continue;
+        }
+      }
       const r = insertSub.run(
         userId,
-        sourcePlatform ?? s.problem.platform, // 提交来源（VJudge 转发时与原 OJ 题目平台不同）
+        sourcePlatformOfRow, // 提交来源（VJudge 转发时与原 OJ 题目平台不同）
         account,
         s.problem.platform, // 题目归属
         s.problem.problemKey,
@@ -189,7 +300,8 @@ export function insertNormalized(
         s.submittedAt,
         s.externalId,
         s.context ?? null,
-        resolveSubmissionUrl(sourcePlatform ?? s.problem.platform, s.externalId, s.submissionUrl),
+        resolveSubmissionUrl(sourcePlatformOfRow, s.externalId, s.submissionUrl),
+        remoteId ?? null,
       );
       if (r.changes > 0) imported += 1;
       else {

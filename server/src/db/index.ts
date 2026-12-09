@@ -7,6 +7,7 @@ import { atcoderProblemIdCandidates } from '../adapters/problemKey.ts';
 import { SERVER_ROOT } from '../server-root.ts';
 import { IDENTITY_COLUMN_EXPR } from '../problems/identity.ts';
 import { fixVjudgeProblemIdentities } from './vjudgeIdentityFix.ts';
+import { fixVjudgeRemoteDuplicates } from './vjudgeRemoteFix.ts';
 
 // 走 server 根 + src 相对路径（而不是 __dirname/schema.sql）：esbuild bundle 后本模块
 // 落在 server/dist/sea.cjs，__dirname 变成 server/dist，资源路径必须与「源码目录布局」解耦
@@ -146,6 +147,13 @@ function migrate(db: Db): void {
   // 老行留 NULL 即可——/api/history 返回时按 (platform, external_id) 现算补齐，
   // 只要平台路由可推导，历史记录不必等下一次同步也能点开提交详情。
   if (!submissionCols.has('submission_url')) db.exec('ALTER TABLE submissions ADD COLUMN submission_url TEXT');
+  // v0.17: 转发站（VJudge）去重——记下这条记录在**原站**的提交号。VJudge 把请求转发给
+  // 已绑定的原 OJ 时，原站也会留下一条记录，两边各同步一次就是两条（见 schema.sql 该列注释）。
+  // 老库在这里补列；老数据由 fixVjudgeRemoteDuplicates 回填并归并（见 db/vjudgeRemoteFix.ts）。
+  if (!submissionCols.has('remote_external_id')) db.exec('ALTER TABLE submissions ADD COLUMN remote_external_id TEXT');
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_submissions_remote ON submissions(user_id, remote_external_id)',
+  );
   // v0.8: 多账号支持——submissions 增加 account 列且唯一键扩为 (user_id, platform, account, external_id)；
   // platform_accounts 唯一键从 (user_id, platform) 扩为 (user_id, platform, handle)。
   // SQLite 无法修改约束，两表都需要重建（先补 context 列再重建，保证老库两步迁移一步到位）。
@@ -172,6 +180,9 @@ function migrate(db: Db): void {
   fixVjudgeProblemIdentities(db);
   // v0.14 数据修复：复习条目按**题目身份**去重（同一道题多行时只留一条，见 dedupeReviewItemsByIdentity）
   dedupeReviewItemsByIdentity(db);
+  // v0.17 数据修复：VJudge 转发出去的同一次提交在库里存成了两行（原站 + VJudge），
+  // 并在归并时回填 remote_external_id（见 db/vjudgeRemoteFix.ts）
+  fixVjudgeRemoteDuplicates(db);
   // v0.16: FSRS 排期（issue #76）需要记住「这题的记忆稳定度/难度」与「这次排期是谁算的」。
   // 全部可空：老库的历史行保持 NULL 语义 = 还没在 FSRS 模式下复习过，
   // 下一次反馈时按首次复习初始化（不回溯重算历史排期，避免升级瞬间日历整体抖动）。
@@ -506,7 +517,7 @@ function rebuildSubmissionsForMultiAccount(db: Db): void {
   const rows = db
     .prepare(
       `SELECT id, user_id, platform, problem_id, verdict, language, submitted_at, external_id, context,
-              submission_url
+              submission_url, remote_external_id
          FROM submissions`,
     )
     .all() as Array<{
@@ -548,13 +559,15 @@ function rebuildSubmissionsForMultiAccount(db: Db): void {
         -- issue #69：重建表必须带上后加的列，否则迁移完成后 submissions 里根本没有这一列，
         -- 引用 s.submission_url 的历史查询与写入会整片报 "no such column"。
         submission_url TEXT,
+        -- 同 submission_url：转发站去重的原站提交号也必须在重建时带上
+        remote_external_id TEXT,
         UNIQUE (user_id, platform, account, external_id)
       )`);
     const ins = db.prepare(
       `INSERT INTO submissions_new
          (id, user_id, platform, account, problem_id, verdict, language, submitted_at, external_id, context,
-          submission_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          submission_url, remote_external_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const r of rows) {
       ins.run(

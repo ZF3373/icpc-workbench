@@ -201,6 +201,13 @@ CREATE TABLE IF NOT EXISTS submissions (
   -- 老行（加列前的历史数据）为 NULL，可由 /api/history 在返回时按 (platform, external_id) 现算补齐；
   -- 现算不出来的平台（路由未知）保持 NULL，前端据此不渲染链接。
   submission_url TEXT,
+  -- 原站提交号（转发站专用，目前只有 VJudge 写入）：这条记录其实是**另一个平台**上的
+  -- 同一次提交。VJudge 在已绑定的原 OJ 上提交时只是把请求转发出去，于是同一次提交在原站
+  -- 与 VJudge 各有一条记录——两边的 external_id 不同，唯一键拦不住，同一次提交就那样
+  -- 变成了两条（提交数翻倍、AC 率被腰斩、热力图一天两点）。
+  -- 有了它，两边都绑了账号时写入层才知道「这是同一条」，无论哪个平台先同步。
+  -- 普通平台（非转发）恒为 NULL。
+  remote_external_id TEXT,
   UNIQUE (user_id, platform, account, external_id)
 );
 -- 冗余索引：旧的 idx_submissions_user_platform(user_id, platform) 是下方 migrate 创建的
@@ -210,6 +217,8 @@ CREATE INDEX IF NOT EXISTS idx_submissions_problem ON submissions(problem_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_user_time ON submissions(user_id, submitted_at);
 -- (user_id, platform, account) 索引由 db/index.ts migrate 创建：老库补 account 列之前，
 -- 在 schema 里建索引会因列不存在而启动报错（同 deleted_problems.normalized_key 的处理）。
+-- 同理，remote_external_id 的反查索引 idx_submissions_remote 也在 migrate 里建：
+-- 它是 v0.17 才补的列，老库执行到 schema.sql 时还根本没有这一列。
 
 -- 今日训练推荐冷却记录：每个题目一行，存最近一次被推荐进题单的日期与档位。
 -- 选题时排除「冷却窗口内往日推荐过」的题，否则排序是完全确定性的 ——

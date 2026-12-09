@@ -1,9 +1,10 @@
-import type { Verdict } from '../../../shared/src/index.ts';
+import type { NormalizedSubmission, Verdict } from '../../../shared/src/index.ts';
 import { asHttpClient, type HttpInit } from './http.ts';
 import { pagedFetch } from './pagination.ts';
 import { recordsJson, recordTime } from './remoteRecords.ts';
 import { SyncError, type PlatformAdapter } from './types.ts';
 import { vjudgeIdentity, vjudgeProblemUrl } from './vjudgeIdentity.ts';
+import { agentAlive, fetchPageViaAgent } from './qojAgent.ts';
 
 interface Row {
   runId: number; time: number; oj: string; probNum: string; status: string;
@@ -74,13 +75,100 @@ async function fetchRecords(
   return recordsJson<{ data: Row[] }>(http, url, { headers: { Referer: `https://vjudge.net/user/${encodeURIComponent(handle)}` } });
 }
 
+/**
+ * 一条 VJudge 记录在原站的提交号；拿不到（隐藏/OJ 不回传/请求失败）返回 null。
+ *
+ * VJudge 把转发记录与远端提交的对应关系放在 `/solution/data/{runId}` 的 `remoteRunId` 里。
+ * 这是**唯一**能把「同一次提交」在两个平台上认成同一条的凭据：提交时间会因转发排队
+ * 差几秒到几分钟（实测 0–30s），题号在两站也可能不同写法，只有提交号是同一份。
+ */
+export async function fetchVjudgeRemoteRunId(
+  runId: number | string,
+  fetchPage: (url: string, timeoutMs: number) => Promise<{ status: number; body: string }>,
+  timeoutMs = 15000,
+): Promise<string | null> {
+  const id = String(runId ?? '').trim();
+  if (!/^\d+$/.test(id)) return null;
+  try {
+    const r = await fetchPage(`https://vjudge.net/solution/data/${id}`, timeoutMs);
+    if (r.status !== 200 || isChallengeBody(r.body)) return null;
+    const json = JSON.parse(r.body) as { remoteRunId?: unknown };
+    const remote = json.remoteRunId === undefined || json.remoteRunId === null ? '' : String(json.remoteRunId).trim();
+    return remote === '' ? null : remote;
+  } catch {
+    // 单条查不到不是错误：这是去重的**增强**路径，拿不到时退回原行为（按 VJudge 自己的
+    // runId 落一行），绝不能因为一次请求失败就把整次同步判成失败。
+    return null;
+  }
+}
+
+/** 单条远程提交号查询的缓存上限（进程内，按 runId）：重发/补全会让同一行多次出现 */
+const REMOTE_ID_CACHE_LIMIT = 20_000;
+const remoteIdCache = new Map<string, string | null>();
+/** 远程提交号查询的并发度：实测 VJudge 单条 100–200ms，4 路并发下一整页 20 行约 3–5s */
+const REMOTE_ID_CONCURRENCY = 4;
+
+/**
+ * 给一批尚未入库的 VJudge 记录补上「原站提交号」（原地写 `remoteExternalId`）。
+ *
+ * 为什么在同步层做、而且只做一次：原站提交号是**唯一**能把「VJudge 转发出去的那次提交」
+ * 与「原站自己那次提交」认成同一条的凭据 —— 两站的时间会差几秒到几分钟（实测 0–30s，
+ * 偶尔因为转发排队更久），题号写法也可能不同，只有提交号是同一份。
+ *
+ * 只查**本次新增**的行：`knownExternalIds` 里已有的 runId 说明它早已入库，那次判定在
+ * 第一次入库时就做完了，再问一遍纯属浪费（重度用户一次同步几十条，每条一次请求）。
+ * 也只有「本应用已接入的原 OJ」要查：本应用没有的 OJ 落 `vjudge/{OJ}-{题号}` 身份，
+ * 根本不存在与另一个平台撞行的可能。
+ *
+ * 查不到（OJ 不回传 / 请求失败）就保持 undefined，写入层退回原行为 —— 去重是增强，
+ * 不能因为它失败就判整次同步失败。
+ */
+export async function enrichVjudgeRemoteIds(
+  rows: NormalizedSubmission[],
+  fetchPage?: (url: string, timeoutMs: number) => Promise<{ status: number; body: string }>,
+): Promise<void> {
+  // 缺省走壳内 WebView 同源代理。此时必须确认助手窗口在线才动手：fetchPageViaAgent 在未就绪
+  // 时会先等它上线最多 20 秒，逐条等下来一次同步会被拖成几分钟。Docker / 网页版根本没有内嵌
+  // 浏览器，桌面壳没就绪时同理 —— 跳过只是少一次「顺手去重」，而记录接口本身也走这条通道，
+  // 它要是不在线，同步压根走不到这里。调用方显式传入 transport（测试 / 直连）时不设此限制。
+  const viaAgent = fetchPage === undefined;
+  if (viaAgent && !agentAlive('vjudge')) return;
+  const transport = fetchPage ?? ((url, ms) => fetchPageViaAgent(url, ms, 'vjudge'));
+  const targets: Array<{ runId: number; row: NormalizedSubmission }> = [];
+  for (const row of rows) {
+    const id = String(row.externalId ?? '');
+    // 只有「转发到了别的 OJ」的行才需要：题目平台与原站不同，才可能与原站记录撞车
+    if (!/^\d+$/.test(id) || row.remoteExternalId !== undefined) continue;
+    if (row.problem.platform === 'vjudge') continue;
+    const cached = remoteIdCache.get(id);
+    if (cached !== undefined) {
+      if (cached) row.remoteExternalId = cached;
+      continue;
+    }
+    targets.push({ runId: Number(id), row });
+  }
+  if (targets.length === 0) return;
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const target = targets[cursor++];
+      if (!target) return;
+      const remote = await fetchVjudgeRemoteRunId(target.runId, transport);
+      if (remoteIdCache.size >= REMOTE_ID_CACHE_LIMIT) remoteIdCache.clear();
+      remoteIdCache.set(String(target.runId), remote);
+      if (remote) target.row.remoteExternalId = remote;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(REMOTE_ID_CONCURRENCY, targets.length) }, worker));
+}
+
 export function createVjudgeAdapter(fetchFn: HttpInit = fetch, pageTransport?: VjudgePageTransport): PlatformAdapter {
   const http = asHttpClient(fetchFn);
   return {
     platform: 'vjudge', knownIdsFilter: true,
     async fetchUserSubmissions(rawHandle, opts) {
       const handle = vjudgeHandle(rawHandle);
-      return pagedFetch<Row>({
+      const rows = await pagedFetch<Row>({
         pageSize: 20, perSyncMax: 60, since: opts?.windowSince,
         knownExternalIds: opts?.knownExternalIds, maxSubmissions: opts?.maxSubmissions,
         backfill: opts?.backfill, backfillFromPage: opts?.backfillFromPage, opts,
@@ -112,6 +200,11 @@ export function createVjudgeAdapter(fetchFn: HttpInit = fetch, pageTransport?: V
               title: identity.problemKey, url: identity.url, tags: [] } };
         },
       });
+      // 远程提交号（去重凭据）留给写入层按「新增行」去取：同步层的 knownExternalIds 只认得
+      // VJudge 自己的 runId，看不到「这一份提交在原站已经入库了」——那正是同一次提交被落成
+      // 两行的原因（见 importService 的 remoteExternalId 去重）。这里不做额外请求，保持
+      // fetchUserSubmissions 的「只分页、不逐条打详情页」性质。
+      return rows;
     },
     // 只在**缺 url** 时兜底（调用方一般直接用行上存的 url）。落到这里的键可能是
     // vjudge 身份（本应用没有该 OJ，题号形如 `SPOJ-INOUTEST`）也可能是原 OJ 题号

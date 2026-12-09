@@ -167,6 +167,18 @@ export interface NormalizedSubmission {
    * 目前仅 Codeforces 下发（user.status.participantType）；能力值算法用其区分赛场 AC 与补题 AC。
    */
   context?: SubmissionContext;
+  /**
+   * 原站提交号（转发站专用，目前只有 VJudge 下发）。
+   *
+   * 背景：在 VJudge 上用「已绑定的原 OJ 账号」提交时，VJudge 只是把请求转发给原站 ——
+   * **同一次提交**因此在原站与 VJudge 各有一条记录（externalId 不同：原站 313691726、
+   * VJudge 74619001）。两边都绑了账号、各同步一次，库里就是两条记录：提交数翻倍、
+   * AC 率被拉低、热力图与能力值一起被污染。
+   *
+   * remoteExternalId 是这次提交在**原站**的提交号。写入层用它把两边认成同一条：
+   * 已有该原站提交（不论当初来自哪个平台）就不再新增。取不到时省略，行为退回原样。
+   */
+  remoteExternalId?: string;
 }
 
 export interface SyncResult {
