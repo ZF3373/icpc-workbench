@@ -10,6 +10,7 @@ import {
   difficultyBucketOf,
 } from '../../../shared/src/difficulty.ts';
 import type { Db } from '../db/index.ts';
+import { isPlatformEnabled, readSettingsSnapshot, snapshotLookup } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { sendRouteError } from './routeError.ts';
@@ -527,6 +528,10 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       platform !== 'jisuanke' && platform !== 'dashoj' && platform !== 'shumeng' && platform !== 'pta'
     ) {
       return res.status(400).json({ error: 'platform 需为 luogu / nowcoder / codeforces / leetcode / atcoder / daimayuan / jisuanke / dashoj / shumeng / pta' });
+    }
+    // 已停用的平台不拉题库（与同步一致：停用 = 不再向该站点发请求）
+    if (!isPlatformEnabled(snapshotLookup(readSettingsSnapshot(db)), platform as PlatformId)) {
+      return res.status(400).json({ error: `平台 ${String(platform)} 已停用，请先在设置的「平台账号与适配器」中启用` });
     }
     // luoguTypes 校验：非法类型直接拒绝，不静默回退默认 ['P']
     // （静默回退会让「我要 CF 镜像题」变成一次普通题拉取，调用方无从察觉）

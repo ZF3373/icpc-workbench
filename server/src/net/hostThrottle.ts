@@ -23,6 +23,7 @@
  * - 无法解析的 URL 落到同一个兜底桶，按默认间隔限速。
  */
 import { sleep as defaultSleep } from '../adapters/http.ts';
+import { PLATFORM_HOST_MIN_INTERVAL_MS } from '../../../shared/src/index.ts';
 
 export interface HostThrottleOptions {
   /** 每域最小请求间隔（毫秒）；键为域名，子域自动沿用 */
@@ -68,32 +69,12 @@ export interface HostThrottle {
  * 同时每个值都显著高于对应适配器自带的页间延迟（CF 500ms / AtCoder 1000ms / 洛谷 300ms /
  * 牛客 500ms / QOJ 1000ms / 力扣 300ms / 代码源 400ms / 计蒜客 400ms）；由于节流间隔是
  * 「下限而非叠加」，本表事实上就是各平台拉取的有效节奏总闸。
+ *
+ * 平台站点的间隔来自各平台定义（shared/src/platforms/*.ts 的 `hosts`），这里只补上
+ * 与平台无关的第三方站点。
  */
 export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
-  'codeforces.com': 2000,
-  'atcoder.jp': 2500,
-  'www.luogu.com.cn': 4000,
-  'vjudge.net': 2000,
-  'gw-c.nowcoder.com': 2000,
-  'ac.nowcoder.com': 2000,
-  'qoj.ac': 2500,
-  'leetcode.cn': 1500,
-  'bs.daimayuan.top': 1500,
-  'dashoj.com': 1500,
-  'oj.shumeng.tech': 1500,
-  'www.jisuanke.com': 1500,
-  /**
-   * PTA（pintia.cn）：站点对游客开放、**未见任何公开限额**（2026-11 实测无 429/503），
-   * 但请求特征是「多而小」—— 提交列表只能按题集查，一次同步至少 1（题集清单）+ 23（每集一页）
-   * 次请求，全量首同步还要再加 12 次题目表；回填/题库/赛事中心也都打同一个域。
-   * 无官方阈值可依，故按「最坏情况短时请求密度」定档：2000ms → 上限 30 次/分钟，
-   * 与 codeforces.com / kenkoooo.com 同档（那两个都是明确要求 ≥1s 的站点，取其 2 倍裕度），
-   * 比计蒜客（1500）更保守一档，因为 PTA 的固定开销（题集数）远高于计蒜客的单次列表。
-   * 适配器自带的页间 1200ms 是「没挂本表时」的兜底，实际节奏由本值把关（取较大者，不叠加）。
-   */
-  'pintia.cn': 2000,
-  'passport.pintia.cn': 2000,
-  'kenkoooo.com': 2000,
+  ...PLATFORM_HOST_MIN_INTERVAL_MS,
   /**
    * clist.by（issue #57 的第三方难度备选源）：官方文档写明「标准限额 10 次/分钟」，
    * 6s/次即刚好不超限。这里必须登记进表，否则会落到 1.2s 的兜底间隔 —— 那等于 50 次/分钟，

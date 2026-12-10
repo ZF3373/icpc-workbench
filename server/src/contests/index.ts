@@ -47,7 +47,20 @@ const SOURCES: ReadonlyArray<{ platform: PlatformId; fetch: (f: typeof fetch, fo
   { platform: 'leetcode', fetch: fetchLeetcodeContests },
 ];
 
-export async function fetchAllContests(fetchFn: typeof fetch = throttledFetch, force = false): Promise<AllContests> {
+/**
+ * 本聚合器覆盖赛事日历的平台。与平台定义的 `hasCalendar` 能力开关必须一致
+ * （测试断言两边相等）：定义决定界面是否展示该平台的赛程，这里决定实际拉取哪个源，
+ * 两边漂移会出现「界面能筛、列表却永远是空」或反之。
+ */
+export const CALENDAR_SOURCE_PLATFORMS: ReadonlySet<PlatformId> = new Set(SOURCES.map((s) => s.platform));
+
+export async function fetchAllContests(
+  fetchFn: typeof fetch = throttledFetch,
+  force = false,
+): Promise<AllContests> {
+  // 始终拉全部来源（不按「已启用的平台」裁剪）：结果会整份写入日历缓存，
+  // 而缓存还被赛后复盘（按时间窗归因历史比赛）与关注赛事改期使用；
+  // 「未启用的平台不出现在赛事中心」在路由层按浏览结果过滤。
   const results = await Promise.allSettled(SOURCES.map((s) => s.fetch(fetchFn, force)));
   const contests: ContestInfo[] = [];
   const failures: AllContests['failures'] = {};

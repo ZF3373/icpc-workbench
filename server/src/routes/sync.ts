@@ -5,6 +5,7 @@ import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { syncPlatform } from '../adapters/sync.ts';
+import { isPlatformEnabled, readSettingsSnapshot, snapshotLookup } from '../db/settings.ts';
 import { cancelAutoContinue, listAutoContinue } from '../adapters/syncScheduler.ts';
 import {
   beginBatch,
@@ -96,8 +97,12 @@ export function syncRoutes(db: Db): Router {
       'SELECT * FROM sync_runs WHERE user_id = ? AND platform = ? ORDER BY started_at DESC, id DESC LIMIT 1',
     );
     const autoContinues = listAutoContinue();
+    // 已停用的平台不出现在状态里（概览页「同步数据」的账号清单取自这里）：
+    // 停用的平台本就不会同步，列出来只会让人勾选后得到一条「已停用」的失败。
+    const read = snapshotLookup(readSettingsSnapshot(db));
     const statuses = PLATFORMS
       .filter((p) => accounts.some((a) => a.platform === p.id))
+      .filter((p) => isPlatformEnabled(read, p.id as PlatformId))
       .map((p) => {
         // 从未同步过的平台没有 sync_runs 行：`get()` 返回 undefined，必须先判空再转换，
         // 否则 toSyncRun(undefined) 直接抛异常 → 整个 /status 变成 500（前端同步中心白屏）
@@ -181,11 +186,18 @@ export function syncRoutes(db: Db): Router {
     if (sel !== undefined && !Array.isArray(sel)) {
       return res.status(400).json({ error: 'accounts 需为 [{ platform, handle }] 数组（省略则同步全部启用账号）' });
     }
-    const enabledAccounts = db
-      .prepare(
-        'SELECT platform, handle FROM platform_accounts WHERE user_id = ? AND enabled = 1 ORDER BY platform, id',
-      )
-      .all(DEFAULT_USER_ID) as Array<{ platform: PlatformId; handle: string }>;
+    // 已停用的平台整体跳过（它的账号不会被同步）：与单平台同步一致，不在一键同步里报成一串失败
+    const read = snapshotLookup(readSettingsSnapshot(db));
+    const enabledPlatforms = new Set<string>(
+      PLATFORMS.filter((p) => isPlatformEnabled(read, p.id as PlatformId)).map((p) => p.id),
+    );
+    const enabledAccounts = (
+      db
+        .prepare(
+          'SELECT platform, handle FROM platform_accounts WHERE user_id = ? AND enabled = 1 ORDER BY platform, id',
+        )
+        .all(DEFAULT_USER_ID) as Array<{ platform: PlatformId; handle: string }>
+    ).filter((account) => enabledPlatforms.has(account.platform));
     const accounts = Array.isArray(sel)
       ? sel.map((item) => {
           const platform = (item as { platform?: unknown })?.platform;

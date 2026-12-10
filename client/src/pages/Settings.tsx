@@ -11,6 +11,7 @@ import {
   Row,
   Col,
   Segmented,
+  Select,
   Slider,
   Space,
   Switch,
@@ -29,6 +30,7 @@ import InlineError from '../components/InlineError'
 import PlatformTag from '../components/PlatformTag'
 import { saveUrlAsFile } from '../download'
 import { get, post } from '../api'
+import { refreshPlatformCatalog } from '../platformCatalog'
 import {
   fetchShellAuthStatus,
   identifyAccount,
@@ -418,10 +420,16 @@ export default function Settings() {
     })
   }
 
-  const toggleAdapter = async (platform: PlatformId, enabled: boolean) => {
-    await withPending(`adapter:${platform}`, async () => {
+  /**
+   * 设置「启用哪些平台」（一次请求提交完整清单）：停用的平台不再同步，也不出现在
+   * 题目筛选、题库拉取、赛事日历等入口里；已有数据保留，重新启用即恢复。
+   * 保存后刷新全局的平台目录，其他页面随即按新的启用状态显示。
+   */
+  const saveEnabledPlatforms = async (ids: PlatformId[]) => {
+    await withPending('platforms', async () => {
       try {
-        await post('/api/settings/adapters', { platform, enabled })
+        await post('/api/settings/platforms', { enabled: ids })
+        void refreshPlatformCatalog()
         load()
       } catch (e) {
         message.error((e as Error).message)
@@ -918,6 +926,9 @@ export default function Settings() {
     )
   }
 
+  // 账号卡片只列已启用的平台；停用的平台在上方「启用的平台」里重新勾选即可恢复
+  const enabledPlatforms = data.platforms.filter((p) => data.adapterEnabled[p.id] !== false)
+
   return (
     <div>
       <PageHeader
@@ -957,16 +968,36 @@ export default function Settings() {
         />
         <AiCustomPromptsCard />
       </Col>
+      {/* 平台按需启用：只勾选自己使用的平台，其余平台的账号卡片在下方收起，
+          同步、题库拉取、赛事日历等入口也只列已启用的平台 */}
+      <Col span={24} id="settings-platforms">
+        <Card title={<span className="settings-section-title"><UserOutlined />启用的平台</span>} size="small">
+          <Select<PlatformId[]>
+            mode="multiple"
+            aria-label="启用的平台"
+            placeholder="选择要使用的平台"
+            style={{ width: '100%' }}
+            maxTagCount="responsive"
+            loading={isPending('platforms')}
+            value={data.platforms.filter((p) => data.adapterEnabled[p.id] !== false).map((p) => p.id)}
+            onChange={(ids) => void saveEnabledPlatforms(ids)}
+            options={data.platforms.map((p) => ({ value: p.id, label: p.name }))}
+          />
+          <div className="muted-note" style={{ marginTop: 8 }}>
+            只保留你使用的平台：停用后不再同步，也不出现在题目筛选、题库拉取、赛事日历等入口里；
+            已有的提交和题目会保留（筛选里仍可查到），随时可以重新启用。
+          </div>
+        </Card>
+      </Col>
       <Col xs={24} lg={12} id="settings-accounts">
         <Card title={<span className="settings-section-title"><UserOutlined />平台账号与适配器</span>} size="small">
           <Collapse
-            defaultActiveKey={data.platforms.map((p) => p.id)}
+            defaultActiveKey={enabledPlatforms.map((p) => p.id)}
             size="small"
             className="platform-collapse"
-            items={data.platforms.map((p) => {
+            items={enabledPlatforms.map((p) => {
               const platformAccounts = data.accounts.filter((a) => a.platform === p.id)
               const account = platformAccounts.find((a) => a.enabled === 1) ?? platformAccounts[0]
-              const enabled = data.adapterEnabled[p.id] !== false
               const syncNote =
                 p.sync === 'auto'
                   ? '自动同步'
@@ -974,12 +1005,13 @@ export default function Settings() {
                     // PTA 的 Cookie 是**增强项**：公开题集匿名可同步，登录后才覆盖课程/内部题集
                     ? (p.id === 'pta' ? '公开题集免登录同步；配置 Cookie 后覆盖「我加入的题集」' : '配置 Cookie 后自动同步')
                     : '仅手动导入'
-              // 连接状态点：自动同步平台看「已绑定 + 适配器开启」；cookie 平台聚合各账号凭据的
+              // 连接状态点：自动同步平台看「已绑定账号」（本列表只含已启用的平台）；
+              // cookie 平台聚合各账号凭据的
               // 检测结果（任一有效 = 已连接；都在检测中 = 检测中；有槽位未检测 = 检测中，由
               // 上方 effect 自动触发；其余 = 未连接——没账号或没有任何账号配置凭据）
               const dot =
                 p.sync === 'auto'
-                  ? account && enabled
+                  ? account
                     ? { cls: 'conn-dot-ok', title: '已连接' }
                     : { cls: 'conn-dot-fail', title: '未连接' }
                   : (() => {
@@ -1028,13 +1060,6 @@ export default function Settings() {
                 ),
                 extra: (
                   <Space size={6} onClick={(e) => e.stopPropagation()}>
-                    <span className="adapter-label">自动同步</span>
-                    <Switch
-                      size="small"
-                      checked={enabled}
-                      loading={isPending(`adapter:${p.id}`)}
-                      onChange={(v) => toggleAdapter(p.id, v)}
-                    />
                     <span className={`conn-dot ${dot.cls}`} title={dot.title} />
                   </Space>
                 ),
@@ -1275,7 +1300,7 @@ export default function Settings() {
               <Tag color="blue" style={{ marginInlineEnd: 0 }}>{syncScale.toFixed(1)}×</Tag>
             </Space>
             <div className="muted-note" style={{ fontSize: 12, lineHeight: '20px', marginTop: 2 }}>
-              {PLATFORMS.map((p, i) => {
+              {PLATFORMS.filter((p) => data.adapterEnabled[p.id] !== false).map((p, i) => {
                 const baseMs = intervalBase[p.id]
                 if (!baseMs) return null
                 return (

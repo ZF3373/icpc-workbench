@@ -3,91 +3,28 @@
 
 // 仅类型引用：本模块反向 re-export difficulty.ts，用 import type 避免运行时循环依赖
 import type { DifficultyScale } from './difficulty.ts';
+// 同理：本文件下方多处按 PlatformId 建表，类型从平台定义目录引入（运行时仍走下方的再导出）
+import type { PlatformId } from './platforms/index.ts';
+import { PLATFORMS } from './platforms/index.ts';
+import type { PlatformMeta } from './platforms/def.ts';
 
-export type PlatformId = 'codeforces' | 'atcoder' | 'luogu' | 'nowcoder' | 'daimayuan' | 'leetcode' | 'jisuanke' | 'qoj' | 'dashoj' | 'shumeng' | 'pta' | 'vjudge';
+// 平台清单与平台 id 的唯一来源：shared/src/platforms/（每个 OJ 一个定义文件，
+// 名称、同步方式、颜色、站点限速、续拉间隔都写在那里）。这里原样再导出，
+// 各端沿用 `import { PLATFORMS, type PlatformId } from shared` 的写法不变。
+export {
+  AUTO_CONTINUE_DELAY_MS,
+  PLATFORM_COLOR,
+  PLATFORM_DEFS,
+  PLATFORM_HOST_MIN_INTERVAL_MS,
+  type PlatformId,
+  type PlatformMap,
+} from './platforms/index.ts';
+export type { PlatformDef, PlatformMeta, PlatformSync } from './platforms/def.ts';
+// 本文件自己要用 PLATFORMS（platformMeta），先 import 再导出
+export { PLATFORMS };
 
-export type PlatformSync = 'auto' | 'cookie' | 'manual';
-
-export interface PlatformMeta {
-  id: PlatformId;
-  name: string;
-  nameEn: string;
-  hasOfficialApi: boolean;
-  homepage: string;
-  /** 刷题数据获取方式：auto=公开 API 自动同步；cookie=需配置登录 Cookie 后自动同步；manual=仅手动导入 */
-  sync: PlatformSync;
-  /** 是否提供公开题库拉取（QOJ 无：/problems 需 cf_clearance 且无难度字段） */
-  hasBank: boolean;
-  /** 难度所属标度（前端展示与说明用） */
-  difficultyScale: DifficultyScale;
-  /** 提交来源：contest=比赛内提交；practice=自由练题/题库提交；none=不适用 */
-  syncSources: Array<'contest' | 'practice' | 'none'>;
-  /**
-   * 适配器可由登录凭据**反查账号**（PlatformAdapter.identify）。
-   *
-   * 用于决定设置页是否渲染「识别账号」按钮：账号名是一串用户抄不对的 id、
-   * 而站点又提供「当前登录用户」接口的平台（PTA 的 19 位数字 userId）才需要。
-   * 缺省 false —— 不声明的平台不渲染按钮，避免每个平台上都放一个必然失败的按钮。
-   */
-  identify?: boolean;
-}
-
-export const PLATFORMS: PlatformMeta[] = [
-  { id: 'codeforces', name: 'Codeforces', nameEn: 'Codeforces', hasOfficialApi: true, homepage: 'https://codeforces.com', sync: 'auto', hasBank: true, difficultyScale: 'cf-rating', syncSources: ['none'] },
-  { id: 'atcoder', name: 'AtCoder', nameEn: 'AtCoder', hasOfficialApi: false, homepage: 'https://atcoder.jp', sync: 'auto', hasBank: true, difficultyScale: 'atcoder-kenkoooo-irt', syncSources: ['none'] },
-  { id: 'luogu', name: '洛谷', nameEn: 'Luogu', hasOfficialApi: false, homepage: 'https://www.luogu.com.cn', sync: 'cookie', hasBank: true, difficultyScale: 'luogu-2026-06', syncSources: ['none'] },
-  // 牛客自 2026-10 起是多来源：主站在线编程 + ACM 练习 + 竞赛提交（见 adapters/nowcoder.ts）
-  { id: 'nowcoder', name: '牛客', nameEn: 'Nowcoder', hasOfficialApi: false, homepage: 'https://ac.nowcoder.com', sync: 'auto', hasBank: true, difficultyScale: 'nowcoder-score', syncSources: ['practice', 'contest'] },
-  // 代码源（Hydro 系）：评测记录页需登录（会话 Cookie sid），题库公开
-  { id: 'daimayuan', name: '代码源', nameEn: 'Daimayuan', hasOfficialApi: false, homepage: 'https://bs.daimayuan.top', sync: 'cookie', hasBank: true, difficultyScale: 'hydro-1-10', syncSources: ['none'] },
-  // 力扣（leetcode.cn）：GraphQL 接口无官方公开 API；提交记录需登录 Cookie，题库匿名可访问。
-  // 仅接入了力扣中国（leetcode.cn）——国际版 leetcode.com 的 GraphQL schema 不同，未接入。
-  { id: 'leetcode', name: 'LeetCode', nameEn: 'LeetCode', hasOfficialApi: false, homepage: 'https://leetcode.cn', sync: 'cookie', hasBank: true, difficultyScale: 'leetcode-tier', syncSources: ['none'] },
-  // 计蒜客（www.jisuanke.com，原 nanti.jisuanke.com 竞赛 OJ）：无公开 API；
-  // 提交记录按「参加过的比赛」组织，需登录 Cookie 后逐赛拉取，题库非独立公开页。
-  { id: 'jisuanke', name: '计蒜客', nameEn: 'Jisuanke', hasOfficialApi: false, homepage: 'https://www.jisuanke.com', sync: 'cookie', hasBank: true, difficultyScale: 'jisuanke-level-8', syncSources: ['contest', 'practice'] },
-  // QOJ（qoj.ac，UOJ 系评测系统，Universal Cup 等 ICPC 系列赛的官方 OJ）：
-  // 无公开提交 API（/api/* 恒返回 401），提交记录只有服务端渲染的 /submissions 分页 HTML 可用；
-  // 站点前置 Cloudflare 托管挑战，因此除登录会话（2026-10 起站点名为 __Host-UOJSESSID，
-  // 旧名 UOJSESSID，发送前由 withHardenedSessionCookie 统一改名）外通常还需浏览器签发的 cf_clearance。
-  // 平台自身**没有难度字段**（difficultyScale 记 none = 同步路径不下发难度）；
-  // 库内难度由回填路径用 ICPC/CCPC 公开榜单档位推导，落库标度为 icpc-tier（见 analysis/icpcBoard.ts）
-  { id: 'qoj', name: 'QOJ', nameEn: 'QOJ', hasOfficialApi: false, homepage: 'https://qoj.ac', sync: 'cookie', hasBank: false, difficultyScale: 'none', syncSources: ['none'] },
-  // DashOJ（dashoj.com，基于 Hydro OJ 搭建）：与代码源同为 Hydro 系，但**评测记录页对游客开放**
-  //（GET /record?uidOrName={handle}&page={n} + Accept:application/json 匿名即可按用户名过滤），
-  // 故同步无需登录 Cookie（sync=auto，2026-10-22 实测确认）。题库 /p 公开、含 Hydro 1-10 难度字段，
-  // 复用 hydro-1-10 标度（与代码源同源映射表）。
-  { id: 'dashoj', name: 'DashOJ', nameEn: 'DashOJ', hasOfficialApi: false, homepage: 'https://dashoj.com', sync: 'auto', hasBank: true, difficultyScale: 'hydro-1-10', syncSources: ['none'] },
-  // 曙梦 OJ（oj.shumeng.tech，基于 Hydro OJ 搭建）：面向清华 826 考研、CSP/CCSP、各校机试真题。
-  // 公开题库匿名可读（GET /p?page=N + Accept:application/json，实测 450 题 / 9 页）；
-  // 评测记录与代码源同为 Hydro 口径：游客访问 /record 一律跳登录，因此 sync=cookie（会话 sid 一项）。
-  // 题目键用站点 pid（如 AAA1000 / thu1001），不是内部 docId —— /p/{pid} 才是稳定可访问的题目页。
-  // identify: true —— Hydro 任意页面都内嵌 window.UserContext（游客 _id=0/uname=Guest，
-  // 登录后为真实 uid/uname），因此应用内登录后能直接反查账号并自动绑定，用户不必手填用户名。
-  { id: 'shumeng', name: '曙梦OJ', nameEn: 'Shumeng OJ', hasOfficialApi: false, homepage: 'https://oj.shumeng.tech', sync: 'cookie', hasBank: true, difficultyScale: 'hydro-1-10', syncSources: ['none'], identify: true },
-  // PTA（拼题A / pintia.cn，浙江大学在线判题与题集平台，PAT 甲乙级、天梯赛、浙大教材题目集都在这里）：
-  // 无官方公开 API 文档，但 Web 端 API（/api/problem-sets/...）**对游客开放**：
-  //   · 公开题集清单 GET /api/problem-sets/always-available（23 套：PAT 甲/乙/顶级、天梯赛练习集、
-  //     浙大版 C 语言/数据结构、ZOJ 题库…）；题库 GET /api/problem-sets/{ps}/exam-problem-list
-  //   · 指定用户的提交 GET /api/problem-sets/{ps}/users/{userId}/submissions（匿名 200，cursor 分页）
-  // 因此同步**不强制** Cookie；但「我加入的题集」（课程作业、内部赛）只能登录后枚举，
-  // 故 sync 记为 cookie：配了 PTASession 覆盖更全，不配则只覆盖上述公开题集。
-  // 账号 handle 必须是**数字 userId**（昵称无法作为路径参数，站点直接 400）。
-  // 难度字段是 0-5 枚举（0=UNLIMITED 教师未标注，1-5=入门/简单/中等/较难/困难），
-  // 标度记 pta-level-5；但公开题集实测 1906/1906 全为 0 → 落到库里的多数仍是未知。
-  // 0/缺失一律按未知处理（不臆造），映射表只在 shared/src/difficulty.ts 一份。
-  // identify: true —— 账号名是 19 位数字 userId，站点又提供「当前登录用户」接口，
-  // 故登录后可由凭据反查账号（设置页「识别账号」、桌面壳登录后自动绑定都靠它）。
-  { id: 'pta', name: 'PTA', nameEn: 'PTA', hasOfficialApi: false, homepage: 'https://pintia.cn', sync: 'cookie', hasBank: true, difficultyScale: 'pta-level-5', syncSources: ['practice'], identify: true },
-  // VJudge（vjudge.net，转发站）：本身不提供题库与难度，提交记录按公开 status 分页拉取。
-  // 必须排在**末尾**：数组顺序就是各平台下拉/账号卡片的展示顺序，转发站不该占首项
-  //（2026-10-30 review 实测约 7 处列表首项被它顶掉）。
-  // syncSources 记 practice：该字段目前无消费者（计蒜客开关走 settings['jisuanke.practiceSync']），
-  // 这里如实描述「按提交记录拉取」，不再声称 contest（VJudge 不按比赛组织记录）。
-  { id: 'vjudge', name: 'VJudge', nameEn: 'VJudge', hasOfficialApi: false, homepage: 'https://vjudge.net', sync: 'auto', hasBank: false, difficultyScale: 'none', syncSources: ['practice'] },
-];
-
-export function platformMeta(id: PlatformId): PlatformMeta {
+/** 按 id 取平台元信息；未知 id 说明调用方传入了清单之外的平台，直接抛错而不是静默兜底 */
+export function platformMeta(id: PlatformId): PlatformMeta<PlatformId> {
   const m = PLATFORMS.find((p) => p.id === id);
   if (!m) throw new Error(`unknown platform: ${id}`);
   return m;

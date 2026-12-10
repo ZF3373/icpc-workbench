@@ -33,15 +33,11 @@ import { splitCodeforcesProblemKey } from '../adapters/problemKey.ts';
  * 牛客以平台参赛记录入列，提交须与官方题单成员匹配；代码源 / LeetCode 暂不推导。
  */
 
-/** 支持推导「参加过的比赛」的平台（牛客凭平台参赛记录入列） */
-export const PARTICIPATED_PLATFORMS: ReadonlySet<PlatformId> = new Set<PlatformId>([
-  'codeforces',
-  'atcoder',
-  'luogu',
-  'jisuanke',
-  'qoj',
-  'nowcoder',
-]);
+/** 支持推导「参加过的比赛」的平台（牛客凭平台参赛记录入列）。
+ *  清单来自平台定义的 `hasParticipation` 能力开关（shared/src/platforms/*.ts）。 */
+export const PARTICIPATED_PLATFORMS: ReadonlySet<PlatformId> = new Set<PlatformId>(
+  PLATFORMS.filter((p) => p.hasParticipation).map((p) => p.id as PlatformId),
+);
 
 /** 参赛判定依据（写入 ParticipatedContest.evidence，供前端提示与测试断言） */
 export type ParticipationSignal =

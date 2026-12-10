@@ -23,8 +23,9 @@ export interface ContestView {
   page: number
 }
 
-/** 赛事中心日历源覆盖的平台（下拉筛选 / 链接参数校验共用）；参赛页另加 QOJ */
-export const CALENDAR_PLATFORMS = ['codeforces', 'atcoder', 'luogu', 'nowcoder', 'jisuanke', 'dashoj', 'pta', 'daimayuan', 'leetcode'] as const satisfies readonly PlatformId[]
+/** 赛事中心日历源覆盖的平台（下拉筛选 / 链接参数校验共用）；参赛页另加 QOJ。
+ *  清单由平台定义的 `hasCalendar` 能力开关推导，不在此另记一份 */
+export const CALENDAR_PLATFORMS = PLATFORMS.filter((p) => p.hasCalendar).map((p) => p.id) as PlatformId[]
 const CALENDAR_PLATFORM_SET = new Set<PlatformId>(CALENDAR_PLATFORMS)
 export function readContestView(params: URLSearchParams): ContestView {
   const rawTab = params.get('tab')

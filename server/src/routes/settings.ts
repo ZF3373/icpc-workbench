@@ -32,7 +32,15 @@ import {
 import type { AiProviderConfig, AiProviderView } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import { sendRouteError } from './routeError.ts';
-import { readSettingsSnapshot, snapshotLookup, type SettingLookup } from '../db/settings.ts';
+import { cancelAutoContinue } from '../adapters/syncScheduler.ts';
+import {
+  enabledPlatformIds,
+  isPlatformEnabled,
+  platformEnabledKey,
+  readSettingsSnapshot,
+  snapshotLookup,
+  type SettingLookup,
+} from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { getAdapter } from '../adapters/registry.ts';
@@ -246,7 +254,7 @@ export function settingsRoutes(
     const adapterEnabled: Record<string, boolean> = {};
     const cookies: Record<string, { configured: boolean; masked?: string; hasUa?: boolean }> = {};
     for (const p of PLATFORMS) {
-      adapterEnabled[p.id] = read(`adapter.${p.id}.enabled`) !== 'false';
+      adapterEnabled[p.id] = isPlatformEnabled(read, p.id as PlatformId);
       const c = read(`cookie.${p.id}`);
       const csrf = read(`csrf.${p.id}`);
       // 「浏览器 UA」类配置项（QOJ）：即使只有 UA 也要让前端知道已配置，否则表单会误判为未配置
@@ -1167,15 +1175,68 @@ export function settingsRoutes(
     res.json({ ok: true, deletedSubmissions: count.c, backupFile: backup.file });
   });
 
+  /**
+   * GET /api/settings/platforms → 各平台的启用状态（轻量，供各页决定「哪些平台出现在入口里」）。
+   *
+   * 与 GET / 的区别：这里只回启用状态与「是否已有数据」，不读 AI 配置 / Cookie / 账号凭据，
+   * 题目、题库、赛事等页面挂载时各拉一次即可，代价很小。
+   * `hasData`：库里已有该平台的提交记录。停用平台的数据**保留**，
+   * 前端据此在筛选类入口里继续保留「有数据的平台」（否则停用后旧数据无从查看）。
+   */
+  r.get('/platforms', (_req, res) => {
+    const read = snapshotLookup(readSettingsSnapshot(db));
+    const withData = new Set(
+      (db
+        .prepare('SELECT DISTINCT platform FROM submissions WHERE user_id = ?')
+        .all(DEFAULT_USER_ID) as Array<{ platform: string }>).map((row) => row.platform),
+    );
+    res.json({
+      platforms: PLATFORMS.map((p) => ({
+        id: p.id,
+        name: p.name,
+        enabled: isPlatformEnabled(read, p.id as PlatformId),
+        hasData: withData.has(p.id),
+      })),
+    });
+  });
+
+  /** 写入一个平台的启用状态；停用时同时取消它待执行的后台续拉（否则停用后仍在后台打站点） */
+  const writePlatformEnabled = (platform: PlatformId, enabled: boolean): void => {
+    db.prepare(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    ).run(platformEnabledKey(platform), String(enabled));
+    if (!enabled) cancelAutoContinue(platform);
+  };
+
+  /**
+   * POST /api/settings/platforms  body: { enabled: PlatformId[] }
+   * 一次性设置「启用哪些平台」（不在列表里的全部停用）。设置页的平台多选框用它提交，
+   * 避免「改一次勾选发一串请求、中途失败停在半更新状态」。
+   */
+  r.post('/platforms', (req, res) => {
+    const enabled = (req.body ?? {}).enabled;
+    if (!Array.isArray(enabled) || enabled.some((p) => !isPlatform(p))) {
+      return res.status(400).json({ error: 'enabled 需为由平台 id 构成的数组' });
+    }
+    const keep = new Set(enabled as PlatformId[]);
+    db.exec('BEGIN');
+    try {
+      for (const p of PLATFORMS) writePlatformEnabled(p.id as PlatformId, keep.has(p.id));
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      return sendRouteError(res, 500, e, '保存失败');
+    }
+    res.json({ enabled: enabledPlatformIds(db) });
+  });
+
   // POST /api/settings/adapters  body: { platform, enabled }
   r.post('/adapters', (req, res) => {
     const { platform, enabled } = req.body ?? {};
     if (!isPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${String(platform)}` });
     }
-    db.prepare(
-      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    ).run(`adapter.${platform}.enabled`, String(Boolean(enabled)));
+    writePlatformEnabled(platform, Boolean(enabled));
     res.json({ ok: true });
   });
 

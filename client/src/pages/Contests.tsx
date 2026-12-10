@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, App as AntdApp, Button, Card, Col, Input, Pagination, Row, Segmented, Select, Tag, Tooltip } from 'antd'
 import { BarChartOutlined, ClockCircleOutlined, HistoryOutlined, RedoOutlined, RobotOutlined, SearchOutlined, StarFilled, StarOutlined } from '@ant-design/icons'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -13,6 +13,8 @@ import { api } from '../api'
 import { useDebounced } from '../useDebounced'
 import { fmtDateTime } from '../formatTime.ts'
 import { platformName } from '../ui'
+import { useVisiblePlatforms } from '../platformCatalog'
+import { CALENDAR_PLATFORMS } from './contestsView'
 import {
   contestViewParams, endedAgo, filterParticipated, followedToContestInfo, fmtTimeHm,
   groupContestsByDay, readContestView, upsolveProgress, visibleFollows,
@@ -43,11 +45,6 @@ const RATING_STATUS_TAG: Record<ContestRatingStatus, { color: string; label: str
   unrated: { color: 'default', label: '非正式参赛' },
   pending: { color: 'gold', label: 'Rating 待确认' },
 }
-const CALENDAR_PLATFORMS = [
-  { value: 'codeforces', label: 'Codeforces' }, { value: 'atcoder', label: 'AtCoder' },
-  { value: 'luogu', label: '洛谷' }, { value: 'nowcoder', label: '牛客' }, { value: 'jisuanke', label: '计蒜客' },
-  { value: 'dashoj', label: 'DashOJ' }, { value: 'pta', label: 'PTA' }, { value: 'daimayuan', label: '代码源' }, { value: 'leetcode', label: 'LeetCode' },
-]
 const PAGE_SIZE = 18
 const PARTICIPATED_CACHE_TTL = 5 * 60_000
 interface ContestsResponse {
@@ -98,6 +95,9 @@ export default function Contests() {
   const { message } = AntdApp.useApp()
   const nav = useNavigate()
   const [params, setParams] = useSearchParams()
+  // 平台筛选只列已启用的平台（停用的平台不再出现在赛事日历里；「我参加的」仍含 QOJ）
+  const entryPlatforms = useVisiblePlatforms('entry')
+  const entryPlatformIds = useMemo(() => new Set(entryPlatforms.map((p) => p.id as PlatformId)), [entryPlatforms])
   const view = readContestView(params)
   const { tab, platform, query, category, progress, evidence, ratingStatus, sort } = view
   const setView = (patch: Partial<ContestView>) => {
@@ -261,7 +261,10 @@ export default function Contests() {
   const ready = tab === 'participated' ? participated !== null : tab === 'followed' ? follows !== null : data !== null
   const failures = tab === 'participated' ? participated?.sourceFailures ?? {} : tab === 'followed' ? {} : data?.failures ?? {}
   const categories = data?.categories ?? [...new Set(items.map(c => c.category))]
-  const platformOptions = tab === 'participated' ? [...CALENDAR_PLATFORMS, { value: 'qoj', label: 'QOJ' }] : CALENDAR_PLATFORMS
+  const calendarPlatforms: PlatformId[] = tab === 'participated' ? [...CALENDAR_PLATFORMS, 'qoj'] : CALENDAR_PLATFORMS
+  const platformOptions = calendarPlatforms
+    .filter((id) => id === 'qoj' || entryPlatformIds.has(id))
+    .map((id) => ({ value: id, label: platformName(id) }))
   const reload = () => void load(requestKey, true)
   /** 关注页签的卡片：客户端按关键词 / 平台筛选（关注列表通常很短，不必走服务端分页） */
   const followedSet = new Set(follows?.map(f => f.contestKey) ?? [])

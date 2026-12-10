@@ -13,6 +13,7 @@ import {
   readParticipationSnapshot,
 } from '../contests/participationSources.ts';
 import type { Db } from '../db/index.ts';
+import { enabledPlatformIds } from '../db/settings.ts';
 import { throttledFetch } from '../net/hostThrottle.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import type { ContestInfo } from '../../../shared/src/index.ts';
@@ -88,15 +89,21 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       // 日历到手后把关注项的快照对齐（改期 / 改名 / 时间待定→已定）；顺带清理早已结束的关注
       syncFromCalendar(db, contests);
       pruneFollows(db);
+      // 已停用的平台不出现在赛事日历里（关注页签与赛后复盘不受影响：那是用户已有的数据）。
+      // 日历本身仍整份拉取与缓存（见 fetchAllContests 的说明），这里只过滤浏览结果。
+      const enabled = new Set(enabledPlatformIds(db));
       res.json({
-        ...browseContests(contests, {
-          type,
-          ...(platform !== undefined ? { platform: platform as PlatformId } : {}),
-          limit: Number(req.query.limit) || 40,
-          offset: Number(req.query.offset) || 0,
-          query: typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : undefined,
-          category: typeof req.query.category === 'string' ? req.query.category : undefined,
-        }),
+        ...browseContests(
+          contests.filter((c) => enabled.has(c.platform)),
+          {
+            type,
+            ...(platform !== undefined ? { platform: platform as PlatformId } : {}),
+            limit: Number(req.query.limit) || 40,
+            offset: Number(req.query.offset) || 0,
+            query: typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : undefined,
+            category: typeof req.query.category === 'string' ? req.query.category : undefined,
+          },
+        ),
         failures,
         followed: [...followedKeySet(db, DEFAULT_USER_ID)],
       });

@@ -16,7 +16,8 @@ import { del, get, patch, post } from '../api'
 import { useReviewFeedback } from '../useReviewFeedback'
 import { dueText, feedbackMeta, feedbackTip, filterReviewItems, scheduleMeta } from '../reviewDue'
 import type { ReviewItem } from '../types'
-import { PLATFORMS, type PlatformId } from '../../../shared/src/index.ts'
+import type { PlatformId } from '../../../shared/src/index.ts'
+import { useVisiblePlatforms } from '../platformCatalog'
 
 export default function Reviews() {
   const { message } = AntdApp.useApp()
@@ -27,6 +28,8 @@ export default function Reviews() {
   const [filter, setFilter] = useState<'due' | 'all'>('due')
   const [query, setQuery] = useState('')
   const [platform, setPlatform] = useState<PlatformId | 'all'>('all')
+  // 平台筛选只列已启用的平台（已停用但库里还有数据的平台保留，旧数据仍可查看）
+  const filterPlatforms = useVisiblePlatforms('data')
   const [historyItem, setHistoryItem] = useState<ReviewItem | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const [editing, setEditing] = useState<ReviewItem | null>(null)
@@ -143,7 +146,7 @@ export default function Reviews() {
             placeholder="搜索题号、题名、知识点或笔记" aria-label="搜索复习队列"
             style={{ flex: '1 1 260px', maxWidth: 420 }} />
           <Select<PlatformId | 'all'> value={platform} onChange={setPlatform} aria-label="筛选复习平台" style={{ width: 160 }}
-            options={[{ value: 'all', label: '全部平台' }, ...PLATFORMS.map(p => ({ value: p.id, label: p.name }))]} />
+            options={[{ value: 'all', label: '全部平台' }, ...filterPlatforms.map(p => ({ value: p.id, label: p.name }))]} />
           {hasFilters && <Button type="link" onClick={clearFilters}>清除筛选</Button>}
           <span className="muted-note" role="status">显示 {filteredItems.length} / {items.length} 道</span>
         </div>

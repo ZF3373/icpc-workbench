@@ -10,7 +10,7 @@ import type { ColumnsType } from 'antd/es/table'
 import { ClearOutlined, CheckOutlined, ReadOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import type { PlatformId } from '../../../shared/src/index.ts'
-import { PLATFORMS } from '../../../shared/src/index.ts'
+import { useVisiblePlatforms } from '../platformCatalog'
 import { del, get, post } from '../api'
 import PlatformTag from './PlatformTag'
 import IntentPopover from './IntentPopover'
@@ -151,6 +151,8 @@ export default function HistoryPanel() {
   // 从赛事中心「查看提交」跳进来时直接落到逐条提交视图：比赛的赛时/赛后只有逐条才有意义
   const [view, setView] = useState<View>(() => (readContestKeyFromUrl() ? 'submission' : 'problem'))
   const [platform, setPlatform] = useState<PlatformId>()
+  // 平台筛选只列已启用的平台（已停用但库里还有数据的平台保留，旧数据仍可查看）
+  const filterPlatforms = useVisiblePlatforms('data')
   const [result, setResult] = useState<ResultFilter>('all')
   /**
    * 按比赛 + 阶段筛选（issue #70）。contestKey 初值从 URL 读：赛事中心「查看提交」
@@ -551,7 +553,7 @@ export default function HistoryPanel() {
           style={{ width: 120 }}
           value={platform}
           onChange={setPlatform}
-          options={PLATFORMS.map((p) => ({ value: p.id, label: p.name }))}
+          options={filterPlatforms.map((p) => ({ value: p.id, label: p.name }))}
         />
         {/* 按比赛 + 阶段筛选（issue #70）：赛事中心「查看提交」跳过来时自动带上 contestKey。
             赛时口径含虚拟赛（平台自报的 context 优先于时间窗），阶段选择因此只在选定比赛时出现 */}

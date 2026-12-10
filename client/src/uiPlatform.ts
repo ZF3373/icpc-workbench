@@ -2,24 +2,11 @@
  * 平台品牌色 / 平台名 / 训练任务类型语义（原 ui.ts 第三节+三·五节）。
  * 聚合入口仍是 ui.ts。
  */
-import { PLATFORMS } from '../../shared/src/index.ts'
-import type { PlatformId } from '../../shared/src/index.ts'
+import { PLATFORMS, type PlatformId } from '../../shared/src/index.ts'
 
-/** 平台展示色（彩色圆点标识用，与后端无关；暗色底下的高可读版本） */
-export const PLATFORM_COLOR: Record<PlatformId, string> = {
-  codeforces: '#58a3ff',
-  atcoder: '#f2b75b',
-  luogu: '#45d5e5',
-  nowcoder: '#69d7a5',
-  vjudge: '#49b9aa',
-  daimayuan: '#f2965c',
-  leetcode: '#ffa116',
-  jisuanke: '#7ee0a3', // 计蒜客品牌绿（暗色底可读版）
-  qoj: '#b18cff', // QOJ / Universal Cup：暗色底可读的紫罗兰
-  dashoj: '#e879a6', // DashOJ：暗色底可读的玫红（与代码源橙区分）
-  shumeng: '#8aa8ff', // 曙梦 OJ：品牌深蓝的亮化版（与 Codeforces 天蓝区分）
-  pta: '#ff6b5b', // PTA / 拼题A：暗色底可读的朱红（与 DashOJ 玫红、代码源橙区分）
-}
+export { PLATFORMS }
+export { PLATFORM_COLOR } from '../../shared/src/index.ts'
+export type { PlatformId } from '../../shared/src/index.ts'
 
 // id→name 的 O(1) 索引：platformName 在列表渲染等热路径被逐行调用，
 // 每次 PLATFORMS.find 线性扫（menuConfig 同场景已用 Map，此处对齐口径）

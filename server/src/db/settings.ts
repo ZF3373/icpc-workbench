@@ -10,6 +10,7 @@
  * 改写，进程级缓存一旦失效不及时，就会出现「刚保存的设置读不回来」。这里只做**请求内快照**：
  * 调用方在读取开始时取一次、整段复用；任何写操作之后都必须重新取快照（或走即时查询）。
  */
+import { PLATFORMS, type PlatformId } from '../../../shared/src/index.ts';
 import type { Db } from './index.ts';
 
 /** 单个 key 的读取函数：快照与即时查询同签名，调用方可互换。 */
@@ -24,4 +25,29 @@ export function readSettingsSnapshot(db: Db): Map<string, string> {
 /** 把快照包装成读取函数（缺省返回 undefined，与 `row?.value` 同口径）。 */
 export function snapshotLookup(snapshot: ReadonlyMap<string, string>): SettingLookup {
   return (key) => snapshot.get(key);
+}
+
+/**
+ * 平台启用状态（settings 表的 `adapter.<平台>.enabled`，只有字面量 'false' 表示停用）。
+ *
+ * 一个开关管两件事：停用后该平台**不再同步**（同步层拒绝执行、待执行的后台续拉取消），
+ * 并且**不再出现在各页的入口里**（题目筛选、题库拉取、赛事日历、计划候选…）。
+ * 已有的提交、题目、笔记一律保留——停用只是「不用了」，不是删数据；
+ * 设置页始终列出全部平台，随时可以重新启用。
+ */
+export function platformEnabledKey(platform: string): string {
+  return `adapter.${platform}.enabled`;
+}
+
+/** 该平台是否启用；键缺失 = 默认启用（与旧版「适配器开关」同口径，老用户的设置原样生效） */
+export function isPlatformEnabled(read: SettingLookup, platform: PlatformId): boolean {
+  return read(platformEnabledKey(platform)) !== 'false';
+}
+
+/** 当前已启用的平台（按共享平台清单的展示顺序）。 */
+export function enabledPlatformIds(db: Db): PlatformId[] {
+  const snapshot = readSettingsSnapshot(db);
+  return PLATFORMS.filter((p) => isPlatformEnabled((key) => snapshot.get(key), p.id as PlatformId)).map(
+    (p) => p.id as PlatformId,
+  );
 }

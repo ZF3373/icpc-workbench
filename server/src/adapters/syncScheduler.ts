@@ -10,7 +10,7 @@
  * - 任一轮失败（尤其鉴权/限流）→ 立即停止该平台续拉（避免把过期 Cookie 打成风控）。
  */
 import type { SyncResult } from '../../../shared/src/index.ts';
-import type { PlatformId } from '../../../shared/src/index.ts';
+import { AUTO_CONTINUE_DELAY_MS, type PlatformId } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import type { SettingLookup } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
@@ -23,22 +23,11 @@ import { syncPlatform, isSyncBusyResult } from './sync.ts';
  * 单次上限下调（默认 300）后每轮请求量本就变小，把间隔拉开可进一步降低触发风控的概率。
  * 代价是补全历史的总时长变长——轮数上限也相应下调（见 DEFAULT_AUTO_CONTINUE_ROUNDS），
  * 用户可再次点击同步继续补。
+ *
+ * 各平台的值写在平台定义里（shared/src/platforms/*.ts 的 `autoContinueDelayMs`），这里再导出
+ * 供排期与测试使用；新增平台漏写会在类型检查时报错。
  */
-export const AUTO_CONTINUE_DELAY_MS: Record<PlatformId, number> = {
-  codeforces: 40_000,
-  atcoder: 120_000,
-  luogu: 90_000,
-  nowcoder: 180_000,
-  vjudge: 120_000,
-  jisuanke: 180_000,
-  daimayuan: 120_000,
-  leetcode: 120_000,
-  qoj: 180_000,
-  dashoj: 120_000,
-  shumeng: 120_000,
-  // PTA：单次同步天然要打「题集数」次请求，续拉间隔给足
-  pta: 180_000,
-};
+export { AUTO_CONTINUE_DELAY_MS };
 
 /** 一次点击同步后最多自动续拉几轮（原 6）：更少的自动轮次 = 更低的短时请求密度 */
 export const DEFAULT_AUTO_CONTINUE_ROUNDS = 3;

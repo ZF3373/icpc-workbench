@@ -4,6 +4,7 @@ import type {
   Verdict,
 } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
+import { isPlatformEnabled } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { insertNormalized } from '../import/importService.ts';
 import { getAdapter } from './registry.ts';
@@ -329,10 +330,7 @@ async function runSyncPlatform(
     result.errors.push(`未注册适配器: ${platform}`);
     return result;
   }
-  const enabledRaw = db
-    .prepare('SELECT value FROM settings WHERE key = ?')
-    .get(`adapter.${platform}.enabled`) as { value: string } | undefined;
-  if (enabledRaw?.value === 'false') {
+  if (!isPlatformEnabled((key) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value, platform)) {
     result.errors.push(`平台 ${platform} 已禁用（可在设置中开启）`);
     return result;
   }

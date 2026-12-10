@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, App as AntdApp, Button, Input, Select, Space } from 'antd'
 import { HistoryOutlined } from '@ant-design/icons'
 import type { PlatformId } from '../../../../shared/src/index.ts'
-import { PLATFORMS } from '../../../../shared/src/index.ts'
+import { useVisiblePlatforms } from '../../platformCatalog'
 import SyncProgressHint from '../../components/SyncProgressHint'
 import SyncHistoryDrawer from '../../components/SyncHistoryDrawer'
 import { get, post } from '../../api'
@@ -39,6 +39,10 @@ export function SyncTab({ onDone, active = true }: { onDone: () => void; active?
   const [handle, setHandle] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<string>()
+  // 只列已启用的平台：停用的平台不出现在同步入口里（设置页可重新启用）
+  const entryPlatforms = useVisiblePlatforms('entry')
+  const entryIds = useMemo(() => new Set<PlatformId>(entryPlatforms.map((p) => p.id as PlatformId)), [entryPlatforms])
+  const activePlatform = entryIds.has(platform) ? platform : ((entryPlatforms[0]?.id as PlatformId | undefined) ?? platform)
   // 同步进度（全局共享的 /api/sync/progress 轮询）：本页只看当前所选平台那一行
   const { refresh: refreshProgress } = useSyncProgress()
   // 「上次同步结果」抽屉（最近 50 次同步明细，平台/模式/耗时/错误原因）
@@ -78,7 +82,7 @@ export function SyncTab({ onDone, active = true }: { onDone: () => void; active?
     // 立刻拉一次进度：点下去就看到「已用时 0 秒 · 正在建立连接」，而不是空白等待
     refreshProgress()
     try {
-      const r = await post<{ imported: number; skipped: number; errors: string[]; truncated?: boolean; note?: string }>(`/api/sync/${platform}`, { handle: handle.trim() })
+      const r = await post<{ imported: number; skipped: number; errors: string[]; truncated?: boolean; note?: string }>(`/api/sync/${activePlatform}`, { handle: handle.trim() })
       const parts = [`导入 ${r.imported} 条`, `去重 ${r.skipped} 条`]
       if (r.errors.length) parts.push(`提示：${r.errors.join('；')}`)
       if (r.truncated && r.note) parts.push(r.note)
@@ -112,8 +116,8 @@ export function SyncTab({ onDone, active = true }: { onDone: () => void; active?
   return (
     <div>
       <Space>
-        <Select style={{ width: 140 }} value={platform} onChange={setPlatform} options={PLATFORMS.map((p) => ({ value: p.id, label: p.name }))} />
-        <Input placeholder={platform === 'codeforces' ? 'CF handle' : '用户名 / uid'} value={handle} onChange={(e) => setHandle(e.target.value)} style={{ width: 200 }} />
+        <Select style={{ width: 140 }} value={activePlatform} onChange={setPlatform} options={entryPlatforms.map((p) => ({ value: p.id, label: p.name }))} />
+        <Input placeholder={activePlatform === 'codeforces' ? 'CF handle' : '用户名 / uid'} value={handle} onChange={(e) => setHandle(e.target.value)} style={{ width: 200 }} />
         <Button type="primary" loading={busy} onClick={run}>同步</Button>
       </Space>
       {result && <p style={{ marginTop: 12 }}>{result}</p>}
@@ -121,7 +125,7 @@ export function SyncTab({ onDone, active = true }: { onDone: () => void; active?
           避免用户以为卡住而直接关掉应用 */}
       {busy && (
         <p style={{ marginTop: 12, marginBottom: 0 }}>
-          <SyncProgressHint platform={platform} />
+          <SyncProgressHint platform={activePlatform} />
         </p>
       )}
       {pending.length > 0 && (        <div style={{ marginTop: 12 }}>

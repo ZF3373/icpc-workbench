@@ -25,6 +25,7 @@ import type { ColumnsType } from 'antd/es/table'
 import { useSearchParams } from 'react-router-dom'
 import type { KnowledgeCoverage, KnowledgePointEntry, PlatformId } from '../../../shared/src/index.ts'
 import { PLATFORMS } from '../../../shared/src/index.ts'
+import { useVisiblePlatforms } from '../platformCatalog'
 import IntentPopover from '../components/IntentPopover'
 import PageHeader from '../components/PageHeader'
 import PlatformTag from '../components/PlatformTag'
@@ -166,6 +167,12 @@ export default function Problems() {
   // React 19 下 antd 静态 message/Modal.confirm 静默失效，必须用 App 上下文实例
   const { message, modal } = AntdApp.useApp()
   const [searchParams] = useSearchParams()
+  /**
+   * 平台按需启用：筛选只列已启用（或库里还有数据）的平台，导入类入口只列已启用的平台。
+   * 已选中的平台被停用时不强行改写筛选值——它若有旧数据仍可查看，列表与下拉彼此一致。
+   */
+  const filterPlatforms = useVisiblePlatforms('data')
+  const entryPlatforms = useVisiblePlatforms('entry')
   /**
    * ≤920px 时算法标签栏换成顶部 Select（§5.2 / P3-2）。
    * 原实现是把它横排成需要横向滚动的窄条：一屏只看得见三四个标签、且丢了「全部标签」的语境，
@@ -1472,7 +1479,7 @@ export default function Problems() {
               style={{ width: 120 }}
               value={platform}
               onChange={setPlatform}
-              options={PLATFORMS.map((p) => ({ value: p.id, label: p.name }))}
+              options={filterPlatforms.map((p) => ({ value: p.id, label: p.name }))}
             />
             <Input.Search
               allowClear
@@ -1696,7 +1703,7 @@ export default function Problems() {
               children: (
                 <div>
                   <p>选择平台后上传 JSON 数组或 CSV（表头：{['problemKey', 'title', 'verdict', 'difficulty', 'tags', 'url', 'submittedAt', 'language', 'externalId'].join(', ')}）。</p>
-                  <Select placeholder="平台" style={{ width: 200, marginBottom: 12 }} value={platform} onChange={setPlatform} options={PLATFORMS.map((p) => ({ value: p.id, label: p.name }))} />
+                  <Select placeholder="平台" style={{ width: 200, marginBottom: 12 }} value={platform} onChange={setPlatform} options={entryPlatforms.map((p) => ({ value: p.id, label: p.name }))} />
                   <Upload.Dragger {...uploadProps} multiple={false} showUploadList={false}>
                     <p className="ant-upload-drag-icon"><InboxOutlined /></p>
                     <p className="ant-upload-text">点击或拖拽文件上传</p>
@@ -1735,7 +1742,7 @@ export default function Problems() {
                   }}
                 >
                   <Form.Item name="platform" label="平台" rules={[{ required: true }]}>
-                    <Select options={PLATFORMS.map((p) => ({ value: p.id, label: p.name }))} />
+                    <Select options={entryPlatforms.map((p) => ({ value: p.id, label: p.name }))} />
                   </Form.Item>
                   <Form.Item name="problemKey" label="题号（如 P1001 / 1919C）" rules={[{ required: true }]}>
                     <Input />
