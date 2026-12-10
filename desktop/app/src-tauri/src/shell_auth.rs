@@ -687,6 +687,13 @@ fn inject_agent(app: &AppHandle, label: &str, port: u16, platform: &str) {
 // 而 `background_throttling(Disabled)` 在 macOS 14+ 会关掉 WKWebView 的 inactive
 // scheduling，导航触发的 Cloudflare 挑战脚本照常跑。所以两个平台统一用 `visible(false)`，
 // 不再依赖「窗口坐标」这种会被系统改写的副作用（见 ensure_window 的 macOS 分支）。
+//
+// ⚠ `visible(false)` 只是「建窗那一刻」的状态，不是终态：窗口一旦被 show 过（旧版本残留、
+// 用户从任务栏/程序坞恢复、或以后有人给 ensure_window 传 visible=true），它就会一直停在
+// 屏幕上——助手窗没有关闭按钮，用户只能看着它。所以隐藏窗还有第二条约束：**任何一次复用
+// 都把它压回隐藏**（见 `keep_window_hidden`），驱动每一拍再复核一次（见 `enforce_hidden`）。
+// 判断依据只认系统真值 `is_visible()`，不认我们自己的布尔量——那正是 issue #77 第一次
+// 修复漏掉的东西：参数是对的，窗口却真的在屏幕上。
 
 /// macOS 驱动一轮：从核心领一个任务 → 在助手窗页面里同源抓取 → 把结果回传核心。
 ///
@@ -817,6 +824,8 @@ fn spawn_agent_driver(app: AppHandle, platform: &'static str, worker: &'static s
         let mut probe_every = PROBE_MIN;
         let mut last_probe = tokio::time::Instant::now() - PROBE_MIN;
         let mut last_provision: Option<tokio::time::Instant> = None;
+        // 上次复核「助手窗是否被 show 出来」的时刻（见 enforce_hidden）
+        let mut last_hidden_check = tokio::time::Instant::now() - HIDDEN_CHECK_EVERY;
         loop {
             let Some(port) = current_port(&app) else {
                 tokio::time::sleep(POLL_TICK).await;
@@ -846,6 +855,9 @@ fn spawn_agent_driver(app: AppHandle, platform: &'static str, worker: &'static s
                 tokio::time::sleep(POLL_TICK).await;
                 continue;
             }
+            // 助手窗必须始终隐藏（issue #77）：建窗时的 visible(false) 只是初值，
+            // 窗口一旦被 show 过就会一直留在屏幕上，这里每 5 秒拿系统真值复核一次并压回去
+            enforce_hidden(&app, worker, &mut last_hidden_check);
             // 抓取函数可能因导航而丢失（WKWebView 的 eval 不跨文档存活）：补注入只在需要时做，
             // mac_agent_tick 返回 None 就说明页面上下文里还没有它
             match mac_agent_tick(&app, port, platform, worker).await {
@@ -875,6 +887,10 @@ const AGENT_IDLE_TICK: Duration = Duration::from_millis(1500);
 /// 脚本缺失时的重试间隔（页面还在加载时别狂刷 eval）
 #[cfg(not(windows))]
 const AGENT_RETRY_TICK: Duration = Duration::from_millis(800);
+/// 助手窗「必须隐藏」的复核间隔（issue #77）：窗口被 show 过就压回去，但不必每拍都问系统。
+/// 5 秒足够——用户能看见弹窗的时长远大于这个值，而跨线程查询本身有成本。
+#[cfg(not(windows))]
+const HIDDEN_CHECK_EVERY: Duration = Duration::from_secs(5);
 
 /// 抓取序号（macOS）：区分「这一单的结果」与上一单残留 / 导航前的旧结果
 #[cfg(not(windows))]
@@ -900,12 +916,52 @@ fn inject_agent(app: &AppHandle, label: &str, _port: u16, _platform: &str) {
     }
 }
 
-/// 建/取窗口。已存在时：可见窗 show+聚焦（不重载，保留用户浏览上下文），隐藏窗原样复用。
+/// 把助手窗压回隐藏（幂等，可任意频次调用）。
+///
+/// `visible(false)` 只在建窗时生效一次，而窗口一旦被 show 过就会一直留在屏幕上
+/// （助手窗没有标题栏关闭按钮，用户无从下手）。所以复用路径与驱动每一拍都来这里过一道：
+/// 以系统真值 `is_visible()` 为准，**已经是隐藏的直接返回**，不重复发消息、不碰焦点。
+/// 失败只记日志：隐藏不成功不该拖垮抓取链路，下一拍还会再试。
+#[cfg(not(windows))]
+fn keep_window_hidden(app: &AppHandle, label: &str) {
+    let Some(w) = app.get_webview_window(label) else { return };
+    if w.is_visible().unwrap_or(false) {
+        if w.hide().is_ok() {
+            crate::logln(&format!("[shell-auth] {label} 曾处于可见状态，已重新隐藏"));
+        } else {
+            crate::logln(&format!("[shell-auth] {label} 隐藏失败（下一拍重试）"));
+        }
+    }
+}
+
+/// 驱动周期复核：助手窗必须处于隐藏态（issue #77 的「真正隐藏而不是挪到窗口外」）。
+///
+/// 与 `keep_window_hidden` 的区别只是**节流**：驱动空闲时 1.5 秒一拍，每次都跨线程问一次
+/// `is_visible()` 没必要，所以每 `HIDDEN_CHECK_EVERY` 才真去问一次系统。
+#[cfg(not(windows))]
+fn enforce_hidden(app: &AppHandle, label: &str, last_check: &mut tokio::time::Instant) {
+    if last_check.elapsed() < HIDDEN_CHECK_EVERY {
+        return;
+    }
+    *last_check = tokio::time::Instant::now();
+    keep_window_hidden(app, label);
+}
+
+/// 建/取窗口。已存在时：可见窗 show+聚焦（不重载，保留用户浏览上下文），
+/// **隐藏窗压回隐藏**（见 keep_window_hidden：只建窗时设一次 visible(false) 不够）。
 async fn ensure_window(app: &AppHandle, label: &str, url: &str, title: &str, visible: bool) -> bool {
+    // 助手窗永远不能可见（issue #77 的硬约束）：qoj-worker / vjudge-worker 只服务同源抓取，
+    // 一旦被 show 出来就是用户看到的「助手窗口」。调用方传错也不放行——需要人工过盾时
+    // 走的是 login-{platform} 这个**另一个**标签，那才是唯一允许可见的窗口。
+    let visible = visible && !AGENT_PLATFORMS.iter().any(|(_, w, _)| *w == label);
     if let Some(w) = app.get_webview_window(label) {
         if visible {
             let _ = w.show();
             let _ = w.set_focus();
+        } else {
+            // 隐藏窗复用：窗口可能被 show 过（旧版本残留 / 用户从程序坞恢复），压回去
+            #[cfg(not(windows))]
+            keep_window_hidden(app, label);
         }
         return true;
     }
@@ -933,7 +989,16 @@ async fn ensure_window(app: &AppHandle, label: &str, url: &str, title: &str, vis
         .inner_size(1080.0, 800.0)
         .user_agent(WEBVIEW_UA);
         if !visible {
-            builder = builder.visible(false);
+            // 隐藏窗建窗三件套：不可见 + 不抢焦点 + 不进任务栏。
+            // 只写 visible(false) 时窗口仍是「已创建」的活跃窗口：tao 的 focused 默认是 true，
+            // 而 WebView2 的隐藏窗会在任务栏留一个条目（用户能点回来 → 就变成可见窗口了）。
+            // 三者一起给，窗口从创建那一刻起就不具备「被用户叫出来」的入口。
+            // （skip_taskbar 在 macOS 上是 no-op——Tauri 文档明确 Unsupported，macOS 靠
+            //   visible(false) + 下面的 keep_window_hidden 兜住。）
+            builder = builder
+                .visible(false)
+                .focused(false)
+                .skip_taskbar(true);
             #[cfg(windows)]
             {
                 // WebView2 会把 initialization_script 在每个新文档里重放：这里带端口，
@@ -944,12 +1009,11 @@ async fn ensure_window(app: &AppHandle, label: &str, url: &str, title: &str, vis
             }
             #[cfg(not(windows))]
             {
-                // macOS：与 Windows 一样用 visible(false)，理由见文件头「macOS 助手窗为什么
+                // macOS：可见性已在上面统一设成 false，理由见文件头「macOS 助手窗为什么
                 // 可以真正隐藏」（旧写法「挪到屏幕外」会被 AppKit 拉回屏幕内 → 用户看到弹窗）。
                 // background_throttling 只在 macOS 14+ 生效，老系统靠驱动按需 eval，不依赖页面定时器。
                 builder = builder
-                    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-                    .visible(false);
+                    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
                 if platform.is_some() {
                     // WKWebView 的 eval 不跨文档存活：每个新文档一开始就注入抓取函数
                     builder = builder.initialization_script(MAC_AGENT_GRAB_FN);
