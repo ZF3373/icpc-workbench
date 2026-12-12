@@ -76,6 +76,15 @@ section { padding: 88px 0 0; }
 .feature li::before { content: ""; position: absolute; left: 0; top: 11px; width: 5px; height: 5px; border-radius: 50%; background: var(--brand); }
 .feature .shot { margin: 0; }
 
+/* 模板库专题 */
+.points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px 32px; margin: 0 0 40px; }
+.point h4 { margin: 0 0 6px; font-size: 15.5px; font-weight: 600; }
+.point p { margin: 0; font-size: 14px; color: var(--muted); }
+.tpl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+.tpl-grid .shot { margin: 0; }
+.tpl-grid figcaption { padding: 12px 14px 14px; font-size: 13.5px; color: var(--muted); border-top: 1px solid var(--line); }
+.tpl-grid figcaption b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+
 /* 平台 */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { padding: 7px 14px; border-radius: 999px; font-size: 14px; color: #d6d6e0; border: 1px solid var(--line); background: var(--surface); }
@@ -102,6 +111,7 @@ footer { margin-top: 96px; border-top: 1px solid var(--line); padding: 32px 0 44
 @media (max-width: 900px) {
   .feature { grid-template-columns: 1fr; gap: 24px; margin-bottom: 64px; }
   .stats { grid-template-columns: repeat(2, 1fr); }
+  .points, .tpl-grid { grid-template-columns: 1fr; }
   .nav-links, .nav .btn { display: none; }
   section { padding-top: 64px; }
   .hero { padding-top: 56px; }
@@ -114,6 +124,7 @@ footer { margin-top: 96px; border-top: 1px solid var(--line); padding: 32px 0 44
   <div class="container nav-inner">
     <a class="brand" href="#top"><img src="assets/favicon.svg" alt="ICPC Workbench 图标" /><span>ICPC Workbench</span></a>
     <nav class="nav-links">
+      <a href="#templates">模板库</a>
       <a href="#screens">界面</a>
       <a href="#platforms">平台</a>
       <a href="#start">开始</a>
@@ -151,6 +162,61 @@ footer { margin-top: 96px; border-top: 1px solid var(--line); padding: 32px 0 44
     </div>
   </div>
 </div>
+
+<section id="templates">
+  <div class="container">
+    <div class="section-head">
+      <h2>模板库：把会做的题，沉淀成自己的模板</h2>
+      <p>200 节内置课程、11 大类，按学习依赖链排序——从「入门基础」一路到「STL 与杂项」，每一课都落在你真正要写的那段代码上。</p>
+    </div>
+
+    <div class="points">
+      <div class="point">
+        <h4>一讲只讲一个算法</h4>
+        <p>课程名就是能直接搜到做法的那一级：「归并排序」「平面最近点对」「滑动窗口：和不超 k 的最长区间」，没有「分治 / 倍增」这类空泛占位。</p>
+      </div>
+      <div class="point">
+        <h4>五档段位标注难度</h4>
+        <p>入门 / 铜牌 / 银牌 / 金牌 / 争冠，一眼看出这节课该在什么时候学。</p>
+      </div>
+      <div class="point">
+        <h4>例题实战自动追踪</h4>
+        <p>每节课带 OJ 原题例题，入库后自动追踪 AC，课程卡片直接显示「例题 2/5 AC」。</p>
+      </div>
+      <div class="point">
+        <h4>写入我的模板</h4>
+        <p>Markdown 思路备注 + C++ 代码框（语法高亮、Tab 缩进），外加复杂度与参考链接；全屏编辑是「说明 / 实时渲染 / 代码」三栏。</p>
+      </div>
+      <div class="point">
+        <h4>学习进度与下一课</h4>
+        <p>未学 / 学习中 / 已掌握三态，学习笔记独立保存；页头按依赖链推荐「下一课」。</p>
+      </div>
+      <div class="point">
+        <h4>自建、导出与 AI 沉淀</h4>
+        <p>自建分类与自建模板自由归类，整套一键导出 Markdown / PDF；在 AI 助手里聊出的思路可直接写成模板入库。</p>
+      </div>
+    </div>
+
+    <div class="shot">
+      <img src="assets/shots/templates.jpg" alt="模板库页：课程分类、进度统计与下一课推荐" />
+    </div>
+
+    <div class="tpl-grid">
+      <figure class="shot">
+        <img src="assets/shots/tpl-category.jpg" alt="按分类浏览课程：动态规划分类下的课程列表" />
+        <figcaption><b>按分类学</b>左侧自建标签，课程按依赖链排列</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="assets/shots/tpl-view.jpg" alt="课程详情：大纲要点、例题实战与学习状态" />
+        <figcaption><b>课程详情</b>大纲要点 + 例题实战 + 学习状态</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="assets/shots/tpl-write.jpg" alt="写入我的模板：Markdown 思路与 C++ 代码编辑器" />
+        <figcaption><b>写入我的模板</b>Markdown 思路 + 语法高亮代码</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
 
 <section id="screens">
   <div class="container">
@@ -210,19 +276,6 @@ footer { margin-top: 96px; border-top: 1px solid var(--line); padding: 32px 0 44
         </ul>
       </div>
       <div class="shot"><img src="assets/shots/contests.jpg" alt="赛事中心页：即将开始的比赛与倒计时" /></div>
-    </div>
-
-    <div class="feature">
-      <div>
-        <h3>模板库</h3>
-        <p>一讲只讲一个经典算法或经典问题，课程名就是能直接搜到做法的那一级。</p>
-        <ul>
-          <li>11 大类，按学习依赖链排序</li>
-          <li>学习状态、笔记与进度追踪</li>
-          <li>一键导出 Markdown / PDF</li>
-        </ul>
-      </div>
-      <div class="shot"><img src="assets/shots/templates.jpg" alt="模板库页：课程分类、进度与下一课推荐" /></div>
     </div>
 
     <div class="feature">
