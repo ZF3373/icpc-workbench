@@ -19,6 +19,7 @@
   --dim: #6f6f7c;
   --brand: #7c5cff;
   --max: 1180px;
+  --ease: cubic-bezier(0.22, 0.7, 0.2, 1);
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -37,65 +38,79 @@ header.nav { position: sticky; top: 0; z-index: 30; background: rgba(13, 13, 15,
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .brand img { width: 26px; height: 26px; }
 .nav-links { display: flex; gap: 24px; margin-left: auto; font-size: 14px; color: var(--muted); }
+.nav-links a { position: relative; transition: color .2s ease; }
+.nav-links a::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; border-radius: 2px; background: var(--brand); transform: scaleX(0); transform-origin: left; transition: transform .25s var(--ease); }
 .nav-links a:hover { color: #fff; }
-.btn { display: inline-flex; align-items: center; padding: 9px 18px; border-radius: 999px; font-size: 14px; font-weight: 500; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); transition: background .15s ease, border-color .15s ease; white-space: nowrap; }
-.btn:hover { background: rgba(255, 255, 255, 0.09); }
+.nav-links a:hover::after { transform: scaleX(1); }
+.btn { display: inline-flex; align-items: center; padding: 9px 18px; border-radius: 999px; font-size: 14px; font-weight: 500; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); transition: background .2s ease, border-color .2s ease, transform .2s var(--ease); white-space: nowrap; }
+.btn:hover { background: rgba(255, 255, 255, 0.09); transform: translateY(-1px); }
 .btn-primary { background: var(--brand); border-color: transparent; color: #fff; }
 .btn-primary:hover { background: #8d70ff; }
 
 /* 通用 */
-.shot { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 40px 80px -44px rgba(0, 0, 0, 0.95); }
+.shot { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 40px 80px -44px rgba(0, 0, 0, 0.95); transition: transform .45s var(--ease), border-color .3s ease; }
+.shot:hover { transform: translateY(-4px); border-color: rgba(124, 92, 255, 0.35); }
 .shot img { width: 100%; }
-section { padding: 72px 0 0; }
+section { padding: 76px 0 0; }
 .section-head { margin: 0 0 28px; }
-.section-head h2 { font-size: clamp(22px, 2.6vw, 30px); margin: 10px 0 8px; letter-spacing: -0.2px; }
+.section-head h2 { font-size: clamp(22px, 2.6vw, 30px); margin: 0 0 8px; letter-spacing: -0.2px; }
 .section-head p { margin: 0; color: var(--muted); max-width: 720px; font-size: 15px; }
+.note { margin-top: 10px; font-size: 12px; color: var(--dim); }
+
+/* 动效：滚动揭示 */
+.reveal { opacity: 0; transform: translateY(22px); transition: opacity .7s var(--ease), transform .7s var(--ease); transition-delay: var(--d, 0ms); will-change: opacity, transform; }
+.reveal.in { opacity: 1; transform: none; }
+.reveal-scale { opacity: 0; transform: translateY(26px) scale(0.985); transition: opacity .8s var(--ease), transform .8s var(--ease); transition-delay: var(--d, 0ms); }
+.reveal-scale.in { opacity: 1; transform: none; }
 
 /* Hero */
 .hero { padding: 64px 0 0; }
 .hero-grid { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 56px; align-items: center; }
-.hero h1 { font-size: clamp(30px, 3.8vw, 44px); line-height: 1.2; margin: 16px 0 14px; letter-spacing: -0.4px; }
+.hero h1 { font-size: clamp(30px, 3.8vw, 44px); line-height: 1.2; margin: 0 0 14px; letter-spacing: -0.4px; }
 .hero p.lead { color: var(--muted); font-size: 16px; margin: 0 0 24px; max-width: 480px; }
 .actions { display: flex; gap: 12px; flex-wrap: wrap; }
 .badges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 20px; }
 .badges img { height: 20px; border-radius: 4px; }
 .facts { list-style: none; padding: 0; margin: 28px 0 0; display: grid; grid-template-columns: repeat(2, max-content); gap: 10px 36px; }
 .facts li { display: flex; align-items: baseline; gap: 7px; }
-.facts b { font-size: 20px; font-weight: 600; }
+.facts b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .facts span { font-size: 13px; color: var(--muted); }
-.note { margin-top: 10px; font-size: 12px; color: var(--dim); }
 
-/* 模板库专题 */
+/* 模板库 */
 .tpl { display: grid; grid-template-columns: 0.82fr 1.18fr; gap: 44px; align-items: start; }
 .points { display: grid; gap: 16px; }
 .point h4 { margin: 0 0 3px; font-size: 15px; font-weight: 600; }
 .point p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.6; }
 .thumbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
-.thumb { padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); cursor: pointer; font-family: inherit; color: var(--muted); font-size: 12.5px; text-align: left; transition: border-color .15s ease, color .15s ease; }
-.thumb img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; }
+.thumb { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); cursor: pointer; font-family: inherit; color: var(--muted); font-size: 12.5px; text-align: left; transition: border-color .2s ease, color .2s ease, transform .25s var(--ease); }
+.thumb img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; transition: transform .45s var(--ease); }
 .thumb span { display: block; padding: 7px 10px 8px; }
-.thumb:hover { color: #fff; }
+.thumb:hover { color: #fff; transform: translateY(-2px); }
+.thumb:hover img { transform: scale(1.04); }
 .thumb.active { border-color: var(--brand); color: #fff; box-shadow: 0 0 0 1px var(--brand) inset; }
+.thumb.active::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--brand); animation: fill 5s linear forwards; }
+.thumbs:hover .thumb.active::after, .thumbs:focus-within .thumb.active::after, .dock:hover .thumb.active::after, .dock:focus-within .thumb.active::after { animation-play-state: paused; }
+@keyframes fill { from { width: 0; } to { width: 100%; } }
+#tpl-main { transition: opacity .28s ease; }
+#tpl-main.fade { opacity: 0; }
 
-/* 功能切换 */
-.seg { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 22px; }
-.seg button { padding: 7px 16px; border-radius: 999px; font-size: 14px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); background: transparent; font-family: inherit; transition: color .15s ease, border-color .15s ease, background .15s ease; }
-.seg button:hover { color: #fff; }
-.seg button.active { color: #fff; border-color: var(--brand); background: rgba(124, 92, 255, 0.16); }
-.panel { display: none; }
-.panel.active { display: grid; grid-template-columns: 0.78fr 1.22fr; gap: 44px; align-items: center; }
-.sp { display: none; }
-.sp.active { display: block; }
-.panel h3 { font-size: 20px; margin: 0 0 10px; }
-.panel p { color: var(--muted); margin: 0 0 14px; font-size: 14.5px; }
-.panel ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; font-size: 14px; color: #c9c9d4; }
-.panel li { padding-left: 16px; position: relative; }
-.panel li::before { content: ""; position: absolute; left: 0; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--brand); }
+/* 全部功能 */
+.stage { display: grid; grid-template-columns: 0.78fr 1.22fr; gap: 44px; align-items: center; transition: opacity .28s ease, transform .28s var(--ease); }
+.stage.swap { opacity: 0; transform: translateY(10px); }
+.stage h3 { font-size: 20px; margin: 0 0 10px; }
+.stage p { color: var(--muted); margin: 0 0 14px; font-size: 14.5px; }
+.stage ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; font-size: 14px; color: #c9c9d4; }
+.stage li { padding-left: 16px; position: relative; }
+.stage li::before { content: ""; position: absolute; left: 0; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--brand); }
+.dock { display: grid; grid-template-columns: repeat(9, 1fr); gap: 8px; margin-top: 18px; }
+.dock .thumb { font-size: 12px; }
+.dock .thumb span { padding: 6px 6px 8px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 平台 + 开始 */
 .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: start; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip { padding: 6px 13px; border-radius: 999px; font-size: 13.5px; color: #d6d6e0; border: 1px solid var(--line); background: var(--surface); }
+.chip { padding: 6px 13px; border-radius: 999px; font-size: 13.5px; color: #d6d6e0; border: 1px solid var(--line); background: var(--surface); transition: border-color .2s ease, transform .25s var(--ease), color .2s ease; }
+.chip:hover { border-color: rgba(124, 92, 255, 0.5); color: #fff; transform: translateY(-2px); }
 pre { margin: 0; padding: 18px 20px; border-radius: 12px; overflow-x: auto; background: #08080a; border: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.7; color: #d2d2de; }
 pre .c { color: var(--dim); }
 .hint { margin-top: 10px; font-size: 13px; color: var(--muted); }
@@ -103,20 +118,36 @@ pre .c { color: var(--dim); }
 .pill { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12.5px; background: rgba(255, 255, 255, 0.07); color: #d6d6e0; }
 .mini-head { font-size: 18px; margin: 0 0 14px; font-weight: 600; }
 .mini-head small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 4px; }
+.seg { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.seg button { padding: 7px 16px; border-radius: 999px; font-size: 14px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); background: transparent; font-family: inherit; transition: color .2s ease, border-color .2s ease, background .2s ease; }
+.seg button:hover { color: #fff; }
+.seg button.active { color: #fff; border-color: var(--brand); background: rgba(124, 92, 255, 0.16); }
+.sp { display: none; }
+.sp.active { display: block; animation: fadeup .35s var(--ease); }
+@keyframes fadeup { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* 页脚 */
-footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--dim); font-size: 13px; }
+footer { margin-top: 76px; border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--dim); font-size: 13px; }
 .foot { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; }
-.foot a { color: var(--muted); }
+.foot a { color: var(--muted); transition: color .2s ease; }
 .foot a:hover { color: #fff; }
 .foot-links { display: flex; gap: 18px; flex-wrap: wrap; }
 
 @media (max-width: 960px) {
-  .hero-grid, .tpl, .panel.active, .duo { grid-template-columns: 1fr; gap: 28px; }
+  .hero-grid, .tpl, .stage, .duo { grid-template-columns: 1fr; gap: 28px; }
   .thumbs { grid-template-columns: repeat(2, 1fr); }
+  .dock { grid-template-columns: repeat(3, 1fr); }
   .nav-links, .nav .btn { display: none; }
   section { padding-top: 56px; }
   .hero { padding-top: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .reveal, .reveal-scale { opacity: 1; transform: none; transition: none; }
+  .thumb.active::after { animation: none; width: 100%; }
+  .shot, .thumb, .btn, .chip { transition: none; }
+  .sp.active { animation: none; }
 }
 </style>
 </head>
@@ -127,7 +158,7 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
     <a class="brand" href="#top"><img src="assets/favicon.svg" alt="ICPC Workbench 图标" /><span>ICPC Workbench</span></a>
     <nav class="nav-links">
       <a href="#templates">模板库</a>
-      <a href="#features">功能</a>
+      <a href="#features">全部功能</a>
       <a href="#start">平台与安装</a>
     </nav>
     <a class="btn btn-primary" href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">下载</a>
@@ -139,69 +170,69 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 <div class="hero">
   <div class="container hero-grid">
     <div>
-      <h1>一个本地运行的 ICPC 备赛工作台</h1>
-      <p class="lead">同步 11 个 OJ 的提交记录，统计各知识点的 AC 率，生成每天的训练任务，按遗忘曲线安排复习，另外附带 200 节算法模板课程。数据存在本机，不上传。</p>
-      <div class="actions">
+      <h1 class="reveal" style="--d:0ms">一个本地运行的 ICPC 备赛工作台</h1>
+      <p class="lead reveal" style="--d:80ms">同步 12 个 OJ 的提交记录，统计各知识点的 AC 率，生成每天的训练任务，按遗忘曲线安排复习，另外附带 200 节算法模板课程。数据存在本机，不上传。</p>
+      <div class="actions reveal" style="--d:160ms">
         <a class="btn btn-primary" href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">下载桌面版</a>
         <a class="btn" href="https://github.com/ZF3373/icpc-workbench" target="_blank" rel="noopener">GitHub 仓库</a>
       </div>
-      <div class="badges">
+      <div class="badges reveal" style="--d:240ms">
         <img alt="GitHub stars" src="https://img.shields.io/github/stars/ZF3373/icpc-workbench?style=flat&label=Stars&color=7c5cff" />
         <img alt="最新版本" src="https://img.shields.io/github/v/release/ZF3373/icpc-workbench?label=Release&color=47bfff" />
         <img alt="许可证" src="https://img.shields.io/badge/License-GPL--3.0-blue" />
       </div>
-      <ul class="facts">
-        <li><b>11</b><span>个 OJ 同步</span></li>
-        <li><b>1.3 万+</b><span>离线题库</span></li>
-        <li><b>200 节</b><span>模板课程</span></li>
-        <li><b>45 个</b><span>MCP 工具</span></li>
+      <ul class="facts reveal" style="--d:320ms">
+        <li><b data-count="12">12</b><span>个 OJ 同步</span></li>
+        <li><b data-count="1.3" data-decimals="1" data-suffix=" 万+">1.3 万+</b><span>离线题库</span></li>
+        <li><b data-count="200">200</b><span>节模板课程</span></li>
+        <li><b data-count="45">45</b><span>个 MCP 工具</span></li>
       </ul>
     </div>
     <div>
-      <div class="shot">
+      <div class="shot reveal-scale" style="--d:140ms">
         <img src="assets/shots/dashboard.jpg" alt="数据概览页：总提交、AC 率、刷题热力图与各平台分布" />
       </div>
-      <div class="note">真实界面截图，使用脱敏演示数据（账号与凭据已替换为占位值）</div>
+      <div class="note reveal" style="--d:320ms">真实界面截图，使用脱敏演示数据（账号与凭据已替换为占位值）</div>
     </div>
   </div>
 </div>
 
 <section id="templates">
   <div class="container">
-    <div class="section-head">
+    <div class="section-head reveal">
       <h2>模板库</h2>
       <p>内置 200 节课程、11 大类，按学习依赖链排序。看完一节，可以把思路和代码写进自己的模板里。</p>
     </div>
 
     <div class="tpl">
       <div class="points">
-        <div class="point">
+        <div class="point reveal" style="--d:0ms">
           <h4>一节课一个算法</h4>
           <p>课程名具体到做法：「归并排序」「平面最近点对」「滑动窗口：和不超 k 的最长区间」，没有「分治 / 倍增」这种占位。</p>
         </div>
-        <div class="point">
+        <div class="point reveal" style="--d:60ms">
           <h4>难度分五档</h4>
           <p>入门 / 铜牌 / 银牌 / 金牌 / 争冠，看一眼就知道现在该不该学。</p>
         </div>
-        <div class="point">
+        <div class="point reveal" style="--d:120ms">
           <h4>例题自动追踪 AC</h4>
           <p>每节课带 OJ 原题，入库后自动追踪，课程卡片上直接显示「例题 2/5 AC」。</p>
         </div>
-        <div class="point">
+        <div class="point reveal" style="--d:180ms">
           <h4>写成自己的模板</h4>
           <p>Markdown 记思路，C++ 代码有语法高亮，可以填复杂度和参考链接；全屏编辑分「说明 / 渲染 / 代码」三栏。</p>
         </div>
-        <div class="point">
+        <div class="point reveal" style="--d:240ms">
           <h4>学习进度</h4>
           <p>未学 / 学习中 / 已掌握三态，笔记单独保存；页头按依赖链给出下一课。</p>
         </div>
-        <div class="point">
+        <div class="point reveal" style="--d:300ms">
           <h4>自建与导出</h4>
           <p>可以自己建分类和模板，整套导出 Markdown / PDF；在 AI 助手里聊出来的思路也能直接存成模板。</p>
         </div>
       </div>
 
-      <div>
+      <div class="reveal-scale" style="--d:120ms">
         <div class="shot">
           <img id="tpl-main" src="assets/shots/templates.jpg" alt="模板库页：课程分类、进度统计与下一课推荐" />
         </div>
@@ -218,88 +249,31 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 
 <section id="features">
   <div class="container">
-    <div class="section-head">
-      <h2>其他功能</h2>
+    <div class="section-head reveal">
+      <h2>全部功能</h2>
+      <p>从同步记录到每天做什么，一共九个模块。会自动轮播，也可以直接点下面的缩略图。</p>
     </div>
 
-    <div class="seg" id="feat-tabs">
-      <button class="active" data-target="f-mastery">弱项掌握度</button>
-      <button data-target="f-plan">训练计划</button>
-      <button data-target="f-review">复习库</button>
-      <button data-target="f-contest">赛事中心</button>
-      <button data-target="f-problems">题目管理</button>
-    </div>
-
-    <div class="panel active" id="f-mastery">
+    <div class="stage reveal" id="stage">
       <div>
-        <h3>按知识点看 AC 率</h3>
-        <p>每个知识点统计真实 AC 率，分五档掌握度。刷题数据、弱项和模板课程用的是同一套知识点。</p>
-        <ul>
-          <li>未开始 / 接触 / 入门 / 掌握 / 熟练</li>
-          <li>每个知识点可以直接跳到对应的练习题和课程</li>
-          <li>多个账号可以切换，弱项范围跟着变</li>
+        <h3 id="stage-title">今日训练</h3>
+        <p id="stage-p">按能力水平把任务分成三档，每天只给当前该做的那几件。</p>
+        <ul id="stage-ul">
+          <li>每条任务带打卡按钮，练习和回顾分开标</li>
+          <li>到期的复习题直接排进来</li>
+          <li>顶部是能力值、连续打卡和今日进度</li>
         </ul>
       </div>
-      <div class="shot"><img src="assets/shots/mastery.jpg" alt="掌握度地图页：知识点分档与进度条" /></div>
+      <div class="shot"><img id="stage-img" src="assets/shots/today.jpg" alt="今日训练页：能力值、到期复习、连续打卡与今日计划" /></div>
     </div>
 
-    <div class="panel" id="f-plan">
-      <div>
-        <h3>训练计划</h3>
-        <p>AI 根据你的练习记录排任务。没有 API Key 时用模板计划，也可以导出提示词，自己喂给别的 AI。</p>
-        <ul>
-          <li>每条任务带题目链接，复习题按到期日排进去</li>
-          <li>没做完的任务可以整体顺延，也可以避开周末</li>
-          <li>今日训练只给一件当前要做的事</li>
-        </ul>
-      </div>
-      <div class="shot"><img src="assets/shots/plan-detail.jpg" alt="训练计划详情：按日期排列的任务与打卡按钮" /></div>
-    </div>
-
-    <div class="panel" id="f-review">
-      <div>
-        <h3>复习</h3>
-        <p>间隔按 3–480 天的阶梯乘留存系数计算，也可以换成 FSRS。</p>
-        <ul>
-          <li>答对进一档，轻松跳两档，做错退两档</li>
-          <li>到期的题会进今日训练和日历</li>
-          <li>每次反馈都有记录，排期能查</li>
-        </ul>
-      </div>
-      <div class="shot"><img src="assets/shots/reviews.jpg" alt="复习库页：到期题目与困难/掌握/轻松反馈" /></div>
-    </div>
-
-    <div class="panel" id="f-contest">
-      <div>
-        <h3>赛事</h3>
-        <p>聚合九个平台的赛程，关注之后才有赛前提醒。参赛记录自动生成，可以交给 AI 复盘。</p>
-        <ul>
-          <li>即将开始的比赛和倒计时放在一起</li>
-          <li>只提醒你关注过的比赛</li>
-          <li>赛后复盘的结果会回到弱项和计划里</li>
-        </ul>
-      </div>
-      <div class="shot"><img src="assets/shots/contests.jpg" alt="赛事中心页：即将开始的比赛与倒计时" /></div>
-    </div>
-
-    <div class="panel" id="f-problems">
-      <div>
-        <h3>题目管理</h3>
-        <p>内置约 1.3 万题的离线题库，重复题自动去重，删掉的进回收站。</p>
-        <ul>
-          <li>平台原生难度和统一的 CF 标尺并排显示</li>
-          <li>可以一键回填难度和标签，随时中止</li>
-          <li>自建知识点管线，标注可查可重建</li>
-        </ul>
-      </div>
-      <div class="shot"><img src="assets/shots/problems.jpg" alt="题目管理页：难度分布、平台分布与题库表格" /></div>
-    </div>
+    <div class="dock reveal" id="dock" style="--d:120ms"></div>
   </div>
 </section>
 
 <section id="start">
   <div class="container duo">
-    <div>
+    <div class="reveal">
       <h3 class="mini-head">支持的平台<small>各平台原生难度统一映射到 Codeforces rating 标尺，用于训练推荐与弱项分档。</small></h3>
       <div class="chips">
         <span class="chip">Codeforces</span>
@@ -312,12 +286,13 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
         <span class="chip">QOJ</span>
         <span class="chip">PTA</span>
         <span class="chip">DashOJ</span>
+        <span class="chip">朔梦 OJ</span>
         <span class="chip">VJudge</span>
       </div>
       <p class="hint">所有平台均支持手动导入（JSON / CSV / 表单）；Cookie 与 API Key 只保存在本机，服务端默认只监听 127.0.0.1。</p>
     </div>
 
-    <div>
+    <div class="reveal" style="--d:120ms">
       <h3 class="mini-head">开始使用<small>三种方式选一种。</small></h3>
       <div class="seg" id="tabs">
         <button class="active" data-target="p-desktop">桌面版</button>
@@ -369,29 +344,154 @@ npm run dev</pre>
 
 <script>
 (function () {
-  function bindTabs(tabSel, panelSel) {
-    var tabs = document.querySelectorAll(tabSel);
-    tabs.forEach(function (tab) {
-      tab.addEventListener('click', function () {
-        tabs.forEach(function (t) { t.classList.remove('active'); });
-        document.querySelectorAll(panelSel).forEach(function (p) { p.classList.remove('active'); });
-        tab.classList.add('active');
-        var panel = document.getElementById(tab.getAttribute('data-target'));
-        if (panel) panel.classList.add('active');
-      });
-    });
-  }
-  bindTabs('#feat-tabs button', '#features .panel');
-  bindTabs('#tabs button', '#start .sp');
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  /* 滚动揭示 */
+  var reveals = document.querySelectorAll('.reveal, .reveal-scale');
+  if (reduce || !('IntersectionObserver' in window)) {
+    reveals.forEach(function (el) { el.classList.add('in'); });
+  } else {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    reveals.forEach(function (el) { io.observe(el); });
+  }
+
+  /* 数字滚动 */
+  document.querySelectorAll('[data-count]').forEach(function (el) {
+    var target = parseFloat(el.getAttribute('data-count'));
+    var decimals = parseInt(el.getAttribute('data-decimals') || '0', 10);
+    var suffix = el.getAttribute('data-suffix') || '';
+    if (reduce) { return; }
+    var start = performance.now(), dur = 1100;
+    function tick(now) {
+      var p = Math.min(1, (now - start) / dur);
+      var eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = (target * eased).toFixed(decimals) + suffix;
+      if (p < 1) { requestAnimationFrame(tick); } else { el.textContent = target.toFixed(decimals) + suffix; }
+    }
+    requestAnimationFrame(tick);
+  });
+
+  /* 模板库画廊 */
   var main = document.getElementById('tpl-main');
-  var thumbs = document.querySelectorAll('#tpl-thumbs .thumb');
-  thumbs.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      thumbs.forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
+  var tplThumbs = Array.prototype.slice.call(document.querySelectorAll('#tpl-thumbs .thumb'));
+  var tplIndex = 0, tplTimer = null;
+  function showTpl(i) {
+    if (i === tplIndex) { return; }
+    tplIndex = i;
+    var btn = tplThumbs[i];
+    tplThumbs.forEach(function (b) { b.classList.remove('active'); });
+    btn.classList.add('active');
+    if (reduce) {
       main.src = btn.getAttribute('data-src');
       main.alt = btn.getAttribute('data-alt') || '';
+      return;
+    }
+    main.classList.add('fade');
+    setTimeout(function () {
+      main.src = btn.getAttribute('data-src');
+      main.alt = btn.getAttribute('data-alt') || '';
+      main.classList.remove('fade');
+    }, 260);
+  }
+  function startTpl() { if (!reduce) { tplTimer = setInterval(function () { showTpl((tplIndex + 1) % tplThumbs.length); }, 5000); } }
+  function stopTpl() { if (tplTimer) { clearInterval(tplTimer); tplTimer = null; } }
+  tplThumbs.forEach(function (b, i) { b.addEventListener('click', function () { stopTpl(); showTpl(i); startTpl(); }); });
+  var tplBox = document.getElementById('tpl-thumbs');
+  tplBox.addEventListener('mouseenter', stopTpl);
+  tplBox.addEventListener('mouseleave', startTpl);
+  startTpl();
+
+  /* 全部功能：舞台 + 缩略图船坞 */
+  var modules = [
+    { name: '今日训练', img: 'assets/shots/today.jpg', alt: '今日训练页：能力值、到期复习、连续打卡与今日计划',
+      p: '按能力水平把任务分成三档，每天只给当前该做的那几件。',
+      ul: ['每条任务带打卡按钮，练习和回顾分开标', '到期的复习题直接排进来', '顶部是能力值、连续打卡和今日进度'] },
+    { name: '训练计划', img: 'assets/shots/plan-detail.jpg', alt: '训练计划详情：按日期排列的任务与打卡按钮',
+      p: 'AI 根据你的练习记录排任务。没有 API Key 时用模板计划，也可以导出提示词，自己喂给别的 AI。',
+      ul: ['每条任务带题目链接，复习题按到期日排进去', '没做完的任务可以整体顺延，也可以避开周末', '点进计划可以按日期看每天的任务'] },
+    { name: '复习库', img: 'assets/shots/reviews.jpg', alt: '复习库页：到期题目与困难/掌握/轻松反馈',
+      p: '间隔按 3–480 天的阶梯乘留存系数计算，也可以换成 FSRS。',
+      ul: ['答对进一档，轻松跳两档，做错退两档', '到期的题会进今日训练和日历', '每次反馈都有记录，排期能查'] },
+    { name: '日历打卡', img: 'assets/shots/calendar.jpg', alt: '日历打卡页：训练月历与当天任务',
+      p: '训练日历和当天任务放在一起，点日期就能看当天要打什么卡。',
+      ul: ['每天完成多少，在月历上一眼看出来', '右侧列出当天的练习和回顾任务', '连续打卡天数单独统计'] },
+    { name: '掌握度地图', img: 'assets/shots/mastery.jpg', alt: '掌握度地图页：知识点分档与进度条',
+      p: '每个知识点统计真实 AC 率，分五档掌握度。刷题数据、弱项和模板课程用的是同一套知识点。',
+      ul: ['未开始 / 接触 / 入门 / 掌握 / 熟练', '每个知识点可以直接跳到对应的练习题和课程', '多个账号可以切换，弱项范围跟着变'] },
+    { name: '题目管理', img: 'assets/shots/problems.jpg', alt: '题目管理页：难度分布、平台分布与题库表格',
+      p: '内置约 1.3 万题的离线题库，重复题自动去重，删掉的进回收站。',
+      ul: ['平台原生难度和统一的 CF 标尺并排显示', '可以一键回填难度和标签，随时中止', '自建知识点管线，标注可查可重建'] },
+    { name: '赛事中心', img: 'assets/shots/contests.jpg', alt: '赛事中心页：即将开始的比赛与倒计时',
+      p: '聚合九个平台的赛程，关注之后才有赛前提醒。参赛记录自动生成，可以交给 AI 复盘。',
+      ul: ['即将开始的比赛和倒计时放在一起', '只提醒你关注过的比赛', '赛后复盘的结果会回到弱项和计划里'] },
+    { name: 'AI 助手', img: 'assets/shots/ai.jpg', alt: 'AI 助手页：会话列表、对话上下文与输入框',
+      p: '对话时可以带上练习数据汇总和弱项画像，也可以关联训练计划、题单或某场比赛。',
+      ul: ['可以直接问「我哪个知识点最弱？该怎么补？」', '粘贴代码让它解释为什么 TLE', '聊出来的思路可以沉淀成模板，记到模板库'] },
+    { name: '平台与账号', img: 'assets/shots/settings.jpg', alt: '设置页：已启用的平台与账号列表',
+      p: '一个平台可以绑多个账号，每个账号单独同步；停用后不参与同步和题目筛选。',
+      ul: ['平台按需启用，不用的一律关掉', 'Cookie 和 API Key 只存在本机', '同一个设置页里还有外观、提醒、数据同步和插件'] }
+  ];
+
+  var dock = document.getElementById('dock');
+  var stage = document.getElementById('stage');
+  var sTitle = document.getElementById('stage-title');
+  var sP = document.getElementById('stage-p');
+  var sUl = document.getElementById('stage-ul');
+  var sImg = document.getElementById('stage-img');
+  var cur = 0, timer = null;
+
+  modules.forEach(function (m) { var im = new Image(); im.src = m.img; });
+
+  var dockButtons = modules.map(function (m, i) {
+    var b = document.createElement('button');
+    b.className = 'thumb' + (i === 0 ? ' active' : '');
+    b.type = 'button';
+    b.innerHTML = '<img src="' + m.img + '" alt="" /><span>' + m.name + '</span>';
+    b.addEventListener('click', function () { stop(); show(i); start(); });
+    dock.appendChild(b);
+    return b;
+  });
+
+  function show(i) {
+    if (i === cur) { return; }
+    cur = i;
+    var m = modules[i];
+    dockButtons.forEach(function (b, idx) { b.classList.toggle('active', idx === i); });
+    function apply() {
+      sTitle.textContent = m.name;
+      sP.textContent = m.p;
+      sUl.innerHTML = m.ul.map(function (t) { return '<li>' + t + '</li>'; }).join('');
+      sImg.src = m.img;
+      sImg.alt = m.alt;
+    }
+    if (reduce) { apply(); return; }
+    stage.classList.add('swap');
+    setTimeout(function () { apply(); stage.classList.remove('swap'); }, 240);
+  }
+  function start() { if (!reduce) { timer = setInterval(function () { show((cur + 1) % modules.length); }, 5000); } }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+
+  var featBox = document.getElementById('features');
+  featBox.addEventListener('mouseenter', stop);
+  featBox.addEventListener('mouseleave', start);
+  featBox.addEventListener('focusin', stop);
+  featBox.addEventListener('focusout', start);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { stop(); } else { start(); } });
+  start();
+
+  /* 开始使用页签 */
+  var tabs = document.querySelectorAll('#tabs button');
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      tabs.forEach(function (t) { t.classList.remove('active'); });
+      document.querySelectorAll('#start .sp').forEach(function (p) { p.classList.remove('active'); });
+      tab.classList.add('active');
+      var panel = document.getElementById(tab.getAttribute('data-target'));
+      if (panel) { panel.classList.add('active'); }
     });
   });
 })();
