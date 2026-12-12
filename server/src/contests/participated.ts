@@ -1,5 +1,5 @@
 import type { ContestInfo, ParticipatedContest, PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { getPlatform, platformIdsWithParticipation } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import type { AuthoritativeContest, ContestProblemRef, ParticipationSources } from './participationSources.ts';
@@ -33,11 +33,28 @@ import { splitCodeforcesProblemKey } from '../adapters/problemKey.ts';
  * 牛客以平台参赛记录入列，提交须与官方题单成员匹配；代码源 / LeetCode 暂不推导。
  */
 
-/** 支持推导「参加过的比赛」的平台（牛客凭平台参赛记录入列）。
- *  清单来自平台定义的 `hasParticipation` 能力开关（shared/src/platforms/*.ts）。 */
-export const PARTICIPATED_PLATFORMS: ReadonlySet<PlatformId> = new Set<PlatformId>(
-  PLATFORMS.filter((p) => p.hasParticipation).map((p) => p.id as PlatformId),
-);
+/**
+ * 支持推导「参加过的比赛」的平台（牛客凭平台参赛记录入列）。
+ *
+ * 插件化之后这份清单来自**平台注册表的能力**（内置平台从 `hasParticipation` 开关派生，
+ * 外置插件在自己的清单里声明）—— 它现在是**活的**：插件加载/卸载后随之变化。
+ * 因此不要把它当模块级快照用（那会让刚装的插件平台永远不参与推导）。
+ */
+export function participatedPlatforms(): ReadonlySet<PlatformId> {
+  return new Set<PlatformId>(platformIdsWithParticipation() as PlatformId[]);
+}
+
+/** 兼容旧调用点：等价于 `participatedPlatforms()`（每次取值都重新计算） */
+export const PARTICIPATED_PLATFORMS: ReadonlySet<PlatformId> = new Proxy(
+  new Set<PlatformId>(),
+  {
+    get(_t, prop) {
+      const live = participatedPlatforms();
+      const value = Reflect.get(live, prop);
+      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(live) : value;
+    },
+  },
+) as ReadonlySet<PlatformId>;
 
 /** 参赛判定依据（写入 ParticipatedContest.evidence，供前端提示与测试断言） */
 export type ParticipationSignal =
@@ -78,11 +95,17 @@ export interface ContestReviewData {
 }
 
 function platformName(platform: PlatformId): string {
-  return PLATFORMS.find((p) => p.id === platform)?.name ?? platform;
+  return getPlatform(platform)?.meta.name ?? platform;
 }
 
 /** 从 problemKey / url 反解比赛标识；null = 该平台/该题携带不了比赛信息 */
 export function contestIdOf(platform: PlatformId, problemKey: string, url: string | null): string | null {
+  // 外置插件平台：题号 → 比赛标识的规则只有插件自己知道，由插件在 createPlatform 里声明。
+  // 未声明的插件平台返回 null（该平台的提交不参与比赛归因，但其余功能照常）。
+  const pluginEntry = getPlatform(platform);
+  if (pluginEntry?.origin.kind === 'plugin') {
+    return pluginEntry.caps.contestIdOf?.(problemKey, url) ?? null;
+  }
   switch (platform) {
     case 'codeforces': {
       // 纯数字题号（如 92101 = 比赛 921 + 题号 01，见 problemKey.ts 的实测记录）：
@@ -116,6 +139,10 @@ export function contestIdOf(platform: PlatformId, problemKey: string, url: strin
 
 /** 比赛链接（平台规则拼接；日历匹配到时优先用日历里的官方链接） */
 export function contestUrl(platform: PlatformId, contestId: string): string {
+  const pluginEntry = getPlatform(platform);
+  if (pluginEntry?.origin.kind === 'plugin') {
+    return pluginEntry.caps.contestUrl?.(contestId) ?? '';
+  }
   switch (platform) {
     case 'codeforces':
       return isCfGymContestId(contestId)

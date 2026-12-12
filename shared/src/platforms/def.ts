@@ -1,25 +1,19 @@
 /**
- * 平台定义（插件化的单一来源）。
+ * 平台定义的**形状**（插件化的单一来源）。
  *
- * 一个 OJ 的全部**声明式**信息只写在本目录的同名文件里（如 `luogu.ts`），
- * 各端不再各记一份：
- * - `meta`：平台元信息（名称、同步方式、能力开关）→ 汇总为 `PLATFORMS`；
- * - `color`：界面品牌色 → 汇总为 `PLATFORM_COLOR`；
- * - `hosts`：该平台会请求的站点域名及其**最小请求间隔** → 汇总进全局节流表；
- * - `autoContinueDelayMs`：同步被截断后的后台续拉间隔。
+ * 主程序不再内置任何 OJ：这里只留类型，不留任何具体平台的清单。
+ * 一个 OJ 的全部声明式信息由它的插件在清单里给出（`PluginManifest.platform.meta` /
+ * `color` / `hosts` / `autoContinueDelayMs`），主程序在加载插件时把它们登记进平台注册表。
  *
- * 新增平台：加一个定义文件并在 `index.ts` 的列表里登记，再实现适配器
- * （`server/src/adapters/`）。`PlatformId` 由定义列表推导，任何按平台的
- * 映射表（`Record<PlatformId, …>`）漏写新平台都会在类型检查时报错。
- *
- * 注意：这里的字段是**两端都要用**的声明式配置。只在服务端运行的逻辑
- * （适配器、题库拉取器、元数据回填）仍在各自的模块里，不放进 shared。
+ * `PlatformId` 是运行时 id（`platforms/index.ts`），不再是字面量联合：
+ * 按平台建的映射表（`Record<PlatformId, …>`）不再有穷尽检查，漏写只会静默取到 undefined。
  */
 import type { DifficultyScale } from '../difficulty.ts';
 
 /**
- * ID 是平台 id 的字面量类型。平台定义里按 string 声明（各定义文件保留自己的字面量），
- * 汇总后的 PLATFORMS 再收窄为由定义推导出的 PlatformId。
+ * 平台元信息的**形状**：插件清单里 `platform.meta` 按它声明，服务端加载插件时照此登记。
+ *
+ * `ID` 默认 `string`（平台 id 是运行时值，没有字面量联合可用来收窄）。
  */
 export interface PlatformMeta<ID extends string = string> {
   id: ID;

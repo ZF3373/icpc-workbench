@@ -14,9 +14,9 @@
  *   与账号无关，在 QOJ 卡片的共用输入框维护。
  */
 
-import { COOKIE_FIELDS, type PlatformId } from '../../../shared/src/index.ts';
+import type { PlatformId } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
-import { type SettingLookup } from '../db/settings.ts';
+import { runtimePlatformRows, type SettingLookup } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 
 /**
@@ -112,6 +112,22 @@ export function effectiveCredentials(
 }
 
 /**
+ * 标记某平台的「旧平台级 Cookie 已迁移」台账（幂等）。
+ *
+ * 两处调用：
+ * - 启动期迁移（本模块的 migratePlatformCookieToAccounts）：把旧版遗留的平台级 Cookie
+ *   播种给已绑定账号后落账；
+ * - 保存账号凭据（routes/settings.ts）：把该账号的 Cookie 镜像成平台级影子值时落账——
+ *   这时写下的影子值属于「新代码写的」，绝不能被日后的启动迁移当成历史遗留再播种给
+ *   其它账号（否则新绑定、还没配 Cookie 的账号重启后会静默继承别人的登录态）。
+ */
+export function markPlatformCookieMigrated(db: Db, platform: string): void {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(`accountCreds.migrated.${platform}`, '1');
+}
+
+/**
  * 启动期一次性迁移（幂等）：旧版只有平台级 Cookie 时，把它复制给该平台每个还没有自己槽位的
  * 绑定账号，保证升级后各账号同步不中断。平台级键不删除——它随即转为影子值供非账号功能读取。
  *
@@ -130,13 +146,26 @@ export function effectiveCredentials(
  */
 export function migratePlatformCookieToAccounts(db: Db): boolean {
   const readSetting = dbSettingLookup(db);
-  const setFlag = (key: string): void => {
-    db.prepare(
-      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    ).run(key, '1');
-  };
+  const setFlag = (key: string): void => markPlatformCookieMigrated(db, key.slice('accountCreds.migrated.'.length));
   let migratedAny = false;
-  for (const platform of Object.keys(COOKIE_FIELDS) as PlatformId[]) {
+  // 平台清单来自**运行时注册表与库本身**（主程序不再内置任何 OJ）：已装插件的平台 ∪
+  // platforms 表里的历史平台 ∪ 绑定过账号的平台 ∪ 存过平台级影子值（cookie.<id>）的平台。
+  // 前两项让「全新安装、还没配过任何凭据」的首启也能把台账落全（否则日后会被重新武装）。
+  const platforms = new Set<string>();
+  for (const row of runtimePlatformRows()) platforms.add(row.id);
+  for (const row of db.prepare('SELECT id FROM platforms').all() as Array<{ id: string }>) {
+    if (row.id) platforms.add(row.id);
+  }
+  for (const row of db
+    .prepare('SELECT DISTINCT platform FROM platform_accounts WHERE user_id = ?')
+    .all(DEFAULT_USER_ID) as Array<{ platform: string }>) {
+    if (row.platform) platforms.add(row.platform);
+  }
+  for (const row of db.prepare("SELECT key FROM settings WHERE key LIKE 'cookie.%'").all() as Array<{ key: string }>) {
+    const id = row.key.slice('cookie.'.length);
+    if (id) platforms.add(id);
+  }
+  for (const platform of platforms) {
     const markerKey = `accountCreds.migrated.${platform}`;
     if (readSetting(markerKey)) continue;
     const legacy = readSetting(`cookie.${platform}`)?.trim();

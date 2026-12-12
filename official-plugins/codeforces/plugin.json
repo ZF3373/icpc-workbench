@@ -1,0 +1,30 @@
+{
+  "id": "icpc-oj-codeforces",
+  "name": "Codeforces",
+  "version": "1.0.1",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "Codeforces 提交同步、公开题库、难度回填与赛事日历（官方 API，匿名可用）",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "codeforces",
+      "name": "Codeforces",
+      "nameEn": "Codeforces",
+      "hasOfficialApi": true,
+      "homepage": "https://codeforces.com",
+      "sync": "auto",
+      "hasBank": true,
+      "difficultyScale": "cf-rating",
+      "syncSources": ["none"],
+      "hasCalendar": true,
+      "hasParticipation": true
+    },
+    "color": "#58a3ff",
+    "hosts": {
+      "codeforces.com": 2000
+    },
+    "autoContinueDelayMs": 40000
+  }
+}

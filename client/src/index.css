@@ -4422,6 +4422,117 @@ button.dist-row:hover {
   font-size: 16px;
 }
 
+/* 设置页两栏骨架：左侧分区导航（吸顶）+ 右侧内容。
+   旧版是一列长列表、卡片宽窄混排（半宽卡右边留白忽大忽小），分组之间也没有分隔；
+   改成导航 + 分组标题后，一屏内始终知道「我在哪一组、还能去哪一组」。 */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.settings-nav {
+  position: sticky;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+}
+
+.settings-nav-title {
+  padding: 4px 10px 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+}
+
+.settings-nav-item {
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.settings-nav-item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.settings-nav-item.is-active {
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 500;
+}
+
+/* 分组标题：小号、字距略开、前面一根竖条，比卡片标题更弱，起分隔作用而不抢视线。
+   标题上方加一条极淡的横线做「章节起头」，让每组卡片有明确的视觉边界——
+   只靠留白时，长列表里上下两组看起来仍像一坨。首组不画线，避免页面一进来就顶着一根横线。 */
+.settings-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 0 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+  scroll-margin-top: 12px;
+}
+
+#settings-sec-appearance {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings-group-title::before {
+  content: '';
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--brand-line);
+}
+
+/* 卡片里的整段说明：卡片是整行宽，正文一行能排到 90 多个字，眼睛来回扫很累。
+   统一收在 46em（中文约 42~46 字）以内，左对齐、右边自然参差。 */
+.settings-body .ant-card-body > p,
+.settings-body .ant-card-body > .muted-note,
+.settings-body .ant-alert .ant-alert-description {
+  max-width: 46em;
+}
+
+/* 同一行里的半宽卡等高：一高一矮时右侧会空出一道台阶，看着像没对齐。
+   限定 `:only-child`——有的列里塞了卡片 + 间隔 + 第二张卡（AI 助手那组），
+   一旦给其中的卡片 height:100%，它会撑到整列高度再把后面的内容顶穿。 */
+.settings-body .ant-row > .ant-col > .ant-card:only-child {
+  height: 100%;
+}
+
+/* 窄屏（壳窗口最小 960 宽，平板同理）：导航收起，分组标题本身已经足够指示层次 */
+@media (max-width: 1080px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .settings-nav {
+    display: none;
+  }
+}
+
 /* Space.Compact 里的「单位」附件块（InputNumber 的 addonAfter 在 antd 5 已弃用，
    改用 <Space.Compact><InputNumber/><Button disabled>单位</Button></Space.Compact>）。
    它是纯展示，不该有可点的观感：去掉主色边框、用与附件一致的中性底与次要文字色。 */

@@ -102,6 +102,22 @@ assets['src/knowledge/rules.json'] = path.join(serverRoot, 'src', 'knowledge', '
 assets['public/widget.html'] = path.join(serverRoot, 'src', 'public', 'widget.html');
 assets['vendor/typst'] = typstBinary;
 
+// 随应用附带的官方插件包（server/assets/bundled-plugins）：index.json + 每个 zip 原样内嵌，
+// 由 sea.ts 启动时解到临时目录、首启自动安装（见 src/plugins/bundled.ts）。
+// 目录不存在时跳过 —— 开发机上没跑 build-official-plugins --bundle 也能打出 exe，只是不自带插件。
+const bundledDir = path.join(serverRoot, 'assets', 'bundled-plugins');
+if (fs.existsSync(path.join(bundledDir, 'index.json'))) {
+  let bundledCount = 0;
+  for (const entry of fs.readdirSync(bundledDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    assets[`bundled-plugins/${entry.name}`] = path.join(bundledDir, entry.name);
+    bundledCount += 1;
+  }
+  console.log(`      随应用插件 ${bundledCount} 项资源（bundled-plugins/）`);
+} else {
+  console.warn('      ! 未找到 server/assets/bundled-plugins/index.json：本 exe 不自带官方插件');
+}
+
 // 前端 dist：二进制原样内嵌，附 manifest.txt 清单（运行时按清单提取）
 const clientDist = path.join(repoRoot, 'client', 'dist');
 const distFiles = [];

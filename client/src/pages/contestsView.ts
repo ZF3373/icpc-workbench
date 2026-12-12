@@ -6,7 +6,8 @@
  * 不碰请求、不碰 React 状态。
  */
 
-import { PLATFORMS, type ContestInfo, type ContestRatingStatus, type ParticipatedContest, type PlatformId } from '../../../shared/src/index.ts'
+import { type ContestInfo, type ContestRatingStatus, type ParticipatedContest, type PlatformId } from '../../../shared/src/index.ts'
+import { catalogEntryOf, isCatalogReady, platformDisplayOf } from '../platformCatalog'
 
 export type ContestTab = 'upcoming' | 'running' | 'finished' | 'participated' | 'followed'
 export type ProgressFilter = 'all' | 'pending' | 'complete' | 'unknown'
@@ -23,15 +24,26 @@ export interface ContestView {
   page: number
 }
 
-/** 赛事中心日历源覆盖的平台（下拉筛选 / 链接参数校验共用）；参赛页另加 QOJ。
- *  清单由平台定义的 `hasCalendar` 能力开关推导，不在此另记一份 */
-export const CALENDAR_PLATFORMS = PLATFORMS.filter((p) => p.hasCalendar).map((p) => p.id) as PlatformId[]
-const CALENDAR_PLATFORM_SET = new Set<PlatformId>(CALENDAR_PLATFORMS)
+/**
+ * 链接参数里的平台是否可选。
+ *
+ * 平台清单只来自运行时目录（主程序不再内置任何 OJ）：
+ * - 目录已加载：没装插件的平台不存在，脏值一律丢弃；日历页签还要求平台声明了 `hasCalendar`
+ *   （参赛页不要求 —— 有的平台有参赛记录但没有日历，如 QOJ）；
+ * - 目录还没加载：只做形态校验，否则深链的平台筛选会在首屏被清掉。
+ */
+export function isSelectableContestPlatform(platform: string | null, tab: ContestTab): boolean {
+  if (platform === null || platform === '') return false
+  if (!isCatalogReady()) return true
+  const entry = catalogEntryOf(platform)
+  if (!entry) return false
+  return tab === 'participated' || entry.meta.hasCalendar === true
+}
 export function readContestView(params: URLSearchParams): ContestView {
   const rawTab = params.get('tab')
   const tab: ContestTab = rawTab === 'running' || rawTab === 'finished' || rawTab === 'participated' || rawTab === 'followed' ? rawTab : 'upcoming'
   const rawPlatform = params.get('platform') as PlatformId
-  const platform = CALENDAR_PLATFORM_SET.has(rawPlatform) || (tab === 'participated' && rawPlatform === 'qoj') ? rawPlatform : undefined
+  const platform = isSelectableContestPlatform(rawPlatform, tab) ? rawPlatform : undefined
   const progress = params.get('progress')
   const evidence = params.get('evidence')
   const ratingStatus = params.get('ratingStatus')
@@ -85,7 +97,7 @@ export function filterParticipated(contests: readonly ParticipatedContest[], fil
     if (filter.evidence === 'inferred' && c.evidence !== 'gym' && c.evidence !== 'heuristic') return false
     const ratingStatus = c.ratingStatus ?? (c.source?.ratingChange == null ? 'pending' : c.source.ratingChange === 0 ? 'unrated' : 'rated')
     if (filter.ratingStatus && filter.ratingStatus !== 'all' && ratingStatus !== filter.ratingStatus) return false
-    const platform = PLATFORMS.find(p => p.id === c.platform)
+    const platform = platformDisplayOf(c.platform)
     const text = normalize([c.name, c.contestId, c.platform, platform?.name, ...(c.accounts ?? [])].join(' '))
     return terms.every(term => text.includes(term))
   }).sort((a, b) => {

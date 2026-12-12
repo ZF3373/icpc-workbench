@@ -87,6 +87,8 @@ COPY server/src/ai/plan-prompt.md server/src/ai/assistant-prompt.md server/src/a
 COPY server/src/data/bank-builtin.json ./server/src/data/bank-builtin.json
 COPY server/src/knowledge/taxonomy.json server/src/knowledge/rules.json ./server/src/knowledge/
 COPY server/src/public/widget.html ./server/src/public/widget.html
+# 随应用附带的官方插件包（首启自动安装；主程序本身不内置任何 OJ）
+COPY server/assets/bundled-plugins ./server/assets/bundled-plugins
 # typst 阶段的 vendor 必须放在上面这些 COPY 之后：server/vendor 已被 .dockerignore
 # 排除出构建上下文，二者不会冲突
 COPY --from=typst /app/server/vendor ./server/vendor

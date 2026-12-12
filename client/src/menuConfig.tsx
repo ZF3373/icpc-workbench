@@ -15,6 +15,7 @@ import {
   IconFlag,
   IconGridHeat,
   IconInfo,
+  IconPlugin,
   IconSliders,
   IconSparkChat,
   IconTag,
@@ -39,6 +40,7 @@ export const MENU: MenuMeta[] = [
   { key: '/calendar', icon: <IconCalendar size={17} />, label: '日历打卡' },
   { key: '/reviews', icon: <IconBook size={17} />, label: '复习库' },
   { key: '/contests', icon: <IconFlag size={17} />, label: '赛事中心' },
+  { key: '/plugins', icon: <IconPlugin size={17} />, label: '插件' },
   { key: '/settings', icon: <IconSliders size={17} />, label: '设置' },
   { key: '/about', icon: <IconInfo size={17} />, label: '关于' },
 ]
@@ -56,10 +58,11 @@ export interface MenuGroup {
 }
 
 /**
- * 三组任务流（UI 优化方案 §4.1，含后续调整）：
+ * 三组任务流 + 一组扩展（UI 优化方案 §4.1，含后续调整）：
  * - 训练：今天做什么、怎么学、怎么练 —— 今日训练 / AI 助手 / 模板库 / 训练计划
  * - 题库：找题、整理、练与复习 —— 题目管理 / 题单整理 / 复习库 / 掌握度地图
  * - 赛事：报名参赛 —— 赛事中心（赛时分析已融合进「我参加的」单场弹窗）
+ * - 扩展：按需安装的能力 —— 插件
  *
  * 与文档表格的两处有意偏差（文档漏了路由，照抄会丢入口）：
  * 1. `/lists`（题单整理）文档未列出，归入「题库」（它就是整理题目的地方）；
@@ -70,11 +73,14 @@ export interface MenuGroup {
  * 3. `/calendar`（日历打卡）原在「赛事」组尾部；打卡是每日练习的固定收尾动作，
  *    排在菜单尾部让「练完就打卡」要多翻一屏。2026-10 按反馈移出分组，作为
  *    固定项放在数据概览正下方（见 MENU_FIXED_TOP）。
+ * 4. `/plugins`（插件）2026-12 独立成组「扩展」：它决定「软件有哪些能力」，
+ *    不属于任何一条训练流程，也不该混在设置页里（原先挂在设置页最后一个分区）。
  */
 export const MENU_GROUPS: MenuGroup[] = [
   { key: 'training', label: '训练', items: ['/today', '/ai', '/templates', '/plans'] },
   { key: 'bank', label: '题库', items: ['/problems', '/lists', '/reviews', '/mastery'] },
   { key: 'contest', label: '赛事', items: ['/contests'] },
+  { key: 'extensions', label: '扩展', items: ['/plugins'] },
 ]
 
 /** 固定项（不在分组内、不可拖拽）：数据概览置顶，日历打卡紧随其下（每日练习入口） */

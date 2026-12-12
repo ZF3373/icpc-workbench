@@ -12,7 +12,8 @@ import {
   looksLikeLoginPage,
 } from '../src/adapters/qoj.ts';
 import { ManualImportRequiredError, type FetchOptions } from '../src/adapters/types.ts';
-import { getAdapter, initAdapters } from '../src/adapters/index.ts';
+import { getAdapter } from '../src/adapters/index.ts';
+import { registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 
 /**
  * QOJ（qoj.ac，UOJ 系）适配器测试。
@@ -527,7 +528,7 @@ test('qoj: 浏览器整段 Cookie（含 Cloudflare 设备校验项）原样透�
 // ---------- 注册 ----------
 
 test('qoj: 生产装配已注册 qoj 适配器', () => {
-  initAdapters();
+  registerFixturePlatforms();
   const adapter = getAdapter('qoj');
   assert.equal(adapter?.platform, 'qoj');
   assert.equal(adapter?.problemUrl({ problemKey: '1' }), 'https://qoj.ac/problem/1');

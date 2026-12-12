@@ -1,0 +1,31 @@
+{
+  "id": "icpc-oj-atcoder",
+  "name": "AtCoder",
+  "version": "1.0.1",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "AtCoder 提交同步（社区镜像 + 可选官网直连）、公开题库、难度回填、赛事日历与题面",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "atcoder",
+      "name": "AtCoder",
+      "nameEn": "AtCoder",
+      "hasOfficialApi": false,
+      "homepage": "https://atcoder.jp",
+      "sync": "auto",
+      "hasBank": true,
+      "difficultyScale": "atcoder-kenkoooo-irt",
+      "syncSources": ["none"],
+      "hasCalendar": true,
+      "hasParticipation": true
+    },
+    "color": "#f2b75b",
+    "hosts": {
+      "atcoder.jp": 2500,
+      "kenkoooo.com": 2000
+    },
+    "autoContinueDelayMs": 120000
+  }
+}

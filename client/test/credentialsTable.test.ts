@@ -6,16 +6,18 @@
  * 结果保存 QOJ 时前端发出已废弃的 `session` 字段，服务端按共享表校验直接 400
  * 「未知 Cookie 字段: session」——保存按钮失效，且界面渲染出与说明文字矛盾的三个输入框。
  *
- * 服务端拒绝是正确的守卫（禁止旧字段名写坏数据）；修复方向是客户端消费同一份表，
- * 并在此钉住「客户端不得再定义字段表」，避免同类分叉再次静默发生。
+ * 服务端拒绝是正确的守卫（禁止旧字段名写坏数据）。现在字段表只由插件声明、服务端下发，
+ * 客户端不得再自带一份 —— 这里钉住这条口径，并验证客户端只做「按名分框 / 过滤 configOnly」
+ * 这类纯派生，不引入第二份真相。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cookieFieldsOf, cookieOnlyFieldsOf, PLATFORMS } from '../../shared/src/index.ts'
-
+import type { CookieFieldDef } from '../../shared/src/index.ts'
+import { credentialFieldsFor, setPluginCredentialFields } from '../src/platformCredentialFields.ts'
+import { cookieDefsOf } from '../src/cookies.ts'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const CLIENT_SRC = path.resolve(__dirname, '..', 'src')
 
@@ -30,39 +32,58 @@ function sourceFiles(dir: string): string[] {
   return out
 }
 
-test('客户端不得再定义 Cookie 字段表（唯一真相在 shared/src/credentials.ts）', () => {
+test('客户端不得自带 Cookie 字段表（唯一真相在插件清单，经服务端下发）', () => {
   const offenders = sourceFiles(CLIENT_SRC)
     .filter((f) => /cookieName\s*:/.test(fs.readFileSync(f, 'utf8')))
     .map((f) => path.relative(path.resolve(__dirname, '..'), f))
   assert.deepEqual(
     offenders,
     [],
-    `发现本地 Cookie 字段表定义（字段表只能有一份，位于 shared/src/credentials.ts）：\n  ${offenders.join('\n  ')}`,
+    `发现本地 Cookie 字段表定义（字段表只能由插件声明、服务端下发）：\n  ${offenders.join('\n  ')}`,
   )
 })
 
-test('QOJ 字段口径：两项 Cookie 按名分框（UOJSESSID / cf_clearance）+ 浏览器 UA', () => {
-  const defs = cookieFieldsOf('qoj')
-  assert.deepEqual(defs.map((d) => d.key), ['uojsessid', 'clearance', 'ua'])
-  // 两个 Cookie 都是「按名分框」的普通字段——不使用 raw 透传（raw 的整段保留语义假定每平台只有一个 raw 框）
-  assert.ok(!defs.some((d) => d.raw === true), 'QOJ 两项 Cookie 不得用 raw：双 raw 会让未修改项把整段已存头重复推入')
-  assert.deepEqual(cookieOnlyFieldsOf('qoj').map((d) => d.key), ['uojsessid', 'clearance'])
-  // 已移除的旧键名不得复活（服务端会以「未知 Cookie 字段」拒绝）
-  assert.ok(!defs.some((d) => d.key === 'session'))
+test('字段表完全由服务端下发：没声明的平台得到空表，不回退任何内置默认值', () => {
+  setPluginCredentialFields({
+    qoj: [
+      { key: 'uojsessid', cookieName: 'UOJSESSID', label: 'UOJSESSID' },
+      { key: 'clearance', cookieName: 'cf_clearance', label: 'cf_clearance' },
+      { key: 'ua', cookieName: '', label: '浏览器 UA', configOnly: true },
+    ],
+  })
+  assert.deepEqual(credentialFieldsFor('qoj').map((d) => d.key), ['uojsessid', 'clearance', 'ua'])
+  assert.deepEqual(credentialFieldsFor('no-such-oj'), [])
+  setPluginCredentialFields(undefined)
+  assert.deepEqual(credentialFieldsFor('qoj'), [])
 })
 
-test('计蒜客两个 Cookie 也按名分框（本次不改其 raw 口径）', () => {
-  assert.deepEqual(cookieFieldsOf('jisuanke').map((d) => d.key), ['s', 'jskuss'])
-  assert.deepEqual(cookieOnlyFieldsOf('jisuanke').map((d) => d.cookieName), ['s', 'JSKUSS'])
+test('拼 Cookie 只取真正写进 Cookie 的字段（configOnly 的 UA 等不进 Cookie）', () => {
+  setPluginCredentialFields({
+    qoj: [
+      { key: 'uojsessid', cookieName: 'UOJSESSID', label: 'UOJSESSID' },
+      { key: 'clearance', cookieName: 'cf_clearance', label: 'cf_clearance' },
+      { key: 'ua', cookieName: '', label: '浏览器 UA', configOnly: true },
+    ],
+    jisuanke: [
+      { key: 's', cookieName: 's', label: 's' },
+      { key: 'jskuss', cookieName: 'JSKUSS', label: 'JSKUSS' },
+    ],
+  })
+  // 两个 Cookie 都是「按名分框」的普通字段 —— 不使用 raw 透传
+  const qoj = cookieDefsOf('qoj')
+  assert.deepEqual(qoj.map((d) => d.key), ['uojsessid', 'clearance'])
+  assert.ok(!qoj.some((d) => d.raw === true), 'QOJ 两项 Cookie 不得用 raw')
+  assert.deepEqual(cookieDefsOf('jisuanke').map((d) => d.cookieName), ['s', 'JSKUSS'])
+  setPluginCredentialFields(undefined)
 })
 
-test('各平台字段定义自洽：key 唯一、cookieName 非空', () => {
-  for (const p of PLATFORMS) {
-    const defs = cookieFieldsOf(p.id)
-    const keys = defs.map((d) => d.key)
-    assert.equal(new Set(keys).size, keys.length, `${p.id} 的字段 key 有重复：${keys.join(',')}`)
-    for (const d of defs) {
-      assert.ok(d.key !== '' && d.cookieName !== '', `${p.id} 存在空 key/cookieName`)
-    }
-  }
+test('已移除的旧字段名不会从客户端复活（服务端会以「未知 Cookie 字段」拒绝）', () => {
+  setPluginCredentialFields({
+    qoj: [
+      { key: 'uojsessid', cookieName: 'UOJSESSID', label: 'UOJSESSID' },
+      { key: 'clearance', cookieName: 'cf_clearance', label: 'cf_clearance' },
+    ],
+  })
+  assert.ok(!credentialFieldsFor('qoj').some((d) => d.key === 'session'))
+  setPluginCredentialFields(undefined)
 })

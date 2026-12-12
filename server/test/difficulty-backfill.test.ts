@@ -13,7 +13,7 @@ import {
 } from '../src/analysis/difficultyBackfill.ts';
 import { atcoderThetaToRating } from '../../shared/src/difficulty.ts';
 import { parseNcBankRows } from '../src/adapters/problemBank.ts';
-import { HOST_MIN_INTERVAL_MS } from '../src/net/hostThrottle.ts';
+import { liveHostIntervalTable } from '../src/net/hostThrottle.ts';
 
 let db: Db;
 beforeEach(() => {
@@ -885,7 +885,7 @@ test('回填节奏：洛谷逐题间隔不得快于主机安全下限（防退�
     '_lfe/tags': () => ({ tags: [] }),
     'problem/P1001': () => luoguProblemJson('P1001', 1, 'A+B', []),
   });
-  const floor = HOST_MIN_INTERVAL_MS['www.luogu.com.cn'];
+  const floor = liveHostIntervalTable()['www.luogu.com.cn'];
   const t0 = Date.now();
   await backfillDifficulties(db, fetchFn);
   const elapsed = Date.now() - t0;
@@ -900,7 +900,7 @@ test('回填节奏：牛客逐题搜索模式同样按 ac.nowcoder.com 的安全
   const fetchFn = router({
     'acm/problem/list': () => ncBankPage([{ id: '200001', title: 'A', diff: '1200', tags: ['贪心'] }]),
   });
-  const floor = HOST_MIN_INTERVAL_MS['ac.nowcoder.com'];
+  const floor = liveHostIntervalTable()['ac.nowcoder.com'];
   const t0 = Date.now();
   await backfillDifficulties(db, fetchFn);
   const elapsed = Date.now() - t0;

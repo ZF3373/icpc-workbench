@@ -8,7 +8,7 @@
  * - 账号管理写操作：绑定/改名/删除账号、适配器开关
  * AI 对话（SSE 流式）也不代理——MCP tools 是请求/响应模型，流式语义不匹配。
  */
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { listPlatformIds } from '../platform/index.ts';
 import {
   callApi,
   describeApiError,
@@ -38,13 +38,14 @@ export interface McpToolDef {
 }
 
 /**
- * 平台标识清单（工具描述里给 agent 看的枚举）。
+ * 平台 id 清单：**运行时**生成（全部来自插件 —— 主程序不内置任何 OJ）。
  *
- * 从 shared/PLATFORMS 派生而不是手写：手写那份漏了 dashoj 与 vjudge，于是 agent 读到的
- * 平台清单与真实可用平台不一致 —— 调 `sync_platform` 时按描述传 qoj 之外的平台会被
- * 判成非法，或干脆不知道该传什么。派生后新平台接入自动跟随。
+ * 描述文本里的平台清单每次取值时现算：插件是运行期加载的，写死一份会让 agent
+ * 读到一个装插件之前的旧清单（「这个平台不存在」这类误判就是这么来的）。
  */
-const PLATFORM_IDS = PLATFORMS.map((p) => p.id).join(' / ');
+function platformIdsText(): string {
+  return listPlatformIds().join(' / ');
+}
 
 // ---------- 工具执行上下文：包一层「非 2xx 即抛 ToolError」的回环客户端 ----------
 
@@ -105,7 +106,7 @@ function tool(
 /** 通用可选过滤参数（统计/历史类接口共用）。 */
 function scopeProps(): Record<string, ToolProperty> {
   return {
-    platform: { type: 'string', description: `只看某平台（${PLATFORM_IDS}）` },
+    platform: { type: 'string', description: `只看某平台（${platformIdsText()}）` },
     account: {
       type: 'string',
       description: '只看该平台下某账号的提交（必须与 platform 同时给出）',
@@ -133,7 +134,7 @@ export const MCP_TOOLS: McpToolDef[] = [
   ),
   tool(
     'sync_platform',
-    `触发刷题记录同步（拉取平台最新提交入库）。platform 传 'all' 同步全部启用账号，或传单个平台 id（${PLATFORM_IDS}）。` +
+    `触发刷题记录同步（拉取平台最新提交入库）。platform 传 'all' 同步全部启用账号，或传单个平台 id（${platformIdsText()}）。` +
       '注意：按题量与平台限速，整个同步可能持续数分钟；可传 days 只同步最近 N 天（1-365）加快首轮返回。同步结果包含拉取数、新增数与失败原因分类。',
     {
       platform: { type: 'string', description: "平台 id 或 'all'（默认 all）" },
@@ -209,7 +210,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     '搜索/筛选题库（含离线内置题库与已入库题目）：按关键词、平台、难度桶或区间、标签、做题状态过滤，分页返回并支持排序。这是给 agent 找题的主要入口。',
     {
       q: { type: 'string', description: '关键词（题号/标题模糊匹配）' },
-      platform: { type: 'string', description: `平台（${PLATFORM_IDS}）` },
+      platform: { type: 'string', description: `平台（${platformIdsText()}）` },
       difficulty: { type: 'string', description: '难度桶名（如入门/普及-/普及+/提高-/提高+/省选-/省选+/NOI/CTSC，按平台能力渲染）' },
       diffMin: { type: 'number', description: '统一 CF 标尺难度下界（如 800）' },
       diffMax: { type: 'number', description: '统一 CF 标尺难度上界（如 1600）' },
@@ -293,7 +294,7 @@ export const MCP_TOOLS: McpToolDef[] = [
       '题目按「题目身份」定位，洛谷的 CF/AtCoder 镜像与原站视为同一道题。' +
       '返回 text / hasNote / updatedAt；没写过时 text 为空串（不是错误）。',
     {
-      platform: { type: 'string', description: `题目所属平台（${PLATFORM_IDS}）` },
+      platform: { type: 'string', description: `题目所属平台（${platformIdsText()}）` },
       problemKey: { type: 'string', description: '题号（如 1919C / P1001 / abc321_a）' },
     },
     async (a, ctx) => {
@@ -309,7 +310,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     '新建或覆盖某道题的独立笔记（Markdown，最长 20000 字符；text 传空串 = 删除该笔记）。' +
       'AI 复盘后把「关键性质 / 卡点 / 纠偏过程」写回题目本身时用它。',
     {
-      platform: { type: 'string', description: `题目所属平台（${PLATFORM_IDS}）` },
+      platform: { type: 'string', description: `题目所属平台（${platformIdsText()}）` },
       problemKey: { type: 'string', description: '题号（如 1919C / P1001 / abc321_a）' },
       text: { type: 'string', description: 'Markdown 笔记正文；空串表示删除' },
     },
@@ -618,7 +619,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     'add_to_review_queue',
     '把一道题加入复习队列（间隔重复排期，已在队列则幂等返回当前到期日）。题目需已在题库（先同步或 search_problems 确认）。',
     {
-      platform: { type: 'string', description: `平台 id（${PLATFORM_IDS}）` },
+      platform: { type: 'string', description: `平台 id（${platformIdsText()}）` },
       problemKey: { type: 'string', description: '平台内题目标识（如 1900F / P1001 / abc321_a）' },
     },
     async (a, ctx) =>
@@ -727,7 +728,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     'import_submissions',
     '手动导入提交记录（无需平台凭据的场景）。每行一题：problemKey 必填，verdict 取 AC/WA/TLE/RE/MLE/CE/SKIPPED（缺省 SKIPPED），submittedAt 缺省为当前时刻。批量 ≥20 行会自动先建备份。',
     {
-      platform: { type: 'string', description: `提交所属平台 id（${PLATFORM_IDS}）` },
+      platform: { type: 'string', description: `提交所属平台 id（${platformIdsText()}）` },
       rows: {
         type: 'array',
         description: '提交行数组',

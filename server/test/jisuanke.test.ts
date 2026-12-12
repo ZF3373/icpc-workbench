@@ -11,7 +11,8 @@ import {
   type JisuankeSubmissionRow,
 } from '../src/adapters/jisuanke.ts';
 import { ManualImportRequiredError, type FetchOptions } from '../src/adapters/types.ts';
-import { getAdapter, initAdapters } from '../src/adapters/index.ts';
+import { getAdapter } from '../src/adapters/index.ts';
+import { registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 
 /**
  * 计蒜客适配器测试。
@@ -503,7 +504,7 @@ test('jisuanke: checkAuth validates via /api/user/info uuid field', async () => 
 });
 
 test('jisuanke: registered via initAdapters, problemUrl format', () => {
-  initAdapters();
+  registerFixturePlatforms();
   assert.equal(getAdapter('jisuanke')?.platform, 'jisuanke');
   const adapter = createJisuankeAdapter();
   assert.equal(adapter.problemUrl({ problemKey: '37176-123' }), 'https://www.jisuanke.com/contest/37176/problem/123');

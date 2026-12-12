@@ -1,4 +1,5 @@
 import type { PlatformId } from '../../../shared/src/index.ts';
+import { listPlatforms } from '../platform/index.ts';
 
 /**
  * VJudge OJ 登记表：**"这个 OJ 本应用有没有"** 的唯一真源。
@@ -116,12 +117,39 @@ const VJUDGE_OJS: readonly VjudgeOjEntry[] = [
   { canonical: 'OpenJ_NOI' },
 ];
 
-/** 小写字面量 → 登记项（canonical + aliases 都进表） */
-const BY_LITERAL = new Map<string, VjudgeOjEntry>();
+/**
+ * 小写字面量 → 登记项（canonical + aliases 都进表）。
+ *
+ * 插件化之后运行期多了一个来源：外置 OJ 插件可以在清单里声明自己在 VJudge 上的字面量
+ * （PlatformCapabilities.forwarding）。这些条目与内置表同构，插进来之后
+ * vjudgeOjPlatform / canonicalVjudgeOj / 前缀匹配全部自动生效，无需改调用点。
+ *
+ * 插件优先：同名字面量以插件声明为准（否则一个 VJudge 上有、内置却登记成「本应用没有」的
+ * OJ 装了插件后仍然落不到插件平台）。
+ */
+const BUILTIN_BY_LITERAL = new Map<string, VjudgeOjEntry>();
 for (const entry of VJUDGE_OJS) {
-  BY_LITERAL.set(entry.canonical.toLowerCase(), entry);
-  for (const alias of entry.aliases ?? []) BY_LITERAL.set(alias.toLowerCase(), entry);
+  BUILTIN_BY_LITERAL.set(entry.canonical.toLowerCase(), entry);
+  for (const alias of entry.aliases ?? []) BUILTIN_BY_LITERAL.set(alias.toLowerCase(), entry);
 }
+
+/** 插件登记的 VJudge 字面量 → 平台 id（每次取用时现算，插件装卸后立即生效） */
+function pluginVjudgeEntries(): Map<string, VjudgeOjEntry> {
+  const out = new Map<string, VjudgeOjEntry>();
+  for (const p of listPlatforms()) {
+    const oj = p.caps.forwarding?.vjudgeOj;
+    if (!oj) continue;
+    out.set(oj.toLowerCase(), { canonical: oj, platform: p.id as PlatformId });
+  }
+  return out;
+}
+
+function byLiteral(): Map<string, VjudgeOjEntry> {
+  const merged = new Map(BUILTIN_BY_LITERAL);
+  for (const [k, v] of pluginVjudgeEntries()) merged.set(k, v);
+  return merged;
+}
+
 
 /**
  * 已知字面量按长度**降序**排列，用于「最长的已知前缀」匹配。
@@ -129,13 +157,16 @@ for (const entry of VJUDGE_OJS) {
  * 顺序即正确性：`UVALive-1234` 必须先命中 `uvalive` 再轮到 `uva`，
  * `Z-Trening-1000` / `OpenJ_NOI-CH0106-02` 里的连字符与下划线都只能靠整词前缀识别。
  */
-const PREFIXES: ReadonlyArray<readonly [literal: string, entry: VjudgeOjEntry]> = [...BY_LITERAL.entries()]
-  .sort((a, b) => b[0].length - a[0].length);
+function prefixes(): ReadonlyArray<readonly [literal: string, entry: VjudgeOjEntry]> {
+  // 字面量按长度降序：`uvalive` 必须先于 `uva` 命中（见上方注释）。
+  // 每次调用现算：插件装卸会改变集合，缓存表会与运行期注册表脱节。
+  return [...byLiteral().entries()].sort((x, y) => y[0].length - x[0].length);
+}
 
 /** VJudge OJ 字面量 → 本应用已接入的平台；本应用没有该题库时返回 null */
 export function vjudgeOjPlatform(oj: string | undefined | null): PlatformId | null {
   if (!oj) return null;
-  return BY_LITERAL.get(oj.trim().toLowerCase())?.platform ?? null;
+  return byLiteral().get(oj.trim().toLowerCase())?.platform ?? null;
 }
 
 /**
@@ -144,7 +175,7 @@ export function vjudgeOjPlatform(oj: string | undefined | null): PlatformId | nu
  */
 export function canonicalVjudgeOj(oj: string | undefined | null): string | null {
   if (!oj) return null;
-  return BY_LITERAL.get(oj.trim().toLowerCase())?.canonical ?? null;
+  return byLiteral().get(oj.trim().toLowerCase())?.canonical ?? null;
 }
 
 /**
@@ -162,7 +193,7 @@ export function splitVjudgeProblemSlug(
   const raw = String(slug ?? '').trim();
   if (raw === '') return null;
   const lower = raw.toLowerCase();
-  for (const [literal, entry] of PREFIXES) {
+  for (const [literal, entry] of prefixes()) {
     if (!lower.startsWith(`${literal}-`)) continue;
     const id = raw.slice(literal.length + 1).trim();
     return id === '' ? null : { oj: entry.canonical, id };

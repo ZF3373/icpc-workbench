@@ -44,8 +44,15 @@ describe('normalizeScope', () => {
     assert.deepEqual(normalizeScope({ platform: 'codeforces', account: '' }), {})
   })
 
-  it('脏值（未知平台 / 非对象 / account 非字符串）一律回退全部账号', () => {
-    assert.deepEqual(normalizeScope({ platform: 'notaplatform', account: 'x' }), {})
+  it('形态非法的值（platform 非字符串 / 为空 / 含分隔符 / 非对象 / account 非字符串）一律回退全部账号', () => {
+    // 不再按「已知平台」校验：平台清单由插件提供且异步加载，目录没到之前按清单校验
+    // 会把用户已保存的作用域误判成脏值。未知平台由服务端按空结果处理。
+    assert.deepEqual(normalizeScope({ platform: 'notaplatform', account: 'x' }), {
+      platform: 'notaplatform',
+      account: 'x',
+    })
+    assert.deepEqual(normalizeScope({ platform: '', account: 'x' }), {})
+    assert.deepEqual(normalizeScope({ platform: 'no:colon', account: 'x' }), {})
     assert.deepEqual(normalizeScope(null), {})
     assert.deepEqual(normalizeScope('codeforces'), {})
     assert.deepEqual(normalizeScope({ platform: 'luogu', account: 123 }), {})
@@ -118,9 +125,12 @@ describe('accountKey / parseAccountKey / scopeKey', () => {
 
   it('非法键值返回 null，调用方据此不改视角', () => {
     assert.equal(parseAccountKey(':main'), null) // 空平台
-    assert.equal(parseAccountKey('notaplatform:main'), null) // 未知平台
     assert.equal(parseAccountKey('codeforces:'), null) // 空账号
     assert.equal(parseAccountKey('codeforces'), null) // 没有分隔符
+    // 键值按第一个冒号切分，账号里的冒号原样保留；平台 id 含冒号在 normalizeScope 就被拦掉
+    assert.deepEqual(parseAccountKey('luogu:a:b'), { platform: 'luogu', account: 'a:b' })
+    // 未知平台按形态放行：平台清单由插件提供，不能因为目录没加载就丢掉用户的视角
+    assert.deepEqual(parseAccountKey('notaplatform:main'), { platform: 'notaplatform', account: 'main' })
   })
 
   it('scopeKey：全部账号给哨兵值，具体账号给稳定键值', () => {

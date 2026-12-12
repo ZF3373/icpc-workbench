@@ -23,7 +23,6 @@
  * - 无法解析的 URL 落到同一个兜底桶，按默认间隔限速。
  */
 import { sleep as defaultSleep } from '../adapters/http.ts';
-import { PLATFORM_HOST_MIN_INTERVAL_MS } from '../../../shared/src/index.ts';
 
 export interface HostThrottleOptions {
   /** 每域最小请求间隔（毫秒）；键为域名，子域自动沿用 */
@@ -70,11 +69,10 @@ export interface HostThrottle {
  * 牛客 500ms / QOJ 1000ms / 力扣 300ms / 代码源 400ms / 计蒜客 400ms）；由于节流间隔是
  * 「下限而非叠加」，本表事实上就是各平台拉取的有效节奏总闸。
  *
- * 平台站点的间隔来自各平台定义（shared/src/platforms/*.ts 的 `hosts`），这里只补上
- * 与平台无关的第三方站点。
+ * 平台站点的间隔由插件在清单的 `hosts` 里声明，加载时并入运行时覆盖表
+ * （见 `registerHostIntervals`）；这里只登记与平台无关的第三方站点。
  */
 export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
-  ...PLATFORM_HOST_MIN_INTERVAL_MS,
   /**
    * clist.by（issue #57 的第三方难度备选源）：官方文档写明「标准限额 10 次/分钟」，
    * 6s/次即刚好不超限。这里必须登记进表，否则会落到 1.2s 的兜底间隔 —— 那等于 50 次/分钟，
@@ -85,6 +83,77 @@ export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
 
 /** 未登记域名的兜底间隔：同样作为安全下限，保守但不至于拖慢一次性请求 */
 export const DEFAULT_HOST_MIN_INTERVAL_MS = 1200;
+
+/**
+ * 运行时可写的间隔表（外置插件声明它要请求的站点时写入这里）。
+ *
+ * 为什么不直接写 `HOST_MIN_INTERVAL_MS`：那张表是**内置安全下限**的真相，
+ * 被测试逐项断言（每个站点都要比官方要求慢 2 倍以上），插件不该有机会改动它。
+ * 这里另开一张覆盖表，加载插件时并入、卸载时撤销，生产节流单例读的是「合并视图」。
+ */
+const runtimeHostIntervals = new Map<string, number>();
+
+/** 生产节流单例读取的**活的**间隔表：内置下限 + 插件登记（单例持有它的引用，增删实时生效） */
+const LIVE_INTERVAL_TABLE: Record<string, number> = { ...HOST_MIN_INTERVAL_MS };
+
+/**
+ * 当前生效的间隔表（**活的引用**，不是拷贝）：内置安全下限 + 插件登记的域名。
+ *
+ * 给需要「按域名查当前下限」的调用点用（设置页的 1× 基准间隔、QOJ 传输层、回填兜底间隔）。
+ * 插件装卸会直接改这张表，所以持有它的引用即可实时生效；不要改写它。
+ */
+export function liveHostIntervalTable(): Record<string, number> {
+  return LIVE_INTERVAL_TABLE;
+}
+
+export interface RegisterHostsResult {
+  ok: boolean;
+  /** 冲突/非法的域名 → 原因（ok=false 时非空） */
+  errors: string[];
+}
+
+/**
+ * 登记一组「域名 → 最小请求间隔」（插件加载时调用）。
+ *
+ * 冲突策略：与**已登记**的域名（主程序常量或其它插件）重复 → 整体拒绝。
+ * 理由是插件不得改变别人的站点节奏：否则一个插件把 `codeforces.com` 改快就能绕过
+ * 官方插件声明的安全下限，波及全部平台。
+ */
+export function registerHostIntervals(hosts: Record<string, number>): RegisterHostsResult {
+  const errors: string[] = [];
+  for (const [host, interval] of Object.entries(hosts)) {
+    const existing = LIVE_INTERVAL_TABLE[host];
+    if (existing !== undefined && !runtimeHostIntervals.has(host)) {
+      errors.push(`域名 ${host} 已被主程序登记（${existing}ms），插件不得覆盖`);
+      continue;
+    }
+    if (runtimeHostIntervals.has(host)) {
+      errors.push(`域名 ${host} 已被其它插件登记，不得重复声明`);
+      continue;
+    }
+    if (!Number.isFinite(interval) || interval < 500) {
+      errors.push(`域名 ${host} 的间隔 ${interval}ms 低于安全下限 500ms`);
+    }
+  }
+  if (errors.length > 0) return { ok: false, errors };
+  for (const [host, interval] of Object.entries(hosts)) {
+    runtimeHostIntervals.set(host, interval);
+    LIVE_INTERVAL_TABLE[host] = interval;
+  }
+  return { ok: true, errors: [] };
+}
+
+/** 撤销一组插件登记的域名（插件卸载/停用时调用） */
+export function unregisterHostIntervals(hosts: Record<string, number>): void {
+  for (const host of Object.keys(hosts)) {
+    if (runtimeHostIntervals.delete(host)) delete LIVE_INTERVAL_TABLE[host];
+  }
+}
+
+/** 当前运行时登记的插件域名（诊断导出 / 测试用） */
+export function listRuntimeHostIntervals(): Record<string, number> {
+  return Object.fromEntries(runtimeHostIntervals);
+}
 
 /**
  * 全局「拉取速度」倍率取值域：对所有域名间隔等比缩放。
@@ -253,7 +322,8 @@ export function createHostThrottle(
  * 全局共享一份预约状态，才能覆盖「同步 + 回填 + 赛事」等所有并行路径。
  */
 export const hostThrottle: HostThrottle = createHostThrottle(fetch, {
-  minIntervalMs: HOST_MIN_INTERVAL_MS,
+  // 活表引用：插件加载/卸载时增删条目，单例无需重建（createHostThrottle 内部只持有引用）
+  minIntervalMs: LIVE_INTERVAL_TABLE,
   defaultMinIntervalMs: DEFAULT_HOST_MIN_INTERVAL_MS,
 });
 

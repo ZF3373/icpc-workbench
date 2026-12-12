@@ -88,24 +88,14 @@ interface GithubRelease {
   assets?: GithubAsset[];
 }
 
-/** "v0.2.1" → [0,2,1]；无法解析返回 null。前缀 v 可省，prerelease 后缀忽略。 */
-export function parseVersion(tag: string): number[] | null {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(tag.trim());
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-}
-
-/** a<b 返回 -1，a>b 返回 1，相等返回 0；无法解析按 [0,0,0] 处理。 */
-export function compareVersions(a: string, b: string): number {
-  const va = parseVersion(a) ?? [0, 0, 0];
-  const vb = parseVersion(b) ?? [0, 0, 0];
-  for (let i = 0; i < 3; i++) {
-    const x = va[i] ?? 0;
-    const y = vb[i] ?? 0;
-    if (x < y) return -1;
-    if (x > y) return 1;
-  }
-  return 0;
-}
+/**
+ * "v0.2.1" → [0,2,1]；无法解析返回 null。前缀 v 可省，prerelease 后缀忽略。
+ *
+ * 实现已抽到 `server/src/version.ts`（插件层也要按版本判断新旧），这里保留导出，
+ * 以免调用方与测试跟着改。
+ */
+export { compareVersions, parseVersion } from '../version.ts';
+import { compareVersions } from '../version.ts';
 
 function emptyInfo(current: string, buildCommit: string): UpdateInfo {
   return {

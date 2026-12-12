@@ -1,0 +1,29 @@
+{
+  "id": "icpc-oj-shumeng",
+  "name": "曙梦OJ",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "曙梦 OJ（oj.shumeng.tech）提交同步（需配置 sid Cookie，可由凭据反查账号）、公开题库与难度回填",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "shumeng",
+      "name": "曙梦OJ",
+      "nameEn": "Shumeng OJ",
+      "hasOfficialApi": false,
+      "homepage": "https://oj.shumeng.tech",
+      "sync": "cookie",
+      "hasBank": true,
+      "difficultyScale": "hydro-1-10",
+      "syncSources": ["none"],
+      "identify": true
+    },
+    "color": "#8aa8ff",
+    "hosts": {
+      "oj.shumeng.tech": 1500
+    },
+    "autoContinueDelayMs": 120000
+  }
+}

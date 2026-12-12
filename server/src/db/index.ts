@@ -1,13 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PLATFORMS, type PlatformId } from '../../../shared/src/index.ts';
+import type { PlatformId } from '../../../shared/src/index.ts';
 import { problemSetMatchesContest } from '../contests/problemSetShape.ts';
 import { atcoderProblemIdCandidates } from '../adapters/problemKey.ts';
 import { SERVER_ROOT } from '../server-root.ts';
 import { IDENTITY_COLUMN_EXPR } from '../problems/identity.ts';
 import { fixVjudgeProblemIdentities } from './vjudgeIdentityFix.ts';
 import { fixVjudgeRemoteDuplicates } from './vjudgeRemoteFix.ts';
+import { runtimePlatformRows } from './settings.ts';
 
 // 走 server 根 + src 相对路径（而不是 __dirname/schema.sql）：esbuild bundle 后本模块
 // 落在 server/dist/sea.cjs，__dirname 变成 server/dist，资源路径必须与「源码目录布局」解耦
@@ -770,11 +771,22 @@ export function dedupeReviewItemsByIdentity(db: Db): void {
 }
 
 function seed(db: Db): void {
+  seedRuntimePlatforms(db);
+  db.prepare('INSERT OR IGNORE INTO users (id, username) VALUES (1, ?)').run('me');
+}
+
+/**
+ * 把**运行时平台清单**（已加载的插件）登记进 platforms 表。
+ *
+ * 主程序不再内置任何 OJ：problems / submissions 的 platform 列有外键指向这张表，
+ * 所以平台行必须存在 —— 建库时登记一次，插件加载完成后（server 启动流程里）再登记一次。
+ * 幂等：`INSERT OR IGNORE` 不动既有行（老用户库里的名称原样保留）。
+ */
+export function seedRuntimePlatforms(db: Db): void {
+  const rows = runtimePlatformRows();
+  if (rows.length === 0) return;
   const upsertPlatform = db.prepare(
     'INSERT OR IGNORE INTO platforms (id, name, has_official_api) VALUES (?, ?, ?)',
   );
-  for (const p of PLATFORMS) {
-    upsertPlatform.run(p.id, p.name, p.hasOfficialApi ? 1 : 0);
-  }
-  db.prepare('INSERT OR IGNORE INTO users (id, username) VALUES (1, ?)').run('me');
+  for (const p of rows) upsertPlatform.run(p.id, p.name, p.hasOfficialApi ? 1 : 0);
 }

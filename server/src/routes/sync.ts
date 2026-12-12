@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { PlatformId, PlatformSyncStatus, SyncRun } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { hasPlatform, listPlatformDescriptors } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
@@ -100,7 +100,7 @@ export function syncRoutes(db: Db): Router {
     // 已停用的平台不出现在状态里（概览页「同步数据」的账号清单取自这里）：
     // 停用的平台本就不会同步，列出来只会让人勾选后得到一条「已停用」的失败。
     const read = snapshotLookup(readSettingsSnapshot(db));
-    const statuses = PLATFORMS
+    const statuses = listPlatformDescriptors()
       .filter((p) => accounts.some((a) => a.platform === p.id))
       .filter((p) => isPlatformEnabled(read, p.id as PlatformId))
       .map((p) => {
@@ -189,7 +189,9 @@ export function syncRoutes(db: Db): Router {
     // 已停用的平台整体跳过（它的账号不会被同步）：与单平台同步一致，不在一键同步里报成一串失败
     const read = snapshotLookup(readSettingsSnapshot(db));
     const enabledPlatforms = new Set<string>(
-      PLATFORMS.filter((p) => isPlatformEnabled(read, p.id as PlatformId)).map((p) => p.id),
+      listPlatformDescriptors()
+        .filter((p) => isPlatformEnabled(read, p.id as PlatformId))
+        .map((p) => p.id),
     );
     const enabledAccounts = (
       db
@@ -265,7 +267,7 @@ export function syncRoutes(db: Db): Router {
   // 必须注册在 POST /:platform 之前（否则会被当成 platform='auto-continue' 的单段路径处理）。
   r.post('/auto-continue/cancel', (req, res) => {
     const { platform } = req.body ?? {};
-    if (!PLATFORMS.some((p) => p.id === platform)) {
+    if (!hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${String(platform)}` });
     }
     res.json({ ok: true, cancelled: cancelAutoContinue(platform as PlatformId) });
@@ -280,7 +282,7 @@ export function syncRoutes(db: Db): Router {
   r.post('/:platform', asyncHandler(async (req, res) => {
     const { platform } = req.params;
     const { handle, days, retry } = req.body ?? {};
-    if (!PLATFORMS.some((p) => p.id === platform)) {
+    if (!hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${platform}` });
     }
     if (handle !== undefined && (typeof handle !== 'string' || handle.trim() === '')) {

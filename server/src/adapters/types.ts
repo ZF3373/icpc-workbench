@@ -205,4 +205,12 @@ export interface PlatformAdapter {
     csrf?: string;
     ua?: string;
   }): Promise<{ ok: boolean; handle?: string; nickname?: string; message: string }>;
+
+  /**
+   * 入库前对本次拉到的新增行做增强（可选，同步层在 fetchUserSubmissions 之后调用）。
+   *
+   * 典型用途是转发站去重：VJudge 转发的记录要逐条问原站提交号，才能与原 OJ 自己那次提交
+   * 认成同一条（见 vjudge.ts 的 enrichVjudgeRemoteIds）。失败不应让同步失败。
+   */
+  enrichSubmissions?(rows: NormalizedSubmission[]): Promise<void>;
 }

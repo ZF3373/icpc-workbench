@@ -1,0 +1,29 @@
+{
+  "id": "icpc-oj-qoj",
+  "name": "QOJ",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "QOJ 提交同步（需配置 Cookie 与浏览器 UA，提交页经桌面壳内嵌 WebView 同源抓取）、ICPC/CCPC 榜单难度回填与参赛归因",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "qoj",
+      "name": "QOJ",
+      "nameEn": "QOJ",
+      "hasOfficialApi": false,
+      "homepage": "https://qoj.ac",
+      "sync": "cookie",
+      "hasBank": false,
+      "difficultyScale": "none",
+      "syncSources": ["none"],
+      "hasParticipation": true
+    },
+    "color": "#b18cff",
+    "hosts": {
+      "qoj.ac": 2500
+    },
+    "autoContinueDelayMs": 180000
+  }
+}

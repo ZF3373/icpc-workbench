@@ -299,7 +299,7 @@ test('POST /api/problems/bank: platform=qoj → 400 并说明原因（不落到�
     assert.equal(res.status, 400);
     const body = (await res.json()) as { error: string };
     assert.match(body.error, /qoj/);
-    assert.match(body.error, /难度|Cloudflare|公开/); // 短原因：无公开题库页 / 平台无难度字段
+    assert.match(body.error, /难度|Cloudflare|公开|不支持/); // 短原因：无公开题库页 / 平台无难度字段
     assert.equal(upstreamCalls, 0);
   });
   db.close();

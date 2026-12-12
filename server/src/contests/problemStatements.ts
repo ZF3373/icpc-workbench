@@ -4,6 +4,7 @@ import { executeFetchUrl, htmlToText, validatePublicFetchUrl } from '../ai/fetch
 import { hasSearchChannel, type SearchConfig } from '../ai/search.ts';
 import { throttledFetch } from '../net/hostThrottle.ts';
 import type { ContestReviewData } from './participated.ts';
+import { getPlatform } from '../platform/index.ts';
 
 /**
  * 平台题面提取与共享持久缓存。新入口使用 problems/statements.ts：
@@ -88,6 +89,12 @@ export type StatementSupport = 'ok' | 'gated' | 'blocked' | 'unsupported';
  * - 其余（jisuanke/qoj/daimayuan/leetcode）❌ 无公开可抓来源（QOJ 403 challenge；计蒜客为 SPA）。
  */
 export function statementSupport(platform: PlatformId): StatementSupport {
+  // 平台注册表优先：外置插件可以在清单里声明自己能不能抓题面（没有声明 = 不支持）。
+  // 内置平台的 statement 能力由 platform/builtin.ts 注册，取值与下面这张内置表一致。
+  const entry = getPlatform(platform);
+  if (entry?.origin.kind === 'plugin') {
+    return entry.caps.statement?.support ?? 'unsupported';
+  }
   switch (platform) {
     case 'atcoder':
     case 'luogu':
@@ -103,6 +110,9 @@ export function statementSupport(platform: PlatformId): StatementSupport {
 
 /** 不可抓题面的原因（写进复盘上下文，让 AI 知道该请用户粘贴而不是凭题名硬讲） */
 export function statementUnavailableReason(platform: PlatformId): string {
+  // 插件平台可自带原因文案（写进复盘上下文，让 AI 知道该请用户粘贴）
+  const pluginReason = getPlatform(platform)?.caps.statement?.unavailableReason;
+  if (pluginReason !== undefined && pluginReason !== '') return pluginReason;
   switch (statementSupport(platform)) {
     case 'ok':
       return '';
@@ -259,6 +269,9 @@ function findProblem(node: unknown, depth = 0): Record<string, unknown> | null {
 
 /** 按平台派发题面提取 */
 function extractStatement(html: string, platform: PlatformId): string {
+  // 插件自己解析题面（它最清楚自己站点的 DOM）；没给 extract 就用通用 HTML→文本
+  const pluginExtract = getPlatform(platform)?.caps.statement?.extract;
+  if (pluginExtract) return pluginExtract(html);
   switch (platform) {
     case 'codeforces':
       return extractCfStatement(html);

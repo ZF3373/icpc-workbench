@@ -10,7 +10,7 @@ import type { ColumnsType } from 'antd/es/table'
 import { ClearOutlined, CheckOutlined, ReadOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import type { PlatformId } from '../../../shared/src/index.ts'
-import { useVisiblePlatforms } from '../platformCatalog'
+import { platformOptionLabel, useVisiblePlatforms } from '../platformCatalog'
 import { del, get, post } from '../api'
 import PlatformTag from './PlatformTag'
 import IntentPopover from './IntentPopover'
@@ -553,7 +553,7 @@ export default function HistoryPanel() {
           style={{ width: 120 }}
           value={platform}
           onChange={setPlatform}
-          options={filterPlatforms.map((p) => ({ value: p.id, label: p.name }))}
+          options={filterPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))}
         />
         {/* 按比赛 + 阶段筛选（issue #70）：赛事中心「查看提交」跳过来时自动带上 contestKey。
             赛时口径含虚拟赛（平台自报的 context 优先于时间窗），阶段选择因此只在选定比赛时出现 */}

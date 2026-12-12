@@ -32,7 +32,6 @@ const STARTUP_CALLS = [
   'applyPendingRestore(',
   'seedBuiltinBank(',
   'migratePlatformCookieToAccounts(',
-  'initAdapters(',
   'configureSyncScheduler(',
   'setRequestIntervalScale(',
   'initKnowledgeStore(',
@@ -47,6 +46,29 @@ test('sea.ts runs the same startup side effects as index.ts', () => {
   for (const call of STARTUP_CALLS) {
     assert.ok(indexSrc.includes(call), `index.ts 未调用 ${call}（清单过期，请同步维护）`);
     assert.ok(seaSrc.includes(call), `sea.ts 未调用 ${call}——打包版/Docker 会静默失效`);
+  }
+});
+
+/**
+ * 平台行播种（`seedRuntimePlatforms`）必须**晚于插件加载**。
+ *
+ * 主程序不再内置任何 OJ，platforms 表里的行全部来自插件；先播种后加载等于什么都没登记，
+ * 随后同步写 submissions 会撞外键。两个入口把插件加载放在不同相位（index 在同步启动序列里
+ * `await loadAllPlugins`，sea 在监听前的 `loadPluginsBeforeServe` 里异步加载），所以这里
+ * 分别校验「调用过」+「在本文件的插件加载之后」，不并入上一条的跨文件顺序清单。
+ */
+test('平台行播种与随应用插件都在插件加载之前（两个入口都要有）', () => {
+  for (const file of ['index.ts', 'sea.ts']) {
+    const src = fs.readFileSync(path.join(srcDir, file), 'utf8');
+    const loadAt = src.indexOf('loadAllPlugins(');
+    const seedAt = src.indexOf('seedRuntimePlatforms(');
+    const bundledAt = src.indexOf('seedBundledPlugins(');
+    assert.ok(loadAt >= 0, `${file}: 未加载插件（loadAllPlugins）`);
+    assert.ok(seedAt >= 0, `${file}: 未播种平台行（seedRuntimePlatforms）——同步写库会撞外键`);
+    assert.ok(seedAt > loadAt, `${file}: seedRuntimePlatforms 必须晚于 loadAllPlugins`);
+    // 随应用附带的官方插件必须先装上再加载：升级上来的用户正是在这一步拿到全部 OJ 平台
+    assert.ok(bundledAt >= 0, `${file}: 未安装随应用插件（seedBundledPlugins）——升级后平台会凭空消失`);
+    assert.ok(bundledAt < loadAt, `${file}: seedBundledPlugins 必须早于 loadAllPlugins`);
   }
 });
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MENU, MENU_GROUPS, MENU_FIXED_TOP, MENU_FIXED_BOTTOM } from '../src/menuConfig'
+import { MENU, MENU_GROUPS, MENU_FIXED_TOP, MENU_FIXED_BOTTOM, menuLabel } from '../src/menuConfig'
 
 test('menu: 每个菜单项要么在分组里、要么是固定项（不会从导航里消失）', () => {
   // SiderMenu 只渲染 MENU_FIXED_TOP + MENU_GROUPS + MENU_FIXED_BOTTOM 三处；
@@ -27,4 +27,13 @@ test('menu: 日历打卡固定在数据概览正下方（每日练习入口置�
   // 赛事组不再包含打卡入口
   const contest = MENU_GROUPS.find((g) => g.key === 'contest')!
   assert.ok(!contest.items.includes('/calendar'))
+})
+
+test('menu: 插件独立成组「扩展」，不挂在设置里', () => {
+  // 插件决定「软件有哪些能力」，不属于任何训练流程，也不该混在设置页
+  const ext = MENU_GROUPS.find((g) => g.key === 'extensions')
+  assert.ok(ext, '缺少「扩展」分组')
+  assert.deepEqual(ext.items, ['/plugins'])
+  assert.ok(!MENU_FIXED_BOTTOM.includes('/plugins'), '插件入口不应与设置/关于并列为固定项')
+  assert.equal(menuLabel('/plugins'), '插件')
 })

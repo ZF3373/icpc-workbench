@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDashojAdapter, objectIdToTimestamp, isLoginRedirect, parseDashojJson, submissionTimeIso } from '../src/adapters/dashoj.ts';
-import { getAdapter, initAdapters } from '../src/adapters/index.ts';
+import { getAdapter } from '../src/adapters/index.ts';
+import { registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 
 /**
  * DashOJ 适配器测试（Hydro JSON 模式，与代码源同结构）。
@@ -204,7 +205,7 @@ test('dashoj: empty rdocs = 0 records (valid), sends Accept json header', async 
 // ---------- 注册 / problemUrl ----------
 
 test('dashoj: registered via initAdapters, problemUrl format', () => {
-  initAdapters();
+  registerFixturePlatforms();
   assert.equal(getAdapter('dashoj')?.platform, 'dashoj');
   const adapter = createDashojAdapter();
   assert.equal(adapter.problemUrl({ problemKey: '1308' }), 'https://dashoj.com/p/1308');

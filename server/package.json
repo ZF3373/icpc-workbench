@@ -13,7 +13,7 @@
     "bundle": "node scripts/build-server-bundle.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
-    "test": "tsx --test test/**/*.test.ts"
+    "test": "tsx --import ./test/setup.ts --test test/**/*.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

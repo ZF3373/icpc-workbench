@@ -8,7 +8,6 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { PlatformId } from '../../shared/src/index.ts';
-import { PLATFORMS } from '../../shared/src/index.ts';
 import { readJson } from './persistence.ts';
 
 export interface AccountScope {
@@ -28,7 +27,16 @@ export interface AccountRow {
 
 const STORAGE_KEY = 'icpc-account-scope-v1';
 
-const VALID_PLATFORMS = new Set<string>(PLATFORMS.map((p) => p.id));
+/**
+ * 平台 id 形态校验：非空、不含键值分隔符 `:`、长度合理。
+ *
+ * 不再核对「是否已知平台」：平台清单由插件提供且异步加载，目录没到之前按清单校验
+ * 会把用户已保存的作用域误判成脏值（表现为每次进页面视角被重置）。未知平台由服务端
+ * 按空结果处理，不会串数据。
+ */
+function isValidPlatformId(id: string): boolean {
+  return id !== '' && !id.includes(':') && id.length <= 64;
+}
 
 /**
  * 把任意输入（localStorage 脏值 / 接口回参）归一为合法作用域。
@@ -37,7 +45,7 @@ const VALID_PLATFORMS = new Set<string>(PLATFORMS.map((p) => p.id));
 export function normalizeScope(raw: unknown): AccountScope {
   if (!raw || typeof raw !== 'object') return {};
   const { platform, account } = raw as { platform?: unknown; account?: unknown };
-  if (typeof platform !== 'string' || !VALID_PLATFORMS.has(platform)) return {};
+  if (typeof platform !== 'string' || !isValidPlatformId(platform)) return {};
   if (typeof account !== 'string' || account === '') return {};
   return { platform: platform as PlatformId, account };
 }
@@ -68,7 +76,7 @@ export function parseAccountKey(key: string): AccountScope | null {
   if (at <= 0) return null;
   const platform = key.slice(0, at);
   const account = key.slice(at + 1);
-  if (!VALID_PLATFORMS.has(platform) || account === '') return null;
+  if (!isValidPlatformId(platform) || account === '') return null;
   return { platform: platform as PlatformId, account };
 }
 

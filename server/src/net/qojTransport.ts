@@ -12,7 +12,7 @@ import { createHttp1Fetch } from '../adapters/http1.ts';
 import {
   createHostThrottle,
   DEFAULT_HOST_MIN_INTERVAL_MS,
-  HOST_MIN_INTERVAL_MS,
+  liveHostIntervalTable,
 } from './hostThrottle.ts';
 
 let transport: typeof fetch | null = null;
@@ -20,7 +20,7 @@ let transport: typeof fetch | null = null;
 /** 取共享的 QOJ 传输层（首次调用时创建；间隔表与全局节流一致，受「拉取速度」倍率影响） */
 export function qojTransportFetch(): typeof fetch {
   transport ??= createHostThrottle(createHttp1Fetch({ timeoutMs: 30_000 }), {
-    minIntervalMs: HOST_MIN_INTERVAL_MS,
+    minIntervalMs: liveHostIntervalTable(),
     defaultMinIntervalMs: DEFAULT_HOST_MIN_INTERVAL_MS,
   }).fetch;
   return transport;

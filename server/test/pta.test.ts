@@ -12,9 +12,10 @@ import {
   ptaProblemUrl,
   ptaSubmittedAt,
 } from '../src/adapters/pta.ts';
-import { getAdapter, initAdapters } from '../src/adapters/index.ts';
+import { getAdapter } from '../src/adapters/index.ts';
+import { registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 import { parseProblemListText } from '../src/problems/parseProblemList.ts';
-import { platformMeta } from '../../shared/src/index.ts';
+import { getPlatform } from '../src/platform/index.ts';
 import { SyncError } from '../src/adapters/types.ts';
 
 /**
@@ -695,7 +696,7 @@ test('pta: identify 由登录凭据反查 userId；匿名会话（200 + 空身�
 });
 
 test('pta: 已注册到适配器注册表', () => {
-  initAdapters();
+  registerFixturePlatforms();
   const adapter = getAdapter('pta');
   assert.ok(adapter);
   assert.equal(adapter!.platform, 'pta');
@@ -707,14 +708,14 @@ test('pta: 已注册到适配器注册表', () => {
 });
 
 test('pta: 平台元数据的 identify 标记与适配器能力一致（防止前端渲染出必然失败的按钮）', () => {
-  initAdapters();
+  registerFixturePlatforms();
   const adapter = getAdapter('pta');
   assert.equal(typeof adapter!.identify, 'function', '适配器实现了 identify');
   // shared 的 PlatformMeta.identify 决定设置页是否渲染「识别账号」按钮：
   // 两边漂移的后果是「按钮在但必然失败」或「有这能力却没有入口」
-  assert.equal(platformMeta('pta').identify, true);
+  assert.equal(getPlatform('pta')?.meta.identify, true);
   // 未声明该能力的平台不该被误标
-  assert.notEqual(platformMeta('codeforces').identify, true);
+  assert.notEqual(getPlatform('codeforces')?.meta.identify, true);
 });
 
 test('pta: 题集被页预算挡住时回写续拉游标，下次从该题集续拉', async () => {

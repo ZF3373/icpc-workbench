@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { hasPlatform } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
 import { computeOverall } from '../analysis/stats.ts';
 import { computeTrend } from '../analysis/trend.ts';
@@ -101,7 +101,7 @@ export function statsRoutes(db: Db): Router {
 function parseScope(query: Record<string, unknown>, res: import('express').Response): Scope | undefined {
   const platform = str(query.platform);
   const account = str(query.account);
-  if (platform && !PLATFORMS.some((p) => p.id === platform)) {
+  if (platform && !hasPlatform(platform)) {
     res.status(400).json({ error: `platform 非法: ${platform}` });
     return undefined;
   }

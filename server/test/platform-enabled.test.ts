@@ -2,18 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
-import {
-  AUTO_CONTINUE_DELAY_MS,
-  PLATFORMS,
-  PLATFORM_COLOR,
-  PLATFORM_DEFS,
-  type PlatformId,
-} from '../../shared/src/index.ts';
 import { createDb } from '../src/db/index.ts';
 import { DEFAULT_USER_ID } from '../src/constants.ts';
-import { initAdapters, listAdapters } from '../src/adapters/index.ts';
-import { HOST_MIN_INTERVAL_MS } from '../src/net/hostThrottle.ts';
-import { CALENDAR_SOURCE_PLATFORMS } from '../src/contests/index.ts';
+import { listAdapters } from '../src/adapters/index.ts';
+import { liveHostIntervalTable } from '../src/net/hostThrottle.ts';
+import { calendarSourcePlatforms } from '../src/contests/index.ts';
+import { hasPlatform, listPlatforms } from '../src/platform/registry.ts';
 import { PARTICIPATED_PLATFORMS } from '../src/contests/participated.ts';
 import { enabledPlatformIds, isPlatformEnabled, snapshotLookup, readSettingsSnapshot } from '../src/db/settings.ts';
 import { settingsRoutes } from '../src/routes/settings.ts';
@@ -21,21 +15,24 @@ import { problemsRoutes } from '../src/routes/problems.ts';
 import { contestsRoutes } from '../src/routes/contests.ts';
 import { listenForTest } from './test-listen.ts';
 import { DEFAULT_CONFIG } from '../src/config.ts';
+import { FIXTURE_PLATFORM_DEFS } from './helpers/fixturePlatformDefs.ts';
+import { FIXTURE_PLUGIN_ID, registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 
 /**
- * 平台定义单一来源（插件化第一步）+ 平台按需启用（第二步）的回归。
+ * 平台按需启用 + 「平台清单来自插件」的回归。
  *
- * 平台的元信息、颜色、站点限速、续拉间隔原先散在 shared/index.ts、client/uiPlatform.ts、
- * server 的 hostThrottle.ts 与 syncScheduler.ts 四处各记一份。现在只写在
- * shared/src/platforms/*.ts，其余由它推导 —— 这里钉住「推导结果与各处登记的清单一致」，
- * 新增平台时漏登记任何一处都会在这里报错。
+ * 主程序不再内置任何 OJ：平台条目、元信息、颜色、站点限速、续拉间隔全部由插件提供。
+ * 这里用测试夹具（等价于「官方插件全部装好」）钉住：
+ * - 夹具平台定义自洽（id 唯一、颜色/限速/续拉间隔齐备）；
+ * - 注册表里的能力与定义一致（日历 / 参赛 / 适配器 / 难度回填）；
+ * - 站点限速经 `registerHostIntervals` 并入**活的**间隔表；
+ * - 启用开关仍然按运行时清单生效。
  */
 
-test('平台定义：id 唯一，且颜色 / 限速 / 续拉间隔都齐备', () => {
-  const ids = PLATFORM_DEFS.map((def) => def.meta.id);
+test('夹具平台定义：id 唯一，且颜色 / 限速 / 续拉间隔都齐备', () => {
+  const ids = FIXTURE_PLATFORM_DEFS.map((def) => def.meta.id);
   assert.equal(new Set(ids).size, ids.length, '平台 id 不得重复');
-  assert.deepEqual(PLATFORMS.map((p) => p.id), ids, 'PLATFORMS 顺序即定义顺序');
-  for (const def of PLATFORM_DEFS) {
+  for (const def of FIXTURE_PLATFORM_DEFS) {
     const id = def.meta.id;
     assert.match(def.color, /^#[0-9a-f]{6}$/i, `${id} 的颜色应为 #rrggbb`);
     assert.ok(Object.keys(def.hosts).length > 0, `${id} 至少登记一个站点域名`);
@@ -43,33 +40,60 @@ test('平台定义：id 唯一，且颜色 / 限速 / 续拉间隔都齐备', ()
   }
 });
 
-test('颜色表、续拉间隔、站点限速由平台定义推导，键与值都一一对应', () => {
-  for (const def of PLATFORM_DEFS) {
-    const id = def.meta.id as PlatformId;
-    assert.equal(PLATFORM_COLOR[id], def.color, `${id} 的颜色`);
-    assert.equal(AUTO_CONTINUE_DELAY_MS[id], def.autoContinueDelayMs, `${id} 的续拉间隔`);
+test('站点限速由平台条目登记进活表，键与值都一一对应', () => {
+  registerFixturePlatforms();
+  const live = liveHostIntervalTable();
+  for (const def of FIXTURE_PLATFORM_DEFS) {
+    const id = def.meta.id;
     for (const [host, ms] of Object.entries(def.hosts)) {
-      assert.equal(HOST_MIN_INTERVAL_MS[host], ms, `${id} 的站点 ${host} 的最小请求间隔`);
+      assert.equal(live[host], ms, `${id} 的站点 ${host} 的最小请求间隔`);
     }
   }
-  assert.deepEqual(Object.keys(PLATFORM_COLOR).sort(), PLATFORMS.map((p) => p.id).sort());
 });
 
 test('赛事日历源、参赛记录支持的平台与平台定义的能力开关一致', () => {
-  const withCalendar = new Set(PLATFORMS.filter((p) => p.hasCalendar).map((p) => p.id));
-  assert.deepEqual([...CALENDAR_SOURCE_PLATFORMS].sort(), [...withCalendar].sort());
-  const withParticipation = new Set(PLATFORMS.filter((p) => p.hasParticipation).map((p) => p.id));
+  registerFixturePlatforms();
+  // 赛事日历源直接来自平台注册表的能力（不再有独立写死的 SOURCES 表）
+  const withCalendar = new Set(FIXTURE_PLATFORM_DEFS.filter((p) => p.meta.hasCalendar).map((p) => p.meta.id));
+  assert.deepEqual([...calendarSourcePlatforms()].sort(), [...withCalendar].sort());
+  const withParticipation = new Set(FIXTURE_PLATFORM_DEFS.filter((p) => p.meta.hasParticipation).map((p) => p.meta.id));
   assert.deepEqual([...PARTICIPATED_PLATFORMS].sort(), [...withParticipation].sort());
 });
 
+test('平台注册表：夹具 12 个平台全部注册，且都带适配器', () => {
+  registerFixturePlatforms();
+  for (const def of FIXTURE_PLATFORM_DEFS) {
+    assert.ok(hasPlatform(def.meta.id), `${def.meta.id} 未注册到平台注册表`);
+  }
+  // 只断言夹具条目：同一进程里别的用例可能已装入其它插件（插件条目由插件测试自己覆盖）
+  const fixtureEntries = listPlatforms().filter((e) => e.origin.pluginId === FIXTURE_PLUGIN_ID);
+  for (const entry of fixtureEntries) {
+    assert.ok(entry.caps.adapter, `${entry.id} 缺少适配器能力`);
+  }
+  assert.equal(
+    fixtureEntries.length,
+    FIXTURE_PLATFORM_DEFS.length,
+    '夹具平台条目数与平台定义数必须一致',
+  );
+  // 难度回填能力：除 VJudge / PTA（官方插件也不提供）外都要有
+  for (const entry of fixtureEntries) {
+    if (entry.id === 'vjudge' || entry.id === 'pta') {
+      assert.equal(entry.caps.metaFetcher, undefined, `${entry.id} 不应声明难度回填能力`);
+    } else {
+      assert.ok(entry.caps.metaFetcher, `${entry.id} 缺少难度回填能力`);
+    }
+  }
+});
+
 test('每个平台都有已注册的适配器，适配器也都对应清单里的平台', () => {
-  initAdapters();
+  registerFixturePlatforms();
   const registered = new Set(listAdapters().map((adapter) => adapter.platform));
-  for (const p of PLATFORMS) {
-    assert.ok(registered.has(p.id as PlatformId), `${p.id} 没有注册适配器`);
+  for (const def of FIXTURE_PLATFORM_DEFS) {
+    assert.ok(registered.has(def.meta.id), `${def.meta.id} 没有注册适配器`);
   }
   for (const platform of registered) {
-    assert.ok(PLATFORMS.some((p) => p.id === platform), `适配器 ${platform} 不在平台清单里`);
+    // 适配器必须都有对应的已注册平台（含其它插件平台，它们同样走这条注册路径）
+    assert.ok(hasPlatform(platform), `适配器 ${platform} 没有对应的平台条目`);
   }
 });
 
@@ -77,7 +101,10 @@ test('每个平台都有已注册的适配器，适配器也都对应清单里�
 test('平台启用状态：未配置时全部启用，设为 false 才停用', () => {
   const db = createDb(':memory:');
   try {
-    assert.equal(enabledPlatformIds(db).length, PLATFORMS.length);
+    // 启用清单来自运行时注册表（测试里是夹具平台 + 本进程内可能已装入的其它插件平台）
+    const runtimeCount = listPlatforms().length;
+    assert.ok(runtimeCount >= FIXTURE_PLATFORM_DEFS.length);
+    assert.equal(enabledPlatformIds(db).length, runtimeCount);
     const upsert = db.prepare(
       'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     );
@@ -88,7 +115,7 @@ test('平台启用状态：未配置时全部启用，设为 false 才停用', (
     assert.equal(isPlatformEnabled(read, 'vjudge'), true);
     assert.equal(isPlatformEnabled(read, 'codeforces'), true, '未配置的平台默认启用');
     assert.ok(!enabledPlatformIds(db).includes('qoj'));
-    assert.equal(enabledPlatformIds(db).length, PLATFORMS.length - 1);
+    assert.equal(enabledPlatformIds(db).length, runtimeCount - 1);
   } finally {
     db.close();
   }
@@ -137,7 +164,7 @@ test('GET /api/settings/platforms：默认全部启用；有提交记录的平�
     const body = (await (await fetch(`${base}/api/settings/platforms`)).json()) as {
       platforms: Array<{ id: string; enabled: boolean; hasData: boolean }>;
     };
-    assert.equal(body.platforms.length, PLATFORMS.length);
+    assert.equal(body.platforms.length, listPlatforms().length);
     assert.ok(body.platforms.every((p) => p.enabled), '未配置过开关时全部启用');
     assert.equal(body.platforms.find((p) => p.id === 'luogu')?.hasData, true);
     assert.equal(body.platforms.find((p) => p.id === 'atcoder')?.hasData, false);

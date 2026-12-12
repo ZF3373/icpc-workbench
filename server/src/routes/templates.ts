@@ -18,7 +18,8 @@ import {
 import { upsertBankProblems } from '../import/bankService.ts';
 import { syncPlatform } from '../adapters/sync.ts';
 import type { PlatformId, SyncResult } from '../../../shared/src/index.ts';
-import { platformMeta, templateTierBadge } from '../../../shared/src/index.ts';
+import { templateTierBadge } from '../../../shared/src/index.ts';
+import { getPlatform } from '../platform/index.ts';
 import { readingRefsOf } from '../../../shared/src/readingRefs.ts';
 import { compileTypstToPdf, renderTemplatesTypst } from '../templates/typst.ts';
 
@@ -895,7 +896,7 @@ export function templatesRoutes(db: Db, options: TemplatesRouteOptions = {}): Ro
           handle: null,
           imported: 0,
           skipped: 0,
-          errors: [`未绑定 ${platformMeta(platform).name} 账号，请到「设置」绑定账号后重试`],
+          errors: [`未绑定 ${getPlatform(platform)?.meta.name ?? platform} 账号，请到「设置」绑定账号后重试`],
         });
         continue;
       }

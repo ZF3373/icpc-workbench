@@ -124,7 +124,10 @@ export function toReviewItem(
 function withScheduler(db: Db, rows: RawReviewRow[]): ReviewItem[] {
   const settings = readReviewScheduler(db);
   const params = settings.scheduler === 'fsrs' ? fsrsParamsOf(settings) : null;
-  return rows.map((row) => toReviewItem(row, settings.scheduler, params));
+  // 插件算法 id 不下发给列表（前端只认 ladder / fsrs）：间隔按「非 FSRS」口径展示，
+  // 实际排期仍由 plugins/runtime 注册的算法在反馈时计算。
+  const schedulerForList = settings.scheduler === 'fsrs' ? 'fsrs' : 'ladder';
+  return rows.map((row) => toReviewItem(row, schedulerForList, params));
 }
 
 /** 全队列（复习库页「全部队列」用），可按是否只看到期过滤 */

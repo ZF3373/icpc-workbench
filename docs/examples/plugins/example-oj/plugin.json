@@ -1,0 +1,30 @@
+{
+  "id": "example-oj",
+  "name": "Example OJ 示例插件",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "示例",
+  "description": "演示外置 OJ 插件的最小形态：一个平台、一个提交适配器、一份凭据字段。",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "exampleoj",
+      "name": "Example OJ",
+      "nameEn": "Example OJ",
+      "hasOfficialApi": false,
+      "homepage": "https://example-oj.test",
+      "sync": "cookie",
+      "hasBank": false,
+      "difficultyScale": "cf-rating",
+      "syncSources": ["practice"],
+      "hasCalendar": false,
+      "hasParticipation": false
+    },
+    "color": "#ff8800",
+    "hosts": {
+      "example-oj.test": 2000
+    },
+    "autoContinueDelayMs": 60000
+  }
+}

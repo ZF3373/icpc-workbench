@@ -13,8 +13,7 @@ import { api } from '../api'
 import { useDebounced } from '../useDebounced'
 import { fmtDateTime } from '../formatTime.ts'
 import { platformName } from '../ui'
-import { useVisiblePlatforms } from '../platformCatalog'
-import { CALENDAR_PLATFORMS } from './contestsView'
+import { platformOptionLabel, useVisiblePlatforms } from '../platformCatalog'
 import {
   contestViewParams, endedAgo, filterParticipated, followedToContestInfo, fmtTimeHm,
   groupContestsByDay, readContestView, upsolveProgress, visibleFollows,
@@ -261,10 +260,10 @@ export default function Contests() {
   const ready = tab === 'participated' ? participated !== null : tab === 'followed' ? follows !== null : data !== null
   const failures = tab === 'participated' ? participated?.sourceFailures ?? {} : tab === 'followed' ? {} : data?.failures ?? {}
   const categories = data?.categories ?? [...new Set(items.map(c => c.category))]
-  const calendarPlatforms: PlatformId[] = tab === 'participated' ? [...CALENDAR_PLATFORMS, 'qoj'] : CALENDAR_PLATFORMS
-  const platformOptions = calendarPlatforms
-    .filter((id) => id === 'qoj' || entryPlatformIds.has(id))
-    .map((id) => ({ value: id, label: platformName(id) }))
+  // 平台下拉：只看当前可见平台的**运行时**清单（主程序不再内置任何 OJ）。
+  const platformOptions = entryPlatforms
+    .filter((p) => entryPlatformIds.has(p.id as PlatformId))
+    .map((p) => ({ value: p.id as PlatformId, label: platformOptionLabel({ id: p.id, name: platformName(p.id) }) }))
   const reload = () => void load(requestKey, true)
   /** 关注页签的卡片：客户端按关键词 / 平台筛选（关注列表通常很短，不必走服务端分页） */
   const followedSet = new Set(follows?.map(f => f.contestKey) ?? [])

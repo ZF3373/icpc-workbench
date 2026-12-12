@@ -1,12 +1,7 @@
 import { Router } from 'express';
 import type { PlatformId } from '../../../shared/src/index.ts';
 import {
-  PLATFORMS,
-  COOKIE_FIELDS,
-  CREDENTIAL_UA_FIELDS,
-  cookieFieldsOf,
   cookieFieldValue,
-  cookieOnlyFieldsOf,
   AI_PROVIDER_MODELS_MAX,
   guessModelCaps,
   mergeCookieFields,
@@ -44,6 +39,14 @@ import {
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { getAdapter } from '../adapters/registry.ts';
+import {
+  credentialFieldsOf,
+  isKnownPlatform,
+  listPlatformDescriptors,
+  userAgentFieldOf,
+} from '../platform/index.ts';
+import { listPluginAiProviders, listReviewSchedulers } from '../plugins/runtime.ts';
+import { listInstalledPlugins } from '../plugins/store.ts';
 import { numericUid } from '../adapters/remoteRecords.ts';
 import { vjudgeHandle } from '../adapters/vjudge.ts';
 
@@ -51,7 +54,7 @@ function normalizedAccount(platform: PlatformId, value: string): string {
   return platform === 'nowcoder' ? numericUid(value, platform) : platform === 'vjudge' ? vjudgeHandle(value) : value.trim();
 }
 import { createBackup } from '../backup.ts';
-import { effectiveCredentials, readAccountCreds, removeAccountCreds, writeAccountCreds } from '../adapters/accountCreds.ts';
+import { effectiveCredentials, markPlatformCookieMigrated, readAccountCreds, removeAccountCreds, writeAccountCreds } from '../adapters/accountCreds.ts';
 import {
   DEFAULT_SYNC_MAX_SUBMISSIONS,
   MIN_SYNC_MAX_SUBMISSIONS,
@@ -62,6 +65,7 @@ import {
   DEFAULT_HOST_MIN_INTERVAL_MS,
   DEFAULT_REQUEST_INTERVAL_SCALE,
   HOST_MIN_INTERVAL_MS,
+  liveHostIntervalTable,
   MAX_REQUEST_INTERVAL_SCALE,
   MIN_REQUEST_INTERVAL_SCALE,
   hostOf,
@@ -69,6 +73,11 @@ import {
   setRequestIntervalScale,
 } from '../net/hostThrottle.ts';
 import { chatUrl } from '../ai/provider.ts';
+
+/** 该平台参与 Cookie 头的字段（排除 configOnly 项；字段表由插件声明，经注册表读取） */
+function cookieOnlyFields(platform: string) {
+  return credentialFieldsOf(platform).filter((f) => !f.configOnly);
+}
 import { codexProviderTest } from '../ai/codexProvider.ts';
 import {
   clearChatgptCredential,
@@ -188,9 +197,9 @@ export function readSyncSettings(db: Db, read?: SettingLookup): {
     // 各平台 1× 基准间隔（毫秒）：前端据此实时换算「当前倍率下每次请求间隔 = 基准 × 倍率」，
     // 拖动滑块即可看到每个平台的秒数，无需往返服务端。域名取自平台 homepage（与节流表键一致）。
     requestIntervalBase: Object.fromEntries(
-      PLATFORMS.map((p) => [
+      listPlatformDescriptors().map((p) => [
         p.id,
-        intervalForHost(hostOf(p.homepage), HOST_MIN_INTERVAL_MS, DEFAULT_HOST_MIN_INTERVAL_MS),
+        intervalForHost(hostOf(p.homepage), liveHostIntervalTable(), DEFAULT_HOST_MIN_INTERVAL_MS),
       ]),
     ),
   };
@@ -253,26 +262,27 @@ export function settingsRoutes(
       .all(DEFAULT_USER_ID);
     const adapterEnabled: Record<string, boolean> = {};
     const cookies: Record<string, { configured: boolean; masked?: string; hasUa?: boolean }> = {};
-    for (const p of PLATFORMS) {
+    for (const p of listPlatformDescriptors()) {
       adapterEnabled[p.id] = isPlatformEnabled(read, p.id as PlatformId);
       const c = read(`cookie.${p.id}`);
       const csrf = read(`csrf.${p.id}`);
       // 「浏览器 UA」类配置项（QOJ）：即使只有 UA 也要让前端知道已配置，否则表单会误判为未配置
-      const hasUa = CREDENTIAL_UA_FIELDS[p.id] ? Boolean(read(`ua.${p.id}`)) : false;
+      const uaField = userAgentFieldOf(p.id);
+      const hasUa = uaField ? Boolean(read(`ua.${p.id}`)) : false;
       if (c || csrf || hasUa) {
         cookies[p.id] = {
           configured: true,
           ...(c ? { masked: maskCookieHeader(c) } : {}),
-          ...(CREDENTIAL_UA_FIELDS[p.id] ? { hasUa } : {}),
+          ...(uaField ? { hasUa } : {}),
         };
       }
     }
     // 账号级凭据（多账号）：每个绑定账号可单独保存 Cookie；只回传逐对打码版（键 = handle），
     // 原文与平台级口径一致不回传前端。仅返回有槽位的账号，缺失即「未单独配置（回退平台级）」。
     const accountCreds: Record<string, Record<string, { configured: boolean; masked: string }>> = {};
-    for (const p of PLATFORMS) {
-      if (!COOKIE_FIELDS[p.id]) continue;
-      for (const [handle, slot] of Object.entries(readAccountCreds(db, p.id, read))) {
+    for (const p of listPlatformDescriptors()) {
+      if (credentialFieldsOf(p.id).length === 0) continue;
+      for (const [handle, slot] of Object.entries(readAccountCreds(db, p.id as PlatformId, read))) {
         if (!slot.cookie) continue;
         (accountCreds[p.id] ??= {})[handle] = { configured: true, masked: maskCookieHeader(slot.cookie) };
       }
@@ -281,7 +291,10 @@ export function settingsRoutes(
       ai,
       accounts,
       adapterEnabled,
-      platforms: PLATFORMS,
+      // 平台元信息来自**运行时清单**（插件带来的平台）；主程序不再内置任何 OJ。
+      // credentialFields：账号凭据字段由插件声明，必须由服务端下发，
+      // 否则设置页对该平台渲染不出任何输入框。
+      platforms: listPlatformDescriptors().map((p) => ({ ...p, credentialFields: credentialFieldsOf(p.id) })),
       cookies,
       accountCreds,
       reminder: readReminder(db, read),
@@ -431,7 +444,7 @@ export function settingsRoutes(
       if (typeof cookieFields !== 'object' || cookieFields === null || Array.isArray(cookieFields)) {
         return res.status(400).json({ error: 'cookieFields 需为对象 { 字段key: 新值 }' });
       }
-      const defs = cookieFieldsOf(platform);
+      const defs = credentialFieldsOf(platform);
       if (defs.length === 0) {
         return res.status(400).json({ error: `${platform} 未定义字段化 Cookie 表单，请改用 cookie 整条提交` });
       }
@@ -453,23 +466,34 @@ export function settingsRoutes(
       if (rawHandle) {
         const slots = readAccountCreds(db, platform);
         const stored = slots[rawHandle]?.cookie ?? '';
-        const merged = mergeCookieFields(stored, cookieOnlyFieldsOf(platform), patches);
+        const merged = mergeCookieFields(stored, cookieOnlyFields(platform), patches);
         if (merged === '') delete slots[rawHandle];
         else slots[rawHandle] = { cookie: merged };
         writeAccountCreds(db, platform, slots);
         // 影子值镜像：题库爬取 / 洛谷·计蒜客赛事参与 / QOJ 榜单等非账号功能仍读
-        // cookie.<platform>，保存任一账号凭据时顺手刷新，让它们始终有「任一有效登录」可用
-        if (merged !== '') upsert.run(`cookie.${platform}`, merged);
+        // cookie.<platform>，保存任一账号凭据时顺手刷新，让它们始终有「任一有效登录」可用。
+        // 同时落「已迁移」台账：这是新代码写的影子值，日后启动迁移不得再把它播种给
+        // 其它还没配 Cookie 的账号（否则 B 重启后会静默继承 A 的登录态）。
+        if (merged !== '') {
+          upsert.run(`cookie.${platform}`, merged);
+          markPlatformCookieMigrated(db, platform);
+        }
       } else {
-        const merged = mergeCookieFields(readCookie(), cookieOnlyFieldsOf(platform), patches);
+        const merged = mergeCookieFields(readCookie(), cookieOnlyFields(platform), patches);
         if (merged === '') remove.run(`cookie.${platform}`);
-        else upsert.run(`cookie.${platform}`, merged);
+        else {
+          upsert.run(`cookie.${platform}`, merged);
+          markPlatformCookieMigrated(db, platform);
+        }
       }
     }
 
     if (typeof cookie === 'string') {
       if (cookie === '') remove.run(`cookie.${platform}`);
-      else upsert.run(`cookie.${platform}`, cookie);
+      else {
+        upsert.run(`cookie.${platform}`, cookie);
+        markPlatformCookieMigrated(db, platform);
+      }
     }
     if (typeof csrf === 'string') {
       if (csrf === '') remove.run(`csrf.${platform}`);
@@ -480,7 +504,7 @@ export function settingsRoutes(
     // 一项就携带 cf_clearance 与 UOJSESSID 等多个名字，只看定义会漏报（表现为界面提示缺项）。
     const saved = rawHandle ? readAccountCreds(db, platform)[rawHandle]?.cookie ?? '' : readCookie();
     const fields = [...saved.matchAll(/(?:^|;)\s*([A-Za-z0-9_.-]+)=/g)].map((m) => m[1]);
-    const uaKey = CREDENTIAL_UA_FIELDS[platform];
+    const uaKey = userAgentFieldOf(platform);
     res.json({
       ok: true,
       fields,
@@ -500,7 +524,7 @@ export function settingsRoutes(
     if (!isPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${String(platform)}` });
     }
-    const def = cookieFieldsOf(platform).find((d) => d.key === fieldKey);
+    const def = credentialFieldsOf(platform).find((d) => d.key === fieldKey);
     if (!def) {
       return res.status(400).json({ error: `未知 Cookie 字段: ${String(fieldKey)}` });
     }
@@ -1190,14 +1214,36 @@ export function settingsRoutes(
         .prepare('SELECT DISTINCT platform FROM submissions WHERE user_id = ?')
         .all(DEFAULT_USER_ID) as Array<{ platform: string }>).map((row) => row.platform),
     );
-    res.json({
-      platforms: PLATFORMS.map((p) => ({
-        id: p.id,
-        name: p.name,
-        enabled: isPlatformEnabled(read, p.id as PlatformId),
-        hasData: withData.has(p.id),
-      })),
-    });
+    // 平台描述整体下发（名称 / 颜色 / 元信息 / 转发字面量 / 是否有适配器）：
+    // 主程序与前端都不再有任何打包常量，平台清单只来自已加载的插件。
+    const rows = listPlatformDescriptors().map((p) => ({
+      ...p,
+      enabled: isPlatformEnabled(read, p.id as PlatformId),
+      hasData: withData.has(p.id),
+      pluginDisabled: false,
+    }));
+    // 插件被停用：平台条目不在注册表里，但它**还在已安装列表**、数据也还在。
+    // 完全从下拉里消失会让人以为「平台没了/数据丢了」，所以按「插件已停用」照实列出：
+    // 前端据此只在浏览类入口保留它（新增类入口不出现），并提示去插件页重新启用。
+    const known = new Set(rows.map((p) => p.id));
+    for (const rec of listInstalledPlugins(db, config.dataDir)) {
+      if (rec.enabled) continue;
+      const spec = rec.manifest?.kind === 'platform' ? rec.manifest.platform : null;
+      if (!spec || known.has(spec.meta.id)) continue;
+      rows.push({
+        ...spec.meta,
+        id: spec.meta.id,
+        color: spec.color,
+        origin: { kind: 'plugin', pluginId: rec.id },
+        hasAdapter: false,
+        // 转发字面量由插件代码声明（清单里没有）：插件停用时读不到，按 null 下发
+        vjudgeOj: null,
+        enabled: false,
+        hasData: withData.has(spec.meta.id),
+        pluginDisabled: true,
+      });
+    }
+    res.json({ platforms: rows });
   });
 
   /** 写入一个平台的启用状态；停用时同时取消它待执行的后台续拉（否则停用后仍在后台打站点） */
@@ -1221,7 +1267,10 @@ export function settingsRoutes(
     const keep = new Set(enabled as PlatformId[]);
     db.exec('BEGIN');
     try {
-      for (const p of PLATFORMS) writePlatformEnabled(p.id as PlatformId, keep.has(p.id));
+      // 以运行时清单为准（含插件平台）：停用状态对插件平台同样生效
+      for (const p of listPlatformDescriptors()) {
+        writePlatformEnabled(p.id as PlatformId, keep.has(p.id as PlatformId));
+      }
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
@@ -1312,7 +1361,8 @@ export function settingsRoutes(
 }
 
 function isPlatform(p: unknown): p is PlatformId {
-  return typeof p === 'string' && PLATFORMS.some((x) => x.id === p);
+  // 运行时注册表（含外置插件平台）：插件装出来的平台在凭据/同步接口上必须同样被接受
+  return isKnownPlatform(p);
 }
 
 // ---------- AI 配置回传视图（GET / 与 POST /ai 共用） ----------
@@ -1374,6 +1424,22 @@ function aiSettingsView(db: Db, config: AppConfig, read?: SettingLookup): { ai: 
       apiKeyFromEnv: Boolean((process.env.AI_API_KEY ?? '').trim()),
       activeProviderId: activeProviderIdOf(db, providers, read),
       providers: providers.map(providerView),
+      // 外置 AI 提供商插件（kind=ai-provider）：设置页据此在「添加提供商」里给出预填模板
+      // （baseURL / 模型列表）。插件只提供模板，密钥仍存在本应用的 providers 里 ——
+      // 插件拿不到用户 Key（见设计文档 §8：接口分开定义，不接管密钥存储）。
+      pluginProviders: listPluginAiProviders().map((p) => ({
+        id: p.id,
+        label: p.label,
+        defaultBaseUrl: p.defaultBaseUrl ?? '',
+        openAiCompatible: p.openAiCompatible,
+        models: p.models ?? [],
+      })),
+      // 可选的复习排期算法（内置两套 + 插件注册的），设置页的下拉据此渲染
+      reviewSchedulers: [
+        { id: 'ladder', label: '固定阶梯' },
+        { id: 'fsrs', label: 'FSRS' },
+        ...listReviewSchedulers().map((s) => ({ id: s.id, label: s.label })),
+      ],
       ...(global.maxTokens !== undefined ? { globalMaxTokens: global.maxTokens } : {}),
       ...(global.contextWindow !== undefined ? { globalContextWindow: global.contextWindow } : {}),
     },

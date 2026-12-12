@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, App as AntdApp, Button, Input, Select, Space } from 'antd'
 import { HistoryOutlined } from '@ant-design/icons'
 import type { PlatformId } from '../../../../shared/src/index.ts'
-import { useVisiblePlatforms } from '../../platformCatalog'
+import { platformOptionLabel, useVisiblePlatforms } from '../../platformCatalog'
 import SyncProgressHint from '../../components/SyncProgressHint'
 import SyncHistoryDrawer from '../../components/SyncHistoryDrawer'
 import { get, post } from '../../api'
@@ -116,7 +116,7 @@ export function SyncTab({ onDone, active = true }: { onDone: () => void; active?
   return (
     <div>
       <Space>
-        <Select style={{ width: 140 }} value={activePlatform} onChange={setPlatform} options={entryPlatforms.map((p) => ({ value: p.id, label: p.name }))} />
+        <Select style={{ width: 140 }} value={activePlatform} onChange={setPlatform} options={entryPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))} />
         <Input placeholder={activePlatform === 'codeforces' ? 'CF handle' : '用户名 / uid'} value={handle} onChange={(e) => setHandle(e.target.value)} style={{ width: 200 }} />
         <Button type="primary" loading={busy} onClick={run}>同步</Button>
       </Space>

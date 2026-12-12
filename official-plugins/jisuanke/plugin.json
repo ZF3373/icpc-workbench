@@ -1,0 +1,30 @@
+{
+  "id": "icpc-oj-jisuanke",
+  "name": "计蒜客",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "计蒜客提交同步（需配置 Cookie，按参加过的比赛逐赛拉取）、题库、难度回填、赛事日历与参赛归因",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "jisuanke",
+      "name": "计蒜客",
+      "nameEn": "Jisuanke",
+      "hasOfficialApi": false,
+      "homepage": "https://www.jisuanke.com",
+      "sync": "cookie",
+      "hasBank": true,
+      "difficultyScale": "jisuanke-level-8",
+      "syncSources": ["contest", "practice"],
+      "hasCalendar": true,
+      "hasParticipation": true
+    },
+    "color": "#7ee0a3",
+    "hosts": {
+      "www.jisuanke.com": 1500
+    },
+    "autoContinueDelayMs": 180000
+  }
+}

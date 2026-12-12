@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { getPlatform, hasPlatform } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { safeTags } from '../analysis/stats.ts';
@@ -167,7 +167,7 @@ function likeParam(q: string): string {
 
 function parseFilters(query: Record<string, unknown>): HistoryFilters {
   const out: HistoryFilters = { result: 'all', phase: 'all' };
-  if (typeof query.platform === 'string' && PLATFORMS.some((p) => p.id === query.platform)) {
+  if (typeof query.platform === 'string' && hasPlatform(query.platform)) {
     out.platform = query.platform as PlatformId;
   }
   if (typeof query.result === 'string' && RESULT_FILTERS.has(query.result)) {
@@ -380,7 +380,7 @@ export function historyRoutes(db: Db): Router {
       ...(scopeNote !== null ? { scopeNote } : {}),
       platforms: platformAgg.map((p) => ({
         platform: p.platform,
-        platformName: PLATFORMS.find((m) => m.id === p.platform)?.name ?? p.platform,
+        platformName: getPlatform(p.platform)?.meta.name ?? p.platform,
         submissions: p.submissions,
         problems: p.problems,
       })),

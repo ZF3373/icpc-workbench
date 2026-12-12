@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { ManualSubmissionRow, PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { hasPlatform } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { insertNormalized } from '../import/importService.ts';
@@ -92,5 +92,5 @@ export function importRoutes(db: Db): Router {
 }
 
 function isPlatform(p: unknown): p is PlatformId {
-  return typeof p === 'string' && PLATFORMS.some((x) => x.id === p);
+  return typeof p === 'string' && hasPlatform(p);
 }

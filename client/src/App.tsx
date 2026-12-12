@@ -11,6 +11,7 @@ const Assistant = lazy(() => import('./pages/Assistant'))
 const Lists = lazy(() => import('./pages/Lists'))
 const CalendarPage = lazy(() => import('./pages/Calendar'))
 const Settings = lazy(() => import('./pages/Settings'))
+const Plugins = lazy(() => import('./pages/Plugins'))
 const About = lazy(() => import('./pages/About'))
 const Today = lazy(() => import('./pages/Today'))
 const Reviews = lazy(() => import('./pages/Reviews'))
@@ -144,6 +145,7 @@ export default function App() {
               <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/reviews" element={<Reviews />} />
               <Route path="/contests" element={<Contests />} />
+              <Route path="/plugins" element={<Plugins />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/about" element={<About />} />
             </Routes>

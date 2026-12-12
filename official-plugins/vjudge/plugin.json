@@ -1,0 +1,28 @@
+{
+  "id": "icpc-oj-vjudge",
+  "name": "VJudge",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "VJudge 提交同步（记录接口经桌面壳内嵌 WebView 同源抓取），并为转发行补原站提交号以与原 OJ 记录去重",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "vjudge",
+      "name": "VJudge",
+      "nameEn": "VJudge",
+      "hasOfficialApi": false,
+      "homepage": "https://vjudge.net",
+      "sync": "auto",
+      "hasBank": false,
+      "difficultyScale": "none",
+      "syncSources": ["practice"]
+    },
+    "color": "#49b9aa",
+    "hosts": {
+      "vjudge.net": 2000
+    },
+    "autoContinueDelayMs": 120000
+  }
+}

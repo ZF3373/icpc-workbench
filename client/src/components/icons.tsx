@@ -147,6 +147,13 @@ export const IconSliders = (p: LinearIconProps) => (
   </Svg>
 )
 
+/** 插件：拼图块（上、右凸出，下、左凹进） */
+export const IconPlugin = (p: LinearIconProps) => (
+  <Svg {...p}>
+    <path d="M4.8 6.4a1.4 1.4 0 0 1 1.4-1.4h3.4v.8a1.9 1.9 0 0 1 3.8 0V5h3.4a1.4 1.4 0 0 1 1.4 1.4v3.4h.8a1.9 1.9 0 0 1 0 3.8h-.8v3.4a1.4 1.4 0 0 1-1.4 1.4h-3.4v-.8a1.9 1.9 0 0 0-3.8 0v.8H6.2a1.4 1.4 0 0 1-1.4-1.4v-3.4h.8a1.9 1.9 0 0 0 0-3.8h-.8Z" />
+  </Svg>
+)
+
 /** 关于：信息圆 */
 export const IconInfo = (p: LinearIconProps) => (
   <Svg {...p}>

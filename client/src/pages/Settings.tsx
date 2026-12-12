@@ -20,8 +20,18 @@ import {
 } from 'antd'
 import { BellOutlined, FileMarkdownOutlined, ImportOutlined, LinkOutlined, PlusOutlined, UserOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import type { PlatformId } from '../../../shared/src/index.ts'
-import { PLATFORMS, cookieFieldsOf } from '../../../shared/src/index.ts'
+import type { CookieFieldDef, PlatformId } from '../../../shared/src/index.ts'
+
+/**
+ * 服务端下发的平台项。
+ *
+ * 主程序与前端都不再内置任何 OJ：平台的名称、颜色、元信息、凭据字段全部由插件提供，
+ * 经 `/api/settings` 的 `platforms[]` 下发。
+ */
+type PlatformWithFields = PlatformMeta & { credentialFields?: CookieFieldDef[] }
+import type { PlatformMeta } from '../../../shared/src/index.ts'
+import { credentialFieldsFor, setPluginCredentialFields } from '../platformCredentialFields'
+import { platformDisplayOf } from '../platformCatalog'
 import BackgroundSettings from '../components/BackgroundSettings'
 import PageHeader from '../components/PageHeader'
 import AiCustomPromptsCard from '../components/AiCustomPromptsCard'
@@ -56,7 +66,7 @@ interface SettingsData {
   ai: SettingsAiData
   accounts: Array<{ platform: PlatformId; handle: string; last_sync_at: string | null; enabled: number }>
   adapterEnabled: Record<string, boolean>
-  platforms: typeof PLATFORMS
+  platforms: PlatformWithFields[]
   cookies: Record<string, { configured: boolean; masked?: string; hasUa?: boolean }>
   /** 账号级凭据（多账号）：platform → handle → 该账号已保存的逐对打码 Cookie 头；
    *  键缺失 = 该账号未单独配置（同步回退平台级）。旧版服务端无此字段。 */
@@ -90,6 +100,16 @@ const NEW_DRAFT_KEY = '__new__'
 // 设置页残留一份旧表（QOJ 仍是 session/clearance/ua 三字段），保存时发出已废弃的
 // `session`，被服务端按共享表校验拒绝（400 未知 Cookie 字段: session），保存按钮失效，
 // 且表单渲染出与说明文字口径矛盾的输入框。守卫见 client/test/credentialsTable.test.ts。
+
+
+/** 设置页左侧分区导航：数组顺序 = 页面自上而下的分组顺序，label 即导航文案 */
+const SETTINGS_SECTIONS = [
+  { id: 'settings-sec-appearance', label: '外观与体验' },
+  { id: 'settings-sec-platforms', label: '平台与账号' },
+  { id: 'settings-sec-ai', label: 'AI 助手' },
+  { id: 'settings-sec-learning', label: '学习与提醒' },
+  { id: 'settings-sec-data', label: '数据与同步' },
+] as const
 
 
 export default function Settings() {
@@ -135,6 +155,50 @@ export default function Settings() {
   const [reminderTime, setReminderTime] = useState<Dayjs>(dayjs('20:00', 'HH:mm'))
   const [contestReminder, setContestReminder] = useState<ContestReminderConfig>({ enabled: false, minutesBefore: 30 })
   const [importOpen, setImportOpen] = useState(false)
+  /** 左侧分区导航的当前高亮项（滚动时按分组标题位置更新） */
+  const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0].id)
+  /** 点导航 → 滚到该分组标题；同时立刻高亮，避免平滑滚动过程中高亮先跳回上一组 */
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setActiveSection(id)
+  }
+  // 滚动高亮：每帧算一次「最后一个越过判定线的分组标题」。判定线取视口顶部往下 120px
+  // （约等于页头高度），标题越过它就算当前分组。用 rAF 节流而不是 IntersectionObserver：
+  // observer 只在「进出」瞬间回调，一次回调里同时进出的两组只能取到其中之一，
+  // 快速滚动或窗口高度变化时高亮会停在上一个分组，看着像点错了。
+  useEffect(() => {
+    if (!data) return
+    const headings = SETTINGS_SECTIONS.map((s) => document.getElementById(s.id)).filter(
+      (el): el is HTMLElement => el !== null,
+    )
+    if (headings.length === 0) return
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const line = 120
+      let current = headings[0].id
+      for (const el of headings) {
+        if (el.getBoundingClientRect().top - line <= 0) current = el.id
+      }
+      // 到底了就直接认最后一组：最后一组的标题永远越不过判定线（下面没内容可滚），
+      // 只按位置算会导致点最后一组后停在高亮上一组，看起来像没反应
+      const atBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
+      if (atBottom) current = headings[headings.length - 1].id
+      setActiveSection(current)
+    }
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(update)
+    }
+    update()
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    return () => {
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+      if (frame !== 0) cancelAnimationFrame(frame)
+    }
+  }, [data])
   const [exportDays, setExportDays] = useState(14)
   const [syncMax, setSyncMax] = useState<number | null>(500)
   /** 后台续拉轮数上限（0 = 关闭；服务端默认 3）；字段可能来自旧版服务端，故可空 */
@@ -183,6 +247,15 @@ export default function Settings() {
     setLoading(true)
     get<SettingsData>('/api/settings')
       .then((d) => {
+        // 插件平台没有打包时的凭据字段常量：把服务端下发的字段表登记进运行时视图，
+        // 之后设置页各处（渲染输入框 / 拼 Cookie / 逐字段保存）对内建与插件平台一视同仁。
+        setPluginCredentialFields(
+          Object.fromEntries(
+            (d.platforms ?? [])
+              .filter((x) => Array.isArray(x.credentialFields) && x.credentialFields.length > 0)
+              .map((x) => [x.id, x.credentialFields as CookieFieldDef[]]),
+          ),
+        )
         setData(d)
         setLoadError(null)
         // ⚠ 这里不再手动 setFieldsValue：AI 配置表单是子组件（AiSettingsCard），
@@ -252,8 +325,8 @@ export default function Settings() {
       const id = await requestShellAuth(action, platform, handle)
       message.info(
         action === 'login'
-          ? `已打开${PLATFORMS.find((x) => x.id === platform)?.name ?? platform}登录窗口：请在窗口里完成登录，凭据会自动保存`
-          : `正在后台刷新 ${PLATFORMS.find((x) => x.id === platform)?.name ?? platform} 助手窗口…`,
+          ? `已打开${platformDisplayOf(platform).name}登录窗口：请在窗口里完成登录，凭据会自动保存`
+          : `正在后台刷新 ${platformDisplayOf(platform).name} 助手窗口…`,
       )
       const st = await waitShellAuthResult(id, action === 'login' ? 10 * 60_000 : 120_000)
       if (!st) {
@@ -305,7 +378,7 @@ export default function Settings() {
       // 新增账号模式：账号名还不知道，凭据也还没保存，只能先用卡片里刚填的值去问。
       // 拼成一条 Cookie 头（按名分框的普通字段）；填了才带上，没填则由服务端读已保存的平台级值。
       const draft = draftKey ? (acctInputs[platform]?.[draftKey] ?? {}) : {}
-      const cookie = cookieFieldsOf(platform)
+      const cookie = credentialFieldsFor(platform)
         .filter((f) => !f.configOnly)
         .map((f) => buildCookieItem(f, draft[f.key] ?? ''))
         .filter(Boolean)
@@ -337,7 +410,7 @@ export default function Settings() {
     if (!data) return
     for (const p of data.platforms) {
       // 可选凭据平台（atcoder：不配 Cookie 普通同步照常，配置后启用直连补充）也要自动检测
-      if (cookieFieldsOf(p.id).length === 0) continue
+      if (credentialFieldsFor(p.id).length === 0) continue
       for (const a of data.accounts.filter((x) => x.platform === p.id)) {
         if (acctCheck[p.id]?.[a.handle] !== undefined) continue
         if (!data.accountCreds?.[p.id]?.[a.handle]) continue
@@ -608,7 +681,7 @@ export default function Settings() {
       return
     }
     const draftKey = original ?? NEW_DRAFT_KEY
-    const name = PLATFORMS.find((p) => p.id === platform)?.name ?? platform
+    const name = platformDisplayOf(platform).name
     try {
       if (original) {
         await commitAcctCreds(platform, original, draftKey)
@@ -633,7 +706,7 @@ export default function Settings() {
    *  configOnly（QOJ 浏览器 UA）随卡片保存写平台级共享值；普通字段写账号槽位。
    *  全部字段显式清空保存 = 删除该账号的凭据槽位（回到未配置状态），不动提交记录 */
   const commitAcctCreds = async (platform: PlatformId, handle: string, draftKey: string) => {
-    const defs = cookieFieldsOf(platform)
+    const defs = credentialFieldsFor(platform)
     const dirty = acctDirty[platform]?.[draftKey] ?? new Set<string>()
     const values = acctInputs[platform]?.[draftKey] ?? {}
     const cookieFields: Record<string, string> = {}
@@ -768,7 +841,7 @@ export default function Settings() {
 
   /** 账号小卡片内容（新增 / 修改共用）：账号名 + Cookie 类平台的该账号凭据 + 参与同步 / 删除。
    *  account=null 为「添加账号」新建模式；凭据草稿按 draftKey（原 handle / NEW_DRAFT_KEY）读写 */
-  const acctCardContent = (p: (typeof PLATFORMS)[number], account: SettingsData['accounts'][number] | null) => {
+  const acctCardContent = (p: PlatformWithFields, account: SettingsData['accounts'][number] | null) => {
     const handle = account?.handle ?? null
     const draftKey = handle ?? NEW_DRAFT_KEY
     // 凭据是否为同步的**必需品**（cookie 类平台）还是增强项（atcoder：普通同步走镜像，
@@ -778,8 +851,8 @@ export default function Settings() {
     const slotMasked = handle ? data.accountCreds?.[p.id]?.[handle]?.masked : undefined
     const aCheck = handle ? acctCheck[p.id]?.[handle] : undefined
     const vals = acctInputs[p.id]?.[draftKey] ?? {}
-    const fields = cookieFieldsOf(p.id)
-    const platformName = PLATFORMS.find((x) => x.id === p.id)?.name ?? p.id
+    const fields = credentialFieldsFor(p.id)
+    const platformName = platformDisplayOf(p.id).name
     return (
       <div style={{ minWidth: 300, maxWidth: 520 }}>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
@@ -946,27 +1019,38 @@ export default function Settings() {
           />
         }
       />
+      {/* 两栏：左侧分区导航（吸顶）+ 右侧内容。分组之间靠标题分隔，
+          单张卡片一律整行宽 —— 旧版把 AI / 账号两张卡放在半宽列里，
+          其余整行卡穿插其间，右半边留白忽大忽小，看着就是「排得乱」 */}
+      <div className="settings-layout">
+      <nav className="settings-nav" aria-label="设置分区">
+        <div className="settings-nav-title">设置分区</div>
+        {SETTINGS_SECTIONS.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            className={`settings-nav-item${activeSection === s.id ? ' is-active' : ''}`}
+            onClick={() => scrollToSection(s.id)}
+          >
+            {s.label}
+          </button>
+        ))}
+      </nav>
       <div className="settings-body">
-      <BackgroundSettings />
       <Row gutter={[16, 24]}>
-      {/* 题目信息隐藏（issue #68）：纯前端偏好（localStorage），与 AI 配置同列上方，
+      <Col span={24}>
+        <h2 className="settings-group-title" id="settings-sec-appearance">外观与体验</h2>
+      </Col>
+      <Col xs={24} lg={12}>
+        <BackgroundSettings />
+      </Col>
+      {/* 题目信息隐藏（issue #68）：纯前端偏好（localStorage），与全局背景并列，
           因为它影响的是「看题时看到什么」，属于日常刷题体验而不是账号/数据配置 */}
-      <Col span={24} id="settings-visibility">
+      <Col xs={24} lg={12} id="settings-visibility">
         <ProblemVisibilityCard />
       </Col>
-      <Col xs={24} lg={12} id="settings-ai">
-        {/* AI 配置表单是独立子组件：form 实例必须在**表单本身挂载时**创建。
-            旧实现把 Form.useForm() 放在本页顶部（数据还没到、Form 还没挂载：
-            首屏 !data 早退渲染骨架，这里根本不渲染），于是每次进设置页都刷一条
-            「Instance created by `useForm` is not connected to any Form element」告警，
-            持续掩盖真实错误信号。下沉到子组件后实例与 Form 同生，告警消失。 */}
-        <AiSettingsCard
-          ref={aiForm}
-          ai={data.ai}
-          onSave={saveAi}
-          onReload={load}
-        />
-        <AiCustomPromptsCard />
+      <Col span={24}>
+        <h2 className="settings-group-title" id="settings-sec-platforms">平台与账号</h2>
       </Col>
       {/* 平台按需启用：只勾选自己使用的平台，其余平台的账号卡片在下方收起，
           同步、题库拉取、赛事日历等入口也只列已启用的平台 */}
@@ -989,7 +1073,7 @@ export default function Settings() {
           </div>
         </Card>
       </Col>
-      <Col xs={24} lg={12} id="settings-accounts">
+      <Col span={24} id="settings-accounts">
         <Card title={<span className="settings-section-title"><UserOutlined />平台账号与适配器</span>} size="small">
           <Collapse
             defaultActiveKey={enabledPlatforms.map((p) => p.id)}
@@ -1099,7 +1183,7 @@ export default function Settings() {
                               title={a.enabled === 1 ? '点击修改账号名 / 凭据' : '已停用（不参与同步），点击修改'}
                             >
                               {a.handle}
-                              {cookieFieldsOf(p.id).length > 0 && (
+                              {credentialFieldsFor(p.id).length > 0 && (
                                 <span
                                   className={`conn-dot ${credDot.cls}`}
                                   style={{
@@ -1148,7 +1232,7 @@ export default function Settings() {
                         ⚠ 多账号请为每个账号分别配置 Cookie：此平台的提交记录跟随 Cookie 登录身份拉取。
                       </p>
                     )}
-                    {cookieFieldsOf(p.id).length > 0 && shellOnline && (
+                    {credentialFieldsFor(p.id).length > 0 && shellOnline && (
                       <div style={{ margin: '4px 0 0' }}>
                         <Space wrap size={6}>
                           <Button
@@ -1300,7 +1384,7 @@ export default function Settings() {
               <Tag color="blue" style={{ marginInlineEnd: 0 }}>{syncScale.toFixed(1)}×</Tag>
             </Space>
             <div className="muted-note" style={{ fontSize: 12, lineHeight: '20px', marginTop: 2 }}>
-              {PLATFORMS.filter((p) => data.adapterEnabled[p.id] !== false).map((p, i) => {
+              {data.platforms.filter((p) => data.adapterEnabled[p.id] !== false).map((p, i) => {
                 const baseMs = intervalBase[p.id]
                 if (!baseMs) return null
                 return (
@@ -1335,6 +1419,29 @@ export default function Settings() {
           </div>
           </div>
         </Card>
+      </Col>
+
+      <Col span={24}>
+        <h2 className="settings-group-title" id="settings-sec-ai">AI 助手</h2>
+      </Col>
+      <Col span={24} id="settings-ai">
+        {/* AI 配置表单是独立子组件：form 实例必须在**表单本身挂载时**创建。
+            旧实现把 Form.useForm() 放在本页顶部（数据还没到、Form 还没挂载：
+            首屏 !data 早退渲染骨架，这里根本不渲染），于是每次进设置页都刷一条
+            「Instance created by `useForm` is not connected to any Form element」告警，
+            持续掩盖真实错误信号。下沉到子组件后实例与 Form 同生，告警消失。 */}
+        <AiSettingsCard
+          ref={aiForm}
+          ai={data.ai}
+          onSave={saveAi}
+          onReload={load}
+        />
+        <div style={{ height: 16 }} />
+        <AiCustomPromptsCard />
+      </Col>
+
+      <Col span={24}>
+        <h2 className="settings-group-title" id="settings-sec-learning">学习与提醒</h2>
       </Col>
       <Col span={24} id="settings-reminder">
         <Card title={<span className="settings-section-title"><BellOutlined />打卡与赛前提醒</span>} size="small">
@@ -1402,12 +1509,40 @@ export default function Settings() {
           </p>
         </Card>
       </Col>
+
+      {/* 复习调度（issue #76）：固定阶梯 / FSRS 二选一。它决定「这道题下次什么时候再来」，
+          属于日常使用策略，与提醒同组 */}
+      <Col span={24} id="settings-review-scheduler">
+        <ReviewSchedulerCard />
+      </Col>
+
+      {/* 难度回填的第三方备选源（issue #57）：凭据只在这里配一次，回填卡上才有可用的勾选项 */}
+      <Col span={24} id="settings-clist">
+        <ClistCard
+          clist={data.clist ?? { username: '', configured: false, keyMasked: '' }}
+          onSaved={load}
+        />
+      </Col>
+
+      <Col span={24}>
+        <h2 className="settings-group-title" id="settings-sec-data">数据与同步</h2>
+      </Col>
       {/* 「数据」分区的锚点：导出 / 知识点管线 / 备份恢复三张卡片同属该分区，
           锚点落在第一张卡片上，滚动时整段都算「数据」 */}
       <Col span={24} id="settings-data">
         <Card title={<span className="settings-section-title"><FileMarkdownOutlined />导出（手动喂给任意 AI）</span>} size="small">
-          <Space wrap>
-            <InputNumber min={1} max={90} value={exportDays} onChange={(v) => setExportDays(v ?? 14)} style={{ width: 80 }} />
+          <Space wrap size={8}>
+            <span className="muted-note" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              近
+              <InputNumber
+                min={1}
+                max={90}
+                value={exportDays}
+                onChange={(v) => setExportDays(v ?? 14)}
+                style={{ width: 72 }}
+              />
+              天
+            </span>
             <Button onClick={() => void downloadPrompt(`/api/export/plan-prompt.md?days=${exportDays}`, 'plan-prompt.md', '提示词已导出')}>
               下载提示词 .md
             </Button>
@@ -1417,39 +1552,32 @@ export default function Settings() {
             <Button icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>
               导入 AI 计划
             </Button>
-            <span style={{ color: 'var(--text-3)', fontSize: 12 }}>
-              提示词已内置你的完整练习数据汇总（弱项、掌握度、卡壳题、复习库、课程进度）；「数据汇总」也可单独下载，用于复盘或喂给其他 AI。
-            </span>
           </Space>
+          <p className="muted-note" style={{ margin: '8px 0 0' }}>
+            提示词已内置你的完整练习数据汇总（弱项、掌握度、卡壳题、复习库、课程进度）；「数据汇总」也可单独下载，用于复盘或喂给其他 AI。
+          </p>
         </Card>
       </Col>
 
-      {/* 难度回填的第三方备选源（issue #57）：凭据只在这里配一次，回填卡上才有可用的勾选项 */}
-      {/* 复习调度（issue #76）：固定阶梯 / FSRS 二选一。放在数据管理组之前，
-          因为它决定「这道题下次什么时候再来」，属于日常使用策略而不是备份/同步类配置 */}
-      <Col span={24} id="settings-review-scheduler">
-        <ReviewSchedulerCard />
-      </Col>
-
-      <Col span={24} id="settings-clist">
-        <ClistCard
-          clist={data.clist ?? { username: '', configured: false, keyMasked: '' }}
-          onSaved={load}
-        />
-      </Col>
-
-      <Col span={24}>
-        <KnowledgePipelineCard />
-      </Col>
-
-      <ImportPlanModal open={importOpen} onClose={() => setImportOpen(false)} />
       <Col span={24}>
         <WebDavSyncCard />
       </Col>
       <Col span={24}>
         <BackupCard refreshKey={backupRefresh} />
       </Col>
+
+      {/* 知识点管线放在备份之后：它是「源真相 JSONL → SQLite 索引」的维护工具，
+          与导入/导出/备份同属数据侧 */}
+      <Col span={24}>
+        <KnowledgePipelineCard />
+      </Col>
+
+      {/* 外置插件（OJ 平台 / AI 提供商 / 复习排期算法）已于 2026-12 移出设置页：
+          单独成页「插件」（侧边栏「扩展」组），入口见 pages/Plugins.tsx */}
+
+      <ImportPlanModal open={importOpen} onClose={() => setImportOpen(false)} />
       </Row>
+      </div>
       </div>
     </div>
   )

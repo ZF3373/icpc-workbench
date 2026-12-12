@@ -4,7 +4,7 @@ import { CloudDownloadOutlined } from '@ant-design/icons'
 import type { PlatformId } from '../../../../shared/src/index.ts'
 import { post } from '../../api'
 import { platformName } from '../../ui'
-import { useVisiblePlatforms } from '../../platformCatalog'
+import { platformOptionLabel, useVisiblePlatforms } from '../../platformCatalog'
 import { BackfillDifficultyCard } from './BackfillDifficultyCard'
 
 const LUOGU_DIFFICULTY_OPTIONS = [
@@ -89,7 +89,7 @@ export function BankTab({ onDone }: { onDone: () => void }) {
           style={{ width: 140 }}
           value={activePlatform}
           onChange={switchPlatform}
-          options={bankPlatforms.map((p) => ({ value: p.id, label: p.name }))}
+          options={bankPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))}
         />
         <InputNumber
           min={50}

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { Db } from '../db/index.ts';
 import type { KnowledgeCompareReport } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { hasPlatform } from '../platform/index.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { allPoints, isValidCode, loadTaxonomy } from '../knowledge/taxonomy.ts';
@@ -56,7 +56,7 @@ export function knowledgeRoutes(db: Db): Router {
 
   // GET /api/knowledge/problem/:platform/:key → 单题当前标注（题库详情/校正入口）
   r.get('/problem/:platform/:key', (req, res) => {
-    if (!PLATFORMS.some((p) => p.id === req.params.platform)) {
+    if (!hasPlatform(req.params.platform)) {
       return res.status(400).json({ error: `platform 非法: ${req.params.platform}` });
     }
     res.json({
@@ -69,7 +69,7 @@ export function knowledgeRoutes(db: Db): Router {
   // PUT /api/knowledge/:platform/:key  body: { codes: string[] }
   // L3 人工校正：整题覆盖写 source=manual，永久置顶（重跑管线不覆盖 manual）；空数组 = 人工确认「无知识点」
   r.put('/:platform/:key', (req, res) => {
-    if (!PLATFORMS.some((p) => p.id === req.params.platform)) {
+    if (!hasPlatform(req.params.platform)) {
       return res.status(400).json({ error: `platform 非法: ${req.params.platform}` });
     }
     const codes = req.body?.codes;

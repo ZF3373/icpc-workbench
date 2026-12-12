@@ -1,0 +1,31 @@
+{
+  "id": "icpc-oj-pta",
+  "name": "PTA",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "PTA / 拼题A（pintia.cn）提交同步（公开题集免 Cookie，Cookie 用于扩展「我加入的题集」）、公开题库、赛事日历，可由凭据反查账号",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "pta",
+      "name": "PTA",
+      "nameEn": "PTA",
+      "hasOfficialApi": false,
+      "homepage": "https://pintia.cn",
+      "sync": "cookie",
+      "hasBank": true,
+      "difficultyScale": "pta-level-5",
+      "syncSources": ["practice"],
+      "hasCalendar": true,
+      "identify": true
+    },
+    "color": "#ff6b5b",
+    "hosts": {
+      "pintia.cn": 2000,
+      "passport.pintia.cn": 2000
+    },
+    "autoContinueDelayMs": 180000
+  }
+}

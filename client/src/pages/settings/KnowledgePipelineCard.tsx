@@ -9,7 +9,6 @@ import {
   Modal,
   Row,
   Slider,
-  Space,
   Spin,
 } from 'antd'
 import { DatabaseOutlined } from '@ant-design/icons'
@@ -90,13 +89,13 @@ export function KnowledgePipelineCard() {
           onChangeComplete={(v) => void saveThreshold(v)}
         />
       </div>
-      <Space wrap style={{ marginTop: 8 }}>
+      <div style={{ marginTop: 8 }}>
         <Button onClick={() => void openCompare()}>双口径对比（tag vs 知识点）</Button>
-        <span className="muted-note">
-          阈值过滤低置信标注，只影响统计口径，不删标注数据；双口径对比用于切换期观察两种统计的弱项差异。
-          题库页「知识点管线」按钮可跑批跑/人工校正。
-        </span>
-      </Space>
+      </div>
+      <p className="muted-note" style={{ margin: '8px 0 0' }}>
+        阈值过滤低置信标注，只影响统计口径，不删标注数据；双口径对比用于切换期观察两种统计的弱项差异。
+        题库页「知识点管线」按钮可跑批跑/人工校正。
+      </p>
 
       <Modal
         title="双口径对比：题源 tag 口径 vs 自建知识点口径（弱项 Top）"

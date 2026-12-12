@@ -8,6 +8,7 @@ import { isPlatformEnabled } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { insertNormalized } from '../import/importService.ts';
 import { getAdapter } from './registry.ts';
+import { getPlatform } from '../platform/index.ts';
 import { enrichVjudgeRemoteIds } from './vjudge.ts';
 import { effectiveCredentials } from './accountCreds.ts';
 import { ManualImportRequiredError, SyncError, type FetchOptions, type SyncErrorCode } from './types.ts';
@@ -435,7 +436,12 @@ async function runSyncPlatform(
     // （提交数翻倍、AC 率被腰斩、热力图一天两点）。原站提交号是唯一能把它们认成同一条的
     // 凭据 —— 列表接口不下发它，每条新增记录要单独问一次 /solution/data/{runId}
     //（公开可读）。只问本次新增的转发行，已入库的行不再重复请求。
-    if (platform === 'vjudge') await enrichVjudgeRemoteIds(rows);
+    // 插件平台走适配器上的同名钩子（插件自己知道要不要补、怎么补）；内置 VJudge 仍走模块函数。
+    if (getPlatform(platform)?.origin.kind === 'plugin') {
+      await getPlatform(platform)?.caps.adapter?.enrichSubmissions?.(rows);
+    } else if (platform === 'vjudge') {
+      await enrichVjudgeRemoteIds(rows);
+    }
     setSyncPhase(platform, 'saving');
     truncated = fetchOpts.truncated === true;
     waitedMs = fetchOpts.waitedMs ?? 0;

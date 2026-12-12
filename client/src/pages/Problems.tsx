@@ -24,8 +24,8 @@ import { ApartmentOutlined, CheckOutlined, ClearOutlined, DeleteOutlined, DownOu
 import type { ColumnsType } from 'antd/es/table'
 import { useSearchParams } from 'react-router-dom'
 import type { KnowledgeCoverage, KnowledgePointEntry, PlatformId } from '../../../shared/src/index.ts'
-import { PLATFORMS } from '../../../shared/src/index.ts'
-import { useVisiblePlatforms } from '../platformCatalog'
+import { platformDisplayOf } from '../platformCatalog'
+import { platformOptionLabel, useVisiblePlatforms } from '../platformCatalog'
 import IntentPopover from '../components/IntentPopover'
 import PageHeader from '../components/PageHeader'
 import PlatformTag from '../components/PlatformTag'
@@ -36,7 +36,7 @@ import ProblemBatchActions from '../components/ProblemBatchActions'
 import HiddenCell from '../components/HiddenCell'
 import ProblemNoteButton from '../components/ProblemNoteButton'
 import { shouldHideDifficulty, shouldHideTags, useProblemVisibility } from '../problemVisibility'
-import { difficultyColor, formatDifficulty, OFFICIAL_NO_DIFFICULTY_TEXT, PLATFORM_COLOR, platformName, tagColor } from '../ui'
+import { difficultyColor, formatDifficulty, OFFICIAL_NO_DIFFICULTY_TEXT, platformName, tagColor } from '../ui'
 import { DIFFICULTY_BUCKETS as DIFF_BUCKETS, type DifficultyBucket } from '../problemFilter'
 import { appendSortParams, sortFieldOf, sortFromAntd, sorterOrderOf, sortTooltip, type SortState } from '../problemSort'
 import { BP, useMediaQuery } from '../useMediaQuery'
@@ -710,13 +710,15 @@ export default function Problems() {
     [unfilteredFacets],
   )
 
+  // 平台分布以**服务端下发的 facet**为准：外置插件带来的平台不在打包常量里，
+  // 拿 PLATFORMS 做底会把它们整条丢掉。名称/颜色也一并从运行时目录取。
   const platDist = useMemo(
     () =>
-      PLATFORMS.map((p) => ({
-        id: p.id,
-        name: p.name,
-        count: unfilteredFacets?.platforms.find((x) => x.id === p.id)?.count ?? 0,
-      }))
+      (unfilteredFacets?.platforms ?? [])
+        .map((x) => {
+          const display = platformDisplayOf(x.id)
+          return { id: x.id, name: display.name, color: display.color, count: x.count }
+        })
         .filter((x) => x.count > 0)
         .sort((a, b) => b.count - a.count),
     [unfilteredFacets],
@@ -1379,14 +1381,14 @@ export default function Problems() {
             {platDist.map((p) => (
               <div className="dist-row" key={p.id}>
                 <span className="dist-row__label">
-                  <i className="platform-dot" style={{ background: PLATFORM_COLOR[p.id] }} />
+                  <i className="platform-dot" style={{ background: p.color }} />
                   {p.name}
                 </span>
                 <span className="dist-row__track">
                   <i
                     style={{
                       width: `${(p.count / platMax) * 100}%`,
-                      background: PLATFORM_COLOR[p.id],
+                      background: p.color,
                       opacity: 0.75,
                     }}
                   />
@@ -1479,7 +1481,7 @@ export default function Problems() {
               style={{ width: 120 }}
               value={platform}
               onChange={setPlatform}
-              options={filterPlatforms.map((p) => ({ value: p.id, label: p.name }))}
+              options={filterPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))}
             />
             <Input.Search
               allowClear
@@ -1703,7 +1705,7 @@ export default function Problems() {
               children: (
                 <div>
                   <p>选择平台后上传 JSON 数组或 CSV（表头：{['problemKey', 'title', 'verdict', 'difficulty', 'tags', 'url', 'submittedAt', 'language', 'externalId'].join(', ')}）。</p>
-                  <Select placeholder="平台" style={{ width: 200, marginBottom: 12 }} value={platform} onChange={setPlatform} options={entryPlatforms.map((p) => ({ value: p.id, label: p.name }))} />
+                  <Select placeholder="平台" style={{ width: 200, marginBottom: 12 }} value={platform} onChange={setPlatform} options={entryPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))} />
                   <Upload.Dragger {...uploadProps} multiple={false} showUploadList={false}>
                     <p className="ant-upload-drag-icon"><InboxOutlined /></p>
                     <p className="ant-upload-text">点击或拖拽文件上传</p>
@@ -1742,7 +1744,7 @@ export default function Problems() {
                   }}
                 >
                   <Form.Item name="platform" label="平台" rules={[{ required: true }]}>
-                    <Select options={entryPlatforms.map((p) => ({ value: p.id, label: p.name }))} />
+                    <Select options={entryPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))} />
                   </Form.Item>
                   <Form.Item name="problemKey" label="题号（如 P1001 / 1919C）" rules={[{ required: true }]}>
                     <Input />

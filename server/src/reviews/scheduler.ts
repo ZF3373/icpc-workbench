@@ -30,6 +30,12 @@ import {
 } from '../../../shared/src/fsrs.ts';
 import type { ReviewFeedback } from '../../../shared/src/index.ts';
 import { collectRetentionSignals, retentionFactor } from './retention.ts';
+import {
+  getReviewScheduler,
+  listReviewSchedulers,
+  notePluginRuntimeError,
+  scheduleOutputProblem,
+} from '../plugins/runtime.ts';
 import { dateAfterDays, scheduleNext, stageForIntervalDays } from './schedule.ts';
 
 /** settings 表里三项配置的键（无前缀命名与 reminder.* / contestReminder.* 一致） */
@@ -37,8 +43,11 @@ export const REVIEW_SCHEDULER_KEY = 'review.scheduler';
 export const REVIEW_FSRS_RETENTION_KEY = 'review.fsrs.retention';
 export const REVIEW_FSRS_MAX_INTERVAL_KEY = 'review.fsrs.maxInterval';
 
+/** 调度算法 id：内置两套，或已加载的排期插件注册的 id（见 plugins/runtime.ts） */
+export type ActiveSchedulerId = ReviewSchedulerId | (string & {});
+
 export interface ReviewSchedulerSettings {
-  scheduler: ReviewSchedulerId;
+  scheduler: ActiveSchedulerId;
   /** 目标记忆保留率（仅 fsrs 生效） */
   retention: number;
   /** 最长间隔天数（仅 fsrs 生效） */
@@ -54,7 +63,11 @@ export function readReviewScheduler(db: Db): ReviewSchedulerSettings {
     value: string;
   }>;
   const map = new Map(rows.map((r) => [r.key, r.value]));
-  const scheduler: ReviewSchedulerId = map.get(REVIEW_SCHEDULER_KEY) === 'fsrs' ? 'fsrs' : 'ladder';
+  const saved = map.get(REVIEW_SCHEDULER_KEY);
+  // 插件算法 id 原样保留（仅当该插件此刻确实已加载）；其余任何取值都回退到阶梯。
+  // 曾经这里把非 'fsrs' 的值一律归一成 'ladder' —— 排期插件因此从未真正接管过排期。
+  const scheduler: ActiveSchedulerId =
+    saved === 'fsrs' ? 'fsrs' : saved !== undefined && getReviewScheduler(saved) ? saved : 'ladder';
   const retentionRaw = Number(map.get(REVIEW_FSRS_RETENTION_KEY));
   const maxIntervalRaw = Number(map.get(REVIEW_FSRS_MAX_INTERVAL_KEY));
   return {
@@ -80,8 +93,15 @@ export function saveReviewScheduler(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
   );
   if (patch.scheduler !== undefined) {
-    if (patch.scheduler !== 'ladder' && patch.scheduler !== 'fsrs') {
-      throw new Error("scheduler 需为 'ladder' | 'fsrs'");
+    // 内置两套算法 + 已安装的排期插件算法（插件卸载后其 id 自然不再被接受）
+    const pluginIds = listReviewSchedulers().map((s) => s.id);
+    const allowed = new Set<string>(['ladder', 'fsrs', ...pluginIds]);
+    if (typeof patch.scheduler !== 'string' || !allowed.has(patch.scheduler)) {
+      throw new Error(
+        pluginIds.length > 0
+          ? `scheduler 需为 'ladder' | 'fsrs' | ${pluginIds.join(' | ')}`
+          : "scheduler 需为 'ladder' | 'fsrs'",
+      );
     }
     upsert.run(REVIEW_SCHEDULER_KEY, patch.scheduler);
   }
@@ -125,7 +145,7 @@ export interface ReviewScheduleItem {
 
 /** 一次反馈落定的排期 */
 export interface ReviewSchedule {
-  scheduler: ReviewSchedulerId;
+  scheduler: ActiveSchedulerId;
   stage: number;
   stability: number | null;
   difficulty: number | null;
@@ -135,6 +155,14 @@ export interface ReviewSchedule {
   factor: number;
   /** 复习当时的可提取概率（仅 FSRS 模式给出，首次复习为 null） */
   retrievability: number | null;
+}
+
+/** 插件排期返回值（未校验的宽松形态；校验见 plugins/runtime.ts 的 scheduleOutputProblem） */
+interface ReviewScheduleOutputLike {
+  dueOn: unknown;
+  intervalDays?: unknown;
+  stability?: unknown;
+  difficulty?: unknown;
 }
 
 /** 距上次复习的整天数；从未复习 / 时间戳非法 / 时钟回拨一律按 0 处理 */
@@ -158,6 +186,53 @@ export function scheduleNextReview(
   now: Date = new Date(),
   settings: ReviewSchedulerSettings = readReviewScheduler(db),
 ): ReviewSchedule {
+  // 外置排期算法插件（kind=review-scheduler）：装了就接管这一条路径。
+  // 接口要求插件是纯函数，因此这里只把「当前状态 + 评分 + 时刻」交给它，不传 db/时钟。
+  const pluginScheduler = getReviewScheduler(settings.scheduler);
+  if (pluginScheduler) {
+    let out: unknown;
+    try {
+      out = pluginScheduler.schedule({
+        state: { stage: item.stage, stability: item.stability, difficulty: item.difficulty },
+        rating: fsrsGradeOfFeedback(feedback),
+        reviewedAt: now.toISOString(),
+        requestRetention: settings.retention,
+      });
+    } catch (e) {
+      out = null;
+      notePluginRuntimeError(
+        db,
+        pluginScheduler.pluginId,
+        'SCHEDULER_FAILED',
+        `排期算法 ${pluginScheduler.id} 抛错，本次已回退内置算法: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    const problem = out === null ? null : scheduleOutputProblem(out);
+    if (out !== null && problem !== null) {
+      notePluginRuntimeError(db, pluginScheduler.pluginId, 'SCHEDULER_BAD_OUTPUT', problem);
+    }
+    // 插件抛错或返回值不合法 → 不把脏值写进排期，回退到下面的内置算法
+    if (out !== null && problem === null) {
+      const result = out as ReviewScheduleOutputLike;
+      const rawInterval = result.intervalDays;
+      const intervalDays = Math.max(
+        0,
+        Math.round(typeof rawInterval === 'number' && Number.isFinite(rawInterval) ? rawInterval : 0),
+      );
+      return {
+        // scheduler 字段记插件算法 id（review_events.scheduler 列如实记录用的哪套算法）
+        scheduler: settings.scheduler,
+        stage: stageForIntervalDays(intervalDays),
+        stability: typeof result.stability === 'number' ? result.stability : null,
+        difficulty: typeof result.difficulty === 'number' ? result.difficulty : null,
+        nextDueOn: result.dueOn as string,
+        intervalDays,
+        factor: 1,
+        retrievability: null,
+      };
+    }
+  }
+
   if (settings.scheduler === 'fsrs') {
     const result = fsrsReview(
       {

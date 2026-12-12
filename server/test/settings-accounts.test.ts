@@ -618,8 +618,8 @@ test('cookies/check passes bound account handle to adapter checkAuth', async () 
 
     // 通过临时替换 daimayuan 适配器捕获 checkAuth 收到的参数
     const { register, getAdapter } = await import('../src/adapters/registry.ts');
-    const { initAdapters } = await import('../src/adapters/index.ts');
-    initAdapters(); // 本文件其他测试未初始化适配器注册表
+    const { registerFixturePlatforms } = await import('./helpers/fixturePlatforms.ts');
+    registerFixturePlatforms(); // 本文件其他测试未初始化适配器注册表
     const seen: Array<{ cookie?: string; handle?: string }> = [];
     const real = getAdapter('daimayuan')!;
     register({
@@ -704,8 +704,8 @@ test('cookies/check injects saved browser UA (QOJ cf_clearance 绑定 UA)', asyn
     db.prepare("INSERT INTO settings (key, value) VALUES ('ua.qoj', ?)").run(ua);
 
     const { register, getAdapter } = await import('../src/adapters/registry.ts');
-    const { initAdapters } = await import('../src/adapters/index.ts');
-    initAdapters();
+    const { registerFixturePlatforms } = await import('./helpers/fixturePlatforms.ts');
+    registerFixturePlatforms();
     const seen: Array<{ cookie?: string; handle?: string; ua?: string }> = [];
     const real = getAdapter('qoj')!;
     register({

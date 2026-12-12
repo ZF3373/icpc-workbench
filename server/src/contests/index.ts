@@ -1,14 +1,6 @@
-import { PLATFORMS, type ContestInfo, type PlatformId } from '../../../shared/src/index.ts';
-import { fetchAtcoderContests } from './atcoderContests.ts';
-import { fetchCfContests } from './cfContests.ts';
-import { fetchDaimayuanContests } from './daimayuanContests.ts';
-import { fetchDashojContests } from './dashojContests.ts';
-import { fetchJisuankeContests } from './jisuankeContests.ts';
-import { fetchLeetcodeContests } from './leetcodeContests.ts';
-import { fetchLuoguContests } from './luoguContests.ts';
-import { fetchNowcoderContests } from './nowcoderContests.ts';
-import { fetchPtaContests } from './ptaContests.ts';
+import { type ContestInfo, type PlatformId } from '../../../shared/src/index.ts';
 import { throttledFetch } from '../net/hostThrottle.ts';
+import { getPlatform, listPlatforms } from '../platform/index.ts';
 
 /**
  * 多平台赛事聚合：Codeforces / AtCoder / 洛谷 / 牛客 / 计蒜客 / DashOJ / PTA / 代码源 / LeetCode。
@@ -34,25 +26,37 @@ export interface AllContests {
   failures: Partial<Record<PlatformId, string>>;
 }
 
-/** 聚合器覆盖的平台与对应 fetcher，**顺序必须一致**（allSettled 的结果按索引回填 failures） */
-const SOURCES: ReadonlyArray<{ platform: PlatformId; fetch: (f: typeof fetch, force: boolean) => Promise<ContestInfo[]> }> = [
-  { platform: 'codeforces', fetch: fetchCfContests },
-  { platform: 'atcoder', fetch: fetchAtcoderContests },
-  { platform: 'luogu', fetch: fetchLuoguContests },
-  { platform: 'nowcoder', fetch: fetchNowcoderContests },
-  { platform: 'jisuanke', fetch: fetchJisuankeContests },
-  { platform: 'dashoj', fetch: fetchDashojContests },
-  { platform: 'pta', fetch: fetchPtaContests },
-  { platform: 'daimayuan', fetch: fetchDaimayuanContests },
-  { platform: 'leetcode', fetch: fetchLeetcodeContests },
-];
+/**
+ * 聚合器覆盖的赛事来源：**从平台注册表现场取**「声明了 calendar 能力的平台」。
+ *
+ * 插件化之前这里是一张写死的 `SOURCES` 表，与平台定义的 `hasCalendar` 开关各记一份
+ * （测试断言两边相等，漂移就会「界面能筛、列表永远为空」）。现在只有一份真相：
+ * 平台条目上的 `caps.calendar`。内置平台与外置插件因此走完全相同的聚合路径。
+ *
+ * 顺序 = 注册顺序（内置按定义顺序，插件按加载顺序）。
+ */
+export function calendarSources(): ReadonlyArray<{
+  platform: string;
+  fetch: (f: typeof fetch, force: boolean) => Promise<ContestInfo[]>;
+}> {
+  return listPlatforms()
+    .filter((e) => e.caps.calendar !== undefined)
+    .map((e) => ({ platform: e.id, fetch: e.caps.calendar! }));
+}
 
 /**
  * 本聚合器覆盖赛事日历的平台。与平台定义的 `hasCalendar` 能力开关必须一致
  * （测试断言两边相等）：定义决定界面是否展示该平台的赛程，这里决定实际拉取哪个源，
  * 两边漂移会出现「界面能筛、列表却永远是空」或反之。
  */
-export const CALENDAR_SOURCE_PLATFORMS: ReadonlySet<PlatformId> = new Set(SOURCES.map((s) => s.platform));
+export function calendarSourcePlatformIds(): ReadonlySet<string> {
+  return new Set(calendarSources().map((s) => s.platform));
+}
+
+/** 兼容旧调用点：拉取时再算（注册表可能在插件加载后变化，不能用模块级快照） */
+export function calendarSourcePlatforms(): ReadonlySet<PlatformId> {
+  return calendarSourcePlatformIds() as ReadonlySet<PlatformId>;
+}
 
 export async function fetchAllContests(
   fetchFn: typeof fetch = throttledFetch,
@@ -61,11 +65,12 @@ export async function fetchAllContests(
   // 始终拉全部来源（不按「已启用的平台」裁剪）：结果会整份写入日历缓存，
   // 而缓存还被赛后复盘（按时间窗归因历史比赛）与关注赛事改期使用；
   // 「未启用的平台不出现在赛事中心」在路由层按浏览结果过滤。
-  const results = await Promise.allSettled(SOURCES.map((s) => s.fetch(fetchFn, force)));
+  const sources = calendarSources();
+  const results = await Promise.allSettled(sources.map((s) => s.fetch(fetchFn, force)));
   const contests: ContestInfo[] = [];
   const failures: AllContests['failures'] = {};
   results.forEach((r, i) => {
-    const platform = SOURCES[i]!.platform;
+    const platform = sources[i]!.platform as PlatformId;
     if (r.status === 'fulfilled') contests.push(...r.value);
     else failures[platform] = (r.reason as Error)?.message ?? String(r.reason);
   });
@@ -102,7 +107,7 @@ export function browseContests(all: ContestInfo[], filter: ContestFilter): { con
   const matching = base
     .filter(c => !filter.category || c.category === filter.category)
     .filter(c => {
-      const text = normalize([c.name, c.id, c.platform, PLATFORMS.find(p => p.id === c.platform)?.name, c.category].join(' '));
+      const text = normalize([c.name, c.id, c.platform, getPlatform(c.platform)?.meta.name, c.category].join(' '));
       return terms.every(term => text.includes(term));
     })
     .sort((a, b) => {

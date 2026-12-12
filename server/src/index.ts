@@ -2,10 +2,11 @@ import express from 'express';
 import path from 'node:path';
 import type { Server } from 'node:http';
 import { aiConfigFromDb, loadConfig } from './config.ts';
-import { createDb } from './db/index.ts';
+import { createDb, seedRuntimePlatforms } from './db/index.ts';
 import { applyPendingRestore, createBackup, maybeDailyBackup } from './backup.ts';
 import { seedBuiltinBank } from './db/builtinBank.ts';
-import { initAdapters } from './adapters/index.ts';
+import { loadAllPlugins, seedBundledPlugins } from './plugins/index.ts';
+import { pluginsRoutes } from './routes/plugins.ts';
 import { migratePlatformCookieToAccounts } from './adapters/accountCreds.ts';
 import { configureSyncScheduler } from './adapters/syncScheduler.ts';
 import { setRequestIntervalScale } from './net/hostThrottle.ts';
@@ -38,7 +39,7 @@ import { widgetRoutes } from './routes/widget.ts';
 import { mcpRoutes } from './routes/mcp.ts';
 import { notesRoutes } from './routes/notes.ts';
 import { submissionRoutes } from './routes/submissions.ts';
-import { PLATFORMS } from '../../shared/src/index.ts';
+import { listPlatformIds } from './platform/index.ts';
 import { initKnowledgeStore, loadAnnotationsIntoDb, purgeAiAnnotations } from './knowledge/store.ts';
 
 const config = loadConfig();
@@ -57,7 +58,29 @@ try {
 } catch (e) {
   console.error(`[accountCreds] 平台级 Cookie 迁移失败（不影响启动）: ${(e as Error).message}`);
 }
-initAdapters(config.dataDir);
+// 随应用附带的官方插件：首次启动自动装好（已装过的不动；用户卸载过的不再装回）。
+// 这一步必须在 loadAllPlugins 之前 —— 升级上来的用户正是在这里拿到全部 OJ 平台的，
+// 否则「更新之后平台全没了」会被当成软件坏了。
+try {
+  const seeded = await seedBundledPlugins(db, config.dataDir);
+  if (seeded.installed.length > 0) {
+    console.log(`[plugins] 已安装随应用附带的插件: ${seeded.installed.join(', ')}`);
+  }
+  for (const f of seeded.failed) {
+    console.warn(`[plugins] 随应用插件 ${f.id} 安装失败（可稍后在插件页重装）: ${f.error}`);
+  }
+} catch (e) {
+  console.error(`[plugins] 随应用插件安装失败（不影响启动）: ${(e as Error).message}`);
+}
+// 外置插件：加载已安装且启用的插件（同步地登记平台能力，异步的错误不影响启动）。
+// 主程序不再内置任何 OJ：平台条目全部来自插件，插件没装 = 没有这个平台。
+try {
+  await loadAllPlugins(db, config.dataDir);
+} catch (e) {
+  console.error(`[plugins] 插件加载失败（不影响启动）: ${(e as Error).message}`);
+}
+// 插件带来的平台登记进 platforms 表（problems / submissions 的 platform 列有外键指向它）
+seedRuntimePlatforms(db);
 // 后台分批续拉调度器：截断的同步按平台节奏自动续拉下一批（未装配则不排期，不影响手动同步）
 configureSyncScheduler({ db });
 // 拉取速度全局倍率：从设置恢复（缺失/越界 → setRequestIntervalScale 收敛为默认 1× = 安全下限）。
@@ -112,6 +135,8 @@ app.use('/api/templates', templatesRoutes(db, { dataDir: config.dataDir }));
 app.use('/api/contests', contestsRoutes(db));
 app.use('/api/checkins', checkinsRoutes(db));
 app.use('/api/settings', settingsRoutes(db, config));
+// 外置插件管理：官方列表 / 本地安装 / 启用停用 / 卸载（见 routes/plugins.ts）
+app.use('/api/plugins', pluginsRoutes(db, { dataDir: config.dataDir }));
 // 桌面壳凭据桥：登录窗口抓取 Cookie / QOJ 保活的中转（挂载在 /api/settings 之前，路径更深不受 settingsRoutes 影响）
 app.use('/api/settings/shell-auth', shellAuthRoutes(db));
 // QOJ WebView 同源代理：壳注入到 qoj.ac 页面的守护脚本经此领任务/回传 HTML（CORS 限定 qoj.ac）
@@ -129,7 +154,8 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     time: new Date().toISOString(),
-    platforms: PLATFORMS.map((p) => p.id),
+    // 运行时平台清单（含外置插件带来的平台）：探活与诊断据此判断装了哪些平台
+    platforms: listPlatformIds(),
     // 与 sea.ts 同口径：只回数据目录，不回完整 db 文件路径（优化计划 #78）
     dataDir: path.dirname(config.dbPath),
     version: APP_VERSION,

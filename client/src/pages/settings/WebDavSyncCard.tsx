@@ -99,19 +99,26 @@ export function WebDavSyncCard() {
             <Checkbox>清除已保存的密码</Checkbox>
           </Form.Item>
         )}
-        <Space wrap align="start" size="large">
-          <Form.Item name="enabled" label="自动同步" valuePropName="checked">
+        {/* 开关 / 间隔 / 三个动作按钮排成一行：`align-items: flex-end` 让「标签在上、控件在下」的
+            两列与按钮底边对齐。旧写法把按钮另起一行，标签和按钮高度不同，看着像两排错位的碎片。 */}
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
+          <Form.Item name="enabled" label="自动同步" valuePropName="checked" style={{ marginBottom: 0 }}>
             <Switch />
           </Form.Item>
-          <Form.Item name="intervalMinutes" label="同步间隔（分钟）" rules={[{ required: true, type: 'integer', min: 1, max: 1440 }]}>
-            <InputNumber min={1} max={1440} precision={0} />
+          <Form.Item
+            name="intervalMinutes"
+            label="同步间隔（分钟）"
+            rules={[{ required: true, type: 'integer', min: 1, max: 1440 }]}
+            style={{ marginBottom: 0 }}
+          >
+            <InputNumber min={1} max={1440} precision={0} style={{ width: 104 }} />
           </Form.Item>
-        </Space>
-        <Space wrap>
-          <Button type="primary" htmlType="submit" loading={action === 'save'}>保存设置</Button>
-          <Button onClick={() => void configure('test')} loading={action === 'test'}>测试连接</Button>
-          <Button onClick={() => void sync()} disabled={!status?.settings.url} loading={action === 'run' || synchronizing}>立即同步</Button>
-        </Space>
+          <Space wrap>
+            <Button type="primary" htmlType="submit" loading={action === 'save'}>保存设置</Button>
+            <Button onClick={() => void configure('test')} loading={action === 'test'}>测试连接</Button>
+            <Button onClick={() => void sync()} disabled={!status?.settings.url} loading={action === 'run' || synchronizing}>立即同步</Button>
+          </Space>
+        </div>
       </Form>
       <Space direction="vertical" size="small" style={{ display: 'flex', marginTop: 12 }}>
         {synchronizing && <Alert type="info" showIcon message="正在检查并同步数据…" />}

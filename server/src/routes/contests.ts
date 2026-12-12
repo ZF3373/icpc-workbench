@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { ContestAnalysisResponse, ParticipatedContest, PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { hasPlatform } from '../platform/index.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { fetchAllContests, browseContests } from '../contests/index.ts';
 import { calendarCache } from '../contests/calendarCache.ts';
@@ -55,7 +55,7 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     if (!body || typeof body !== 'object') return null;
     const value = body as Record<string, unknown>;
     if (typeof value.contestKey !== 'string' || !/^[a-z]+:[\w.-]+$/.test(value.contestKey)) return null;
-    if (typeof value.platform !== 'string' || !PLATFORMS.some(platform => platform.id === value.platform)) return null;
+    if (typeof value.platform !== 'string' || !hasPlatform(value.platform)) return null;
     if (typeof value.problemKey !== 'string' || !value.problemKey.trim() || value.problemKey.length > 200) return null;
     if (typeof value.tag !== 'string') return null;
     const tag = value.tag.trim();
@@ -81,7 +81,7 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     // 缺这个档会让「进行中」的比赛从赛事中心两个页签同时消失（恰是最想看它的时候）
     const type = req.query.type === 'finished' ? 'finished' : req.query.type === 'running' ? 'running' : 'upcoming';
     const platform = typeof req.query.platform === 'string' ? req.query.platform : undefined;
-    if (platform && !PLATFORMS.some((p) => p.id === platform)) {
+    if (platform && !hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${platform}` });
     }
     try {
@@ -125,7 +125,7 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     const body = req.body as Partial<ContestInfo> | undefined;
     if (!body || typeof body !== 'object') return res.status(400).json({ error: '缺少赛事信息' });
     if (body.id !== key) return res.status(400).json({ error: '赛事标识与内容不一致' });
-    if (typeof body.platform !== 'string' || !PLATFORMS.some((p) => p.id === body.platform)) {
+    if (typeof body.platform !== 'string' || !hasPlatform(body.platform)) {
       return res.status(400).json({ error: `platform 非法: ${String(body.platform)}` });
     }
     if (typeof body.name !== 'string' || !body.name.trim()) return res.status(400).json({ error: '赛事名称缺失' });

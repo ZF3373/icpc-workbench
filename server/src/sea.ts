@@ -21,7 +21,7 @@ import { looksLikeOurInstance, looksLikeSameInstall } from './instance-health.ts
 import { resolveDataDir, migrateLegacyDataDir } from './data-dir.ts';
 import { aiConfigFromDb, loadConfig, DEFAULT_CONFIG, type AppConfig } from './config.ts';
 import { tryLaunchWidget } from './widget-launcher.ts';
-import { createDb, type Db } from './db/index.ts';
+import { createDb, seedRuntimePlatforms, type Db } from './db/index.ts';
 import { applyPendingRestore, createBackup, maybeDailyBackup } from './backup.ts';
 import { configureSyncScheduler } from './adapters/syncScheduler.ts';
 import { migratePlatformCookieToAccounts } from './adapters/accountCreds.ts';
@@ -29,7 +29,8 @@ import { setRequestIntervalScale } from './net/hostThrottle.ts';
 import { backupsRoutes } from './routes/backups.ts';
 import { webDavSyncRoutes } from './routes/webdavSync.ts';
 import { WebDavSync } from './data-sync/service.ts';
-import { initAdapters } from './adapters/index.ts';
+import { loadAllPlugins, seedBundledPlugins, setBundledPluginsDir } from './plugins/index.ts';
+import { pluginsRoutes } from './routes/plugins.ts';
 import { compressionMiddleware, csrfGuard, errorHandler, hostGuard, securityHeaders } from './middleware.ts';
 import { spaStaticRoutes } from './spa-static.ts';
 import { checkinsRoutes } from './routes/checkins.ts';
@@ -60,7 +61,7 @@ import { setSchemaSql } from './db/index.ts';
 import { setBuiltinBankJson, seedBuiltinBank } from './db/builtinBank.ts';
 import { setPromptTemplate } from './plans/planService.ts';
 import { aiRoutes, setAssistantPromptTemplate, setTitlePromptTemplate } from './routes/ai.ts';
-import { PLATFORMS } from '../../shared/src/index.ts';
+import { listPlatformIds } from './platform/index.ts';
 import { setTaxonomyJson } from './knowledge/taxonomy.ts';
 import { setRulesJson } from './knowledge/ruleEngine.ts';
 import { initKnowledgeStore, loadAnnotationsIntoDb, purgeAiAnnotations } from './knowledge/store.ts';
@@ -90,6 +91,8 @@ export function startServer(
     setBundledTypstBinary(
       assetToBuffer(getAsset('vendor/typst') as ArrayBuffer | Buffer),
     );
+    // 随应用附带的官方插件包（安装包里就带着，首启自动装）：解到临时目录待安装
+    resolveBundledPluginsDir();
   }
 
   // SEA 资源注入：schema 与提示词模板从 exe 内读取
@@ -119,7 +122,6 @@ export function startServer(
   } catch (e) {
     console.error(`[accountCreds] 平台级 Cookie 迁移失败（不影响启动）: ${(e as Error).message}`);
   }
-  initAdapters(config.dataDir);
   // 后台分批续拉调度器：截断的同步按平台节奏自动续拉下一批。SEA 与 Docker（非 SEA 分支）
   // 都走本入口，漏装配会让「已截断、待续拉」的同步永远停在第一轮
   configureSyncScheduler({ db });
@@ -203,6 +205,8 @@ app.use(csrfGuard());
   app.use('/api/contests', contestsRoutes(db));
   app.use('/api/checkins', checkinsRoutes(db));
   app.use('/api/settings', settingsRoutes(db, config));
+  // 外置插件管理（与 index.ts 同口径，双入口必须同步——见 test/dual-entry-api-parity.test.ts）
+  app.use('/api/plugins', pluginsRoutes(db, { dataDir: config.dataDir }));
   // 桌面壳凭据桥：登录窗口抓取 Cookie / QOJ 保活的中转。⚠ 服务器装配代码在 index.ts（dev）
   // 与本文件（SEA 打包）各有一份，新增路由必须两处同步——守卫见 test/dual-entry-api-parity.test.ts
   app.use('/api/settings/shell-auth', shellAuthRoutes(db));
@@ -230,7 +234,8 @@ app.use(csrfGuard());
     res.json({
       ok: true,
       time: new Date().toISOString(),
-      platforms: PLATFORMS.map((p) => p.id),
+      // 运行时平台清单（含外置插件带来的平台）
+      platforms: listPlatformIds(),
       // 只回数据目录（About 页迁移/备份指引用），不回完整 db 文件路径：本端点无鉴权，
       // 绝对路径里的用户名/安装位置属于不必要的暴露面（优化计划 #78）
       dataDir: path.dirname(config.dbPath),
@@ -338,16 +343,55 @@ function resolveWidgetDir(): string {
   return dir;
 }
 
+let bundledPluginsTempDir: string | null = null;
+
 /**
- * SEA 每次启动把内嵌前端 / widget 解到 mkdtempSync 建的临时目录（进程内有缓存，每次启动各建一个），
- * 退出时清理，避免反复启动 / 升级在 %TEMP% 持续累积。安全起见只删本程序建的 icpc-web- / icpc-widget-
- * 前缀目录，绝不碰其它路径；'exit' 事件只跑同步代码，rmSync 正好同步。
+ * SEA：把内嵌的官方插件包解到临时目录，供首启安装使用。
+ *
+ * 老版本 exe 里没有这些资源（getAsset 抛错），此时静默跳过 —— 用户仍可在插件页从官方仓库装。
+ */
+function resolveBundledPluginsDir(): void {
+  if (bundledPluginsTempDir) return;
+  let index: { plugins?: Array<{ file?: unknown }> };
+  try {
+    index = JSON.parse(
+      assetToString(getAsset('bundled-plugins/index.json') as ArrayBuffer | string),
+    ) as { plugins?: Array<{ file?: unknown }> };
+  } catch {
+    return;
+  }
+  const files = (index.plugins ?? [])
+    .map((p) => p?.file)
+    .filter((f): f is string => typeof f === 'string' && f !== '' && f === path.basename(f));
+  if (files.length === 0) return;
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'icpc-plugins-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(index));
+    for (const file of files) {
+      fs.writeFileSync(
+        path.join(dir, file),
+        assetToBuffer(getAsset(`bundled-plugins/${file}`) as ArrayBuffer | Buffer),
+      );
+    }
+  } catch (e) {
+    console.warn(`[plugins] 随应用插件包解压失败（不影响启动）: ${(e as Error).message}`);
+    fs.rmSync(dir, { recursive: true, force: true });
+    return;
+  }
+  bundledPluginsTempDir = dir;
+  setBundledPluginsDir(dir);
+}
+
+/**
+ * SEA 每次启动把内嵌前端 / widget / 官方插件包解到 mkdtempSync 建的临时目录（进程内有缓存，每次启动各建一个），
+ * 退出时清理，避免反复启动 / 升级在 %TEMP% 持续累积。安全起见只删本程序建的 icpc-web- / icpc-widget- /
+ * icpc-plugins- 前缀目录，绝不碰其它路径；'exit' 事件只跑同步代码，rmSync 正好同步。
  */
 function cleanupSeaTempDirs(): void {
-  for (const dir of [clientDistDir, widgetDirCache]) {
+  for (const dir of [clientDistDir, widgetDirCache, bundledPluginsTempDir]) {
     if (!dir) continue;
     const base = path.basename(dir);
-    if (!base.startsWith('icpc-web-') && !base.startsWith('icpc-widget-')) continue;
+    if (!base.startsWith('icpc-web-') && !base.startsWith('icpc-widget-') && !base.startsWith('icpc-plugins-')) continue;
     try {
       fs.rmSync(dir, { recursive: true, force: true });
     } catch {
@@ -431,6 +475,41 @@ if (isSea()) {
 }
 
 /**
+ * 监听前加载外置插件（幂等：已加载的插件不会重复注册）。
+ *
+ * **绝不抛出**：插件坏了只记错误（installed_plugins.last_error），不阻断应用启动 ——
+ * 这是「官方列表/下载失败、单个插件损坏都不能影响应用可用」这条要求的落地位置。
+ */
+async function loadPluginsBeforeServe(db: Db, config: AppConfig): Promise<void> {
+  // 随应用附带的官方插件：首次启动自动装好（已装过的不动；用户卸载过的不再装回）。
+  // 必须在 loadAllPlugins 之前：升级上来的用户正是在这一步拿到全部 OJ 平台。
+  try {
+    const seeded = await seedBundledPlugins(db, config.dataDir);
+    if (seeded.installed.length > 0) {
+      console.log(`[plugins] 已安装随应用附带的插件: ${seeded.installed.join(', ')}`);
+    }
+    for (const f of seeded.failed) {
+      console.warn(`[plugins] 随应用插件 ${f.id} 安装失败（可稍后在插件页重装）: ${f.error}`);
+    }
+  } catch (e) {
+    console.error(`[plugins] 随应用插件安装失败（不影响启动）: ${(e as Error).message}`);
+  }
+  try {
+    const result = await loadAllPlugins(db, config.dataDir);
+    if (result.loaded.length > 0) {
+      console.log(`[plugins] 已加载插件: ${result.loaded.join(', ')}`);
+    }
+    if (result.failed.length > 0) {
+      console.warn(`[plugins] 部分插件加载失败: ${result.failed.map((f) => f.id).join(', ')}`);
+    }
+  } catch (e) {
+    console.error(`[plugins] 插件加载失败（不影响启动）: ${(e as Error).message}`);
+  }
+  // 插件带来的平台登记进 platforms 表（problems / submissions 的 platform 列有外键指向它）
+  seedRuntimePlatforms(db);
+}
+
+/**
  * 非 SEA 启动：固定端口监听（不做端口漂移）。
  *
  * 容器部署下端口是映射目标的一部分，自动换端口会让 `-p 3080:3001` 指向一个没人监听的
@@ -438,6 +517,7 @@ if (isSea()) {
  * 明确报错退出，由部署者决定改 PORT 还是释放端口。
  */
 async function bootServer(app: Express, db: Db, port: number, host: string): Promise<void> {
+  await loadPluginsBeforeServe(db, loadConfigForRuntime());
   let server: Server;
   try {
     server = await listenOn(app, port, host);
@@ -575,6 +655,10 @@ function installShutdown(server: Server, db: Db): void {
  * - 就绪后自动打开默认浏览器，并展示“勿关窗口”等中文提示
  */
 async function bootSea(app: Express, config: AppConfig, db: Db, desiredPort: number): Promise<void> {
+  // 外置插件在**开始监听之前**加载完：startServer 是同步的，路由虽然已经装配好
+  // （它们请求时才查平台注册表），但插件若在 listen 之后才注册，启动瞬间的请求会看不到
+  // 插件平台。放在这里既不影响启动速度的感知，也消除了这个窗口。
+  await loadPluginsBeforeServe(db, config);
   // 探测范围必须与下面「端口漂移」的尝试范围一致：上一份实例可能因为默认端口被别的
   // 程序占着而落在 desiredPort+1..+19，只探默认端口会把「重复双击」误判成新实例。
   const runningPort = await findOurInstance(desiredPort, path.dirname(config.dbPath));

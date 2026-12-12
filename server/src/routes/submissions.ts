@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { getPlatform } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
@@ -169,7 +169,7 @@ export function submissionRoutes(db: Db, fetchFn: typeof fetch = globalThis.fetc
     res.json({
       id: row.id,
       platform: row.platform,
-      platformName: PLATFORMS.find((p) => p.id === row.platform)?.name ?? row.platform,
+      platformName: getPlatform(row.platform)?.meta.name ?? row.platform,
       account: row.account,
       problemKey: row.problem_key,
       title: row.title,

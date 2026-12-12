@@ -7,7 +7,8 @@
  * 3. renderSummaryForPrompt → 精简版（注入 AI 训练计划提示词的 {summary} 段）
  */
 import type { PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS, platformMeta, canonicalTag } from '../../../shared/src/index.ts';
+import { canonicalTag } from '../../../shared/src/index.ts';
+import { getPlatform, listPlatformIds } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
 import { bucketForDifficulty, fetchRows, rate, safeTags } from './stats.ts';
 import { localToday, localDayOf } from '../dates.ts';
@@ -166,8 +167,9 @@ export function buildPracticeSummary(db: Db, userId: number): PracticeSummary {
   const totalAc = rows.filter((r) => r.verdict === 'AC').length;
   const solvedKeys = new Set<string>();
   const byPlatform = new Map<PlatformId, { submissions: number; solved: Set<string>; touched: Set<string>; lastAt: string | null }>();
-  for (const p of PLATFORMS) {
-    byPlatform.set(p.id, { submissions: 0, solved: new Set(), touched: new Set(), lastAt: null });
+  // 运行时平台清单（内置 + 插件）：插件平台的统计也要在这里占位，否则它的数据无处落
+  for (const id of listPlatformIds()) {
+    byPlatform.set(id as PlatformId, { submissions: 0, solved: new Set(), touched: new Set(), lastAt: null });
   }
   const byDifficulty = new Map<string, { attempts: number; ac: number }>();
   const byTag = new Map<string, { solved: Set<string>; attempts: number; ac: number }>();
@@ -208,11 +210,12 @@ export function buildPracticeSummary(db: Db, userId: number): PracticeSummary {
     activeDays.add(localDayOf(new Date(r.submitted_at)));
   }
 
-  const byPlatformList: PlatformSummary[] = PLATFORMS.map((p) => {
-    const s = byPlatform.get(p.id)!;
+  const byPlatformList: PlatformSummary[] = listPlatformIds().map((id) => {
+    const s = byPlatform.get(id as PlatformId)!;
     return {
-      platform: p.id,
-      platformName: platformMeta(p.id).name,
+      platform: id as PlatformId,
+      // 名称从运行时注册表取（插件平台的名称不在打包常量里）
+      platformName: getPlatform(id)?.meta.name ?? id,
       submissions: s.submissions,
       solved: s.solved.size,
       problems: s.touched.size,

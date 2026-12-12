@@ -17,7 +17,7 @@ import { useReviewFeedback } from '../useReviewFeedback'
 import { dueText, feedbackMeta, feedbackTip, filterReviewItems, scheduleMeta } from '../reviewDue'
 import type { ReviewItem } from '../types'
 import type { PlatformId } from '../../../shared/src/index.ts'
-import { useVisiblePlatforms } from '../platformCatalog'
+import { platformOptionLabel, useVisiblePlatforms } from '../platformCatalog'
 
 export default function Reviews() {
   const { message } = AntdApp.useApp()
@@ -146,7 +146,7 @@ export default function Reviews() {
             placeholder="搜索题号、题名、知识点或笔记" aria-label="搜索复习队列"
             style={{ flex: '1 1 260px', maxWidth: 420 }} />
           <Select<PlatformId | 'all'> value={platform} onChange={setPlatform} aria-label="筛选复习平台" style={{ width: 160 }}
-            options={[{ value: 'all', label: '全部平台' }, ...filterPlatforms.map(p => ({ value: p.id, label: p.name }))]} />
+            options={[{ value: 'all', label: '全部平台' }, ...filterPlatforms.map(p => ({ value: p.id, label: platformOptionLabel(p) }))]} />
           {hasFilters && <Button type="link" onClick={clearFilters}>清除筛选</Button>}
           <span className="muted-note" role="status">显示 {filteredItems.length} / {items.length} 道</span>
         </div>

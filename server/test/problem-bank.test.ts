@@ -929,7 +929,13 @@ test('POST /api/problems/bank: rejects invalid platform', async () => {
     });
     assert.equal(res.status, 400);
     const body = (await res.json()) as { error: string };
-    assert.match(body.error, /luogu \/ nowcoder \/ codeforces/);
+    // 可用平台清单来自运行时注册表（插件化后不再写死），这里只断言「列举了真实可用的平台」，
+    // 不绑定具体顺序 —— 新增平台/装插件不该让这条测试变红。
+    assert.match(body.error, /当前可拉题库的平台/);
+    assert.match(body.error, /luogu/);
+    assert.match(body.error, /codeforces/);
+    // 没有题库能力的平台（QOJ）不得出现在清单里
+    assert.doesNotMatch(body.error, /qoj/);
   });
 });
 

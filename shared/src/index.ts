@@ -3,52 +3,11 @@
 
 // 仅类型引用：本模块反向 re-export difficulty.ts，用 import type 避免运行时循环依赖
 import type { DifficultyScale } from './difficulty.ts';
-// 同理：本文件下方多处按 PlatformId 建表，类型从平台定义目录引入（运行时仍走下方的再导出）
 import type { PlatformId } from './platforms/index.ts';
-import { PLATFORMS } from './platforms/index.ts';
-import type { PlatformMeta } from './platforms/def.ts';
 
-// 平台清单与平台 id 的唯一来源：shared/src/platforms/（每个 OJ 一个定义文件，
-// 名称、同步方式、颜色、站点限速、续拉间隔都写在那里）。这里原样再导出，
-// 各端沿用 `import { PLATFORMS, type PlatformId } from shared` 的写法不变。
-export {
-  AUTO_CONTINUE_DELAY_MS,
-  PLATFORM_COLOR,
-  PLATFORM_DEFS,
-  PLATFORM_HOST_MIN_INTERVAL_MS,
-  type PlatformId,
-  type PlatformMap,
-} from './platforms/index.ts';
+// 平台 id 的类型（主程序不再内置任何 OJ：平台清单与元信息由插件在运行时提供）。
+export { type PlatformId } from './platforms/index.ts';
 export type { PlatformDef, PlatformMeta, PlatformSync } from './platforms/def.ts';
-// 本文件自己要用 PLATFORMS（platformMeta），先 import 再导出
-export { PLATFORMS };
-
-/** 按 id 取平台元信息；未知 id 说明调用方传入了清单之外的平台，直接抛错而不是静默兜底 */
-export function platformMeta(id: PlatformId): PlatformMeta<PlatformId> {
-  const m = PLATFORMS.find((p) => p.id === id);
-  if (!m) throw new Error(`unknown platform: ${id}`);
-  return m;
-}
-
-/**
- * 本应用平台 → **VJudge 上的 OJ 字面量**（题单导出为 Virtual Judge Markdown 用）。
- *
- * 唯一真源放这里而不是各端各写一份：客户端此前用的是 `CF-` / `Luogu-` / `nowcoder-`，
- * 而 VJudge 线上实际写的是 `CodeForces` / `洛谷` / `牛客`（大小写与中文都不同）——
- * 导出的题单粘到 VJudge 里认不出来。服务端 adapters/vjudgeIdentity.ts 的登记表是
- * 这条映射的镜像（那边多了一层「本应用有没有这个 OJ」的判定）。
- *
- * 没有登记的平台返回 null（VJudge 上不存在，导出的 Markdown 回退成普通链接）。
- */
-export const VJUDGE_OJ_OF_PLATFORM: Partial<Record<PlatformId, string>> = {
-  codeforces: 'CodeForces',
-  atcoder: 'AtCoder',
-  luogu: '洛谷',
-  nowcoder: '牛客',
-  jisuanke: '计蒜客',
-  daimayuan: '代码源',
-  qoj: 'QOJ',
-};
 
 // ---------- 刷题记录与题目（平台适配器输出统一结构） ----------
 
@@ -729,6 +688,26 @@ export {
 } from './templateTiers.ts';
 
 // ---------- 平台凭据表单字段（client 渲染 + server 单字段合并校验的共享真相） ----------
+
+// ---------- 外置插件：清单类型 + 接口版本 + 纯函数校验（见 shared/src/plugin） ----------
+export {
+  PLUGIN_API_VERSION,
+  PLUGIN_KINDS,
+  PLUGIN_ID_RE,
+  PLUGIN_PLATFORM_ID_RE,
+  PLUGIN_MIN_HOST_INTERVAL_MS,
+  PLUGIN_MIN_AUTO_CONTINUE_MS,
+  PLUGIN_MAX_AUTO_CONTINUE_MS,
+  validatePluginManifest,
+  asPluginManifest,
+  canonicalJson,
+  type PluginKind,
+  type PluginManifest,
+  type PluginPlatformSpec,
+  type PluginAiProviderSpec,
+  type PluginReviewSchedulerSpec,
+  type ManifestValidation,
+} from './plugin/index.ts';
 
 export {
   COOKIE_FIELDS,

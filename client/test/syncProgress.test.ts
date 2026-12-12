@@ -6,6 +6,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SyncProgressJob, SyncProgressSnapshot } from '../../shared/src/index.ts'
+import { seedCatalog } from './catalogFixture.ts'
+
+// 标题里的平台名来自运行时目录（插件提供），测试前写入一份已装插件的目录
+seedCatalog()
 import {
   batchRows,
   batchStateText,

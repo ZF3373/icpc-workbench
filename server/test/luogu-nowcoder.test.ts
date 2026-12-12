@@ -7,7 +7,8 @@ import {
 } from '../src/adapters/luogu.ts';
 import { createNowcoderAdapter } from '../src/adapters/nowcoder.ts';
 import { ManualImportRequiredError } from '../src/adapters/types.ts';
-import { getAdapter, initAdapters } from '../src/adapters/index.ts';
+import { getAdapter } from '../src/adapters/index.ts';
+import { registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 
 function router(
   handlers: Record<string, (url: string) => unknown>,
@@ -789,7 +790,7 @@ test('manual-required error carries code MANUAL_REQUIRED', () => {
 });
 
 test('luogu/nowcoder registered in registry', () => {
-  initAdapters();
+  registerFixturePlatforms();
   assert.ok(getAdapter('luogu'));
   assert.ok(getAdapter('nowcoder'));
 });

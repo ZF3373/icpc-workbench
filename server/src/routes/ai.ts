@@ -42,7 +42,7 @@ import {
   type ParticipationSources,
   type ProblemSetResult,
 } from '../contests/participationSources.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { listPlatformDescriptors } from '../platform/index.ts';
 import type { ContestInfo } from '../../../shared/src/index.ts';
 import { SERVER_ROOT } from '../server-root.ts';
 
@@ -788,7 +788,7 @@ export function aiRoutes(
 
       // 读取已保存的平台 Cookie，供 fetch_url 认证抓取需登录的页面（如洛谷题单）
       const toolCookies: PlatformCookies = {};
-      for (const p of PLATFORMS) {
+      for (const p of listPlatformDescriptors()) {
         const c = db.prepare('SELECT value FROM settings WHERE key = ?').get(`cookie.${p.id}`) as { value: string } | undefined;
         const csrf = db.prepare('SELECT value FROM settings WHERE key = ?').get(`csrf.${p.id}`) as { value: string } | undefined;
         if (c || csrf) {

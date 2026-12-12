@@ -1,0 +1,29 @@
+{
+  "id": "icpc-oj-dashoj",
+  "name": "DashOJ",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "DashOJ 提交同步（评测记录页对游客开放，无需 Cookie）、公开题库、难度回填与赛事日历",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "dashoj",
+      "name": "DashOJ",
+      "nameEn": "DashOJ",
+      "hasOfficialApi": false,
+      "homepage": "https://dashoj.com",
+      "sync": "auto",
+      "hasBank": true,
+      "difficultyScale": "hydro-1-10",
+      "syncSources": ["none"],
+      "hasCalendar": true
+    },
+    "color": "#e879a6",
+    "hosts": {
+      "dashoj.com": 1500
+    },
+    "autoContinueDelayMs": 120000
+  }
+}

@@ -118,10 +118,11 @@ export function ReviewSchedulerCard() {
           </Tooltip>
         </Space>
 
-        <Space wrap>
+        <Space wrap size={8}>
           <span>目标保留率</span>
           <InputNumber
             size="small"
+            style={{ width: 88 }}
             min={FSRS_RETENTION_MIN}
             max={FSRS_RETENTION_MAX}
             step={0.01}
@@ -131,11 +132,14 @@ export function ReviewSchedulerCard() {
               // 只在值合法时才记草稿：清空输入框会给出 null，那不该把配置改成非法值
               if (typeof value === 'number') setDraft((d) => ({ ...d, retention: value }))
             }}
-            addonAfter="（越高复习越密）"
           />
-          <span>最长间隔</span>
+          <Tooltip title="目标保留率越高，复习排期越密">
+            <span className="muted-note">越高越密</span>
+          </Tooltip>
+          <span style={{ marginLeft: 8 }}>最长间隔</span>
           <InputNumber
             size="small"
+            style={{ width: 88 }}
             min={FSRS_MAX_INTERVAL_MIN}
             max={FSRS_MAX_INTERVAL_MAX}
             step={30}
@@ -144,8 +148,8 @@ export function ReviewSchedulerCard() {
             onChange={(value) => {
               if (typeof value === 'number') setDraft((d) => ({ ...d, maxInterval: value }))
             }}
-            addonAfter="天"
           />
+          <span className="muted-note">天</span>
           <Button size="small" type="primary" disabled={!dirty || saving} loading={saving} onClick={() => void saveDraft()}>
             保存参数
           </Button>

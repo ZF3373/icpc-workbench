@@ -17,12 +17,12 @@ import { settingsRoutes } from '../src/routes/settings.ts';
 import { DEFAULT_CONFIG } from '../src/config.ts';
 import {
   DEFAULT_REQUEST_INTERVAL_SCALE,
-  HOST_MIN_INTERVAL_MS,
   getRequestIntervalScale,
   hostOf,
+  liveHostIntervalTable,
   setRequestIntervalScale,
 } from '../src/net/hostThrottle.ts';
-import { PLATFORMS } from '../../shared/src/index.ts';
+import { listPlatformDescriptors } from '../src/platform/index.ts';
 
 async function withServer(fn: (db: Db, base: string) => Promise<void>): Promise<void> {
   const db = createDb(':memory:');
@@ -67,8 +67,10 @@ test('GET / 返回默认倍率 1× 与各平台 1× 基准间隔', async () => {
     const body = (await (await fetch(base)).json()) as SyncBody;
     assert.equal(body.sync.requestIntervalScale, 1);
     // 每个平台都有基准间隔，且等于节流表中该域名的安全下限
-    for (const p of PLATFORMS) {
-      const expected = HOST_MIN_INTERVAL_MS[hostOf(p.homepage)];
+    // 平台清单来自运行时注册表（测试里是夹具平台）；域名下限来自**活的**间隔表（插件登记）
+    const live = liveHostIntervalTable();
+    for (const p of listPlatformDescriptors()) {
+      const expected = live[hostOf(p.homepage)];
       assert.equal(typeof expected, 'number', `${p.id} 的 homepage 域名应在节流表中登记`);
       assert.equal(body.sync.requestIntervalBase[p.id], expected, `${p.id} 基准间隔应等于安全下限`);
       assert.ok(body.sync.requestIntervalBase[p.id]! >= 1500, `${p.id} 基准间隔应 ≥1.5s`);

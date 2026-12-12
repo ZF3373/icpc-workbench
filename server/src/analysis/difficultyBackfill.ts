@@ -29,7 +29,12 @@ import {
   type ClistLookup,
   type ClistTarget,
 } from './clistDifficulty.ts';
-import { HOST_MIN_INTERVAL_MS } from '../net/hostThrottle.ts';
+import {
+  DEFAULT_HOST_MIN_INTERVAL_MS,
+  intervalForHost,
+  liveHostIntervalTable,
+} from '../net/hostThrottle.ts';
+import { getPlatform } from '../platform/index.ts';
 import { qojTransportFetch } from '../net/qojTransport.ts';
 import type { BackfillProgress } from './backfillRun.ts';
 import { purifyTags } from '../import/problemWritePolicy.ts';
@@ -131,20 +136,23 @@ const NO_GAP_CACHE: ReadonlySet<PlatformId> = new Set<PlatformId>(['qoj']);
  * 注意这不是「平台没难度字段」——同步/题库路径仍会把 1-5 换算下来（标度 pta-level-5），
  * 只是那需要用户账号所在题集的教师标过档。
  */
-const NO_DIFFICULTY_SOURCE: ReadonlySet<PlatformId> = new Set<PlatformId>(['vjudge', 'pta']);
-
 /**
- * 该题是否存在任何难度来源。返回 false = 平台结构上给不出，直接记终态（写 gap_state），不计 failed。
+ * 该题名下的平台**是否可能提供难度**。
  *
- * 两类：
- * - 整个平台没有难度来源（VJudge 是转发站，难度要回原站查，见 NO_DIFFICULTY_SOURCE）
- * - 平台有来源，但**这个键**不在其难度体系内（牛客社区在线编程题的 `practice:<uuid>`：
- *   ACM 数字题号难度接口对它无意义，按数字去查必然查不到）
+ * 难度来源就是平台条目上的 `metaFetcher` 能力（插件声明）：
+ * - `'source'`：插件声明了 metaFetcher，走主链路；
+ * - `'none'`：平台条目在，但没声明（VJudge 这种转发站、PTA 这种公开题集难度恒为 0 的平台）
+ *   → 结构上给不出，直接记终态（写 gap_state），不计 failed；
+ * - `'unknown'`：平台条目根本不在注册表里（插件被卸载、库里残留未知平台串）→ 能力未知，
+ *   既不能声称终态（装回插件后还要重扫），也不能当成正常来源，按普通失败计。
+ *
+ * 注意：按题号形态细分（如牛客社区在线编程题的 `practice:<uuid>`）现在是插件自己的事 ——
+ * 插件的 metaFetcher 直接返回 null 即可。
  */
-function hasDifficultySource(platform: PlatformId, problemKey: string): boolean {
-  if (NO_DIFFICULTY_SOURCE.has(platform)) return false;
-  if (platform === 'nowcoder' && problemKey.startsWith('practice:')) return false;
-  return true;
+function difficultySourceOf(platform: PlatformId): 'source' | 'none' | 'unknown' {
+  const entry = getPlatform(platform);
+  if (!entry) return 'unknown';
+  return entry.caps.metaFetcher ? 'source' : 'none';
 }
 
 /** `gap_state` 列（CSV）→ 维度集合；脏值（未知维度、空串）逐项忽略，不让它影响回填 */
@@ -201,6 +209,12 @@ export interface ProblemMeta {
    * 可以记负缓存（记 difficulty + tags 两个维度），不必每轮重打 —— 见 BackfillInfo.denied。
    */
   denied?: boolean;
+  /**
+   * 插件声明：**这道题**在该平台结构上没有元数据来源（按题号形态判定，如牛客社区练习题的
+   * UUID 不是 ACM 题库 id）。与 `null`（没找到 / 请求失败）不同 —— 它不发请求、可记终态，
+   * 回填器据此计 missing 而不是 failed（见 recordNoSource）。
+   */
+  noSource?: boolean;
 }
 
 /** 单平台回填结果 */
@@ -282,15 +296,25 @@ const JISUANKE_BANK_PAGE = 20;
  * - 引用常量而不是写死数字：改下限时这里自动跟随，不会两边漂移。
  */
 const FLOOR_MS = {
-  luogu: HOST_MIN_INTERVAL_MS['www.luogu.com.cn'],
-  nowcoder: HOST_MIN_INTERVAL_MS['ac.nowcoder.com'],
-  daimayuan: HOST_MIN_INTERVAL_MS['bs.daimayuan.top'],
-  dashoj: HOST_MIN_INTERVAL_MS['dashoj.com'],
-  shumeng: HOST_MIN_INTERVAL_MS['oj.shumeng.tech'],
-  leetcode: HOST_MIN_INTERVAL_MS['leetcode.cn'],
-  jisuanke: HOST_MIN_INTERVAL_MS['www.jisuanke.com'],
-  atcoder: HOST_MIN_INTERVAL_MS['kenkoooo.com'],
+  get luogu() { return floorMsOf('www.luogu.com.cn'); },
+  get nowcoder() { return floorMsOf('ac.nowcoder.com'); },
+  get daimayuan() { return floorMsOf('bs.daimayuan.top'); },
+  get dashoj() { return floorMsOf('dashoj.com'); },
+  get shumeng() { return floorMsOf('oj.shumeng.tech'); },
+  get leetcode() { return floorMsOf('leetcode.cn'); },
+  get jisuanke() { return floorMsOf('www.jisuanke.com'); },
+  get atcoder() { return floorMsOf('kenkoooo.com'); },
 } as const;
+
+/**
+ * 某域名当前的安全下限（毫秒）。
+ *
+ * 主程序不再内置任何 OJ：域名下限由插件登记进**活的间隔表**（`liveHostIntervalTable()`），
+ * 所以必须每次现取 —— 插件装上之前这些域名在表里不存在，落兜底间隔。
+ */
+function floorMsOf(host: string): number {
+  return intervalForHost(host, liveHostIntervalTable(), DEFAULT_HOST_MIN_INTERVAL_MS);
+}
 
 /**
  * 平台限速与失败保护：
@@ -320,7 +344,10 @@ const PLATFORM_LIMITS: Record<PlatformId, { delayMs: number; failLimit: number |
   // 洛谷：唯一的逐题平台。delayMs 取主机安全下限（4s/题）—— 线上与全局节流取较大者，不额外变慢，
   // 但保证不走节流层时也不会用 0.3s/题 的频率连发（那正是会招风控的节奏）。
   // 一轮最坏耗时 = maxPerRun × delayMs ≈ 400 × 4s ≈ 27 分钟（可用设置页倍率整体调慢）。
-  luogu: { delayMs: FLOOR_MS.luogu, failLimit: 8, maxPerRun: 400 },
+  // 用 getter：站点下限由插件在启动时登记，模块初始化那一刻表里还没有这些域名。
+  get luogu() {
+    return { delayMs: FLOOR_MS.luogu, failLimit: 8, maxPerRun: 400 };
+  },
   // 代码源：整表 JSON 分页扫描（见 fetchDaimayuanTable）→ 不再逐题请求
   daimayuan: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
   // DashOJ：同为 Hydro 整表 JSON 分页扫描（见 fetchDashojTable）→ 不逐题请求
@@ -378,9 +405,9 @@ const DEFAULT_PLATFORM_LIMITS = { delayMs: 0, failLimit: null, maxPerRun: 0 } as
  * 但不走节流层时也不会用「作品站最低要求」的频率连发。
  */
 const SCAN_DELAY_MS = {
-  leetcode: FLOOR_MS.leetcode,
-  jisuanke: FLOOR_MS.jisuanke,
-  atcoder: FLOOR_MS.atcoder,
+  get leetcode() { return FLOOR_MS.leetcode; },
+  get jisuanke() { return FLOOR_MS.jisuanke; },
+  get atcoder() { return FLOOR_MS.atcoder; },
 } as const;
 
 /** 一次回填运行的上下文：整表平台只拉一次，逐题平台用共享的 tag 字典 */
@@ -416,6 +443,13 @@ interface BackfillCtx {
    * 逐题模式每题一个真实请求 → 见 backfillPlatform 的 perProblemDelayMs）。
    */
   ncSearch: boolean;
+  /**
+   * 读某平台在设置页保存的**平台级**凭据（`cookie.<id>` / `ua.<id>` 影子值）。
+   *
+   * 只给回填链路里「非账号」场景用（如 QOJ 读比赛页补题号字母）；账号级凭据不经这里。
+   * 插件的 metaFetcher 通过同一个 ctx 拿到它。
+   */
+  readCredential?: (platform: string) => { cookie: string; ua: string } | null;
 }
 
 /**
@@ -1317,6 +1351,24 @@ export async function fetchProblemMeta(
   problemKey: string,
   ctx: BackfillCtx,
 ): Promise<ProblemMeta | null> {
+  // 主程序不再内置任何 OJ：取数逻辑只来自平台条目的 metaFetcher 能力（由插件提供）。
+  // 没装插件 / 插件没声明这项能力 → 返回 null（由调用方按「无难度来源」记终态）。
+  const fetcher = getPlatform(platform)?.caps.metaFetcher;
+  if (!fetcher) return null;
+  const meta = await fetcher(problemKey, ctx);
+  return meta === null ? null : (meta as unknown as ProblemMeta);
+}
+
+/** 内置平台的单题元数据获取（下面的 switch 是搬迁前的唯一实现）。
+ *
+ * 主程序不再内置任何 OJ，本函数在生产链路里**不可达**（`fetchProblemMeta` 只查注册表）。
+ * 保留它只给测试夹具用：`test/helpers/fixturePlatforms.ts` 把它接成夹具平台条目的
+ * `metaFetcher`，让既有回填测试继续覆盖同一套取数逻辑。第二轮随接口扩展一并删除。 */
+export async function fetchBuiltinProblemMeta(
+  platform: PlatformId,
+  problemKey: string,
+  ctx: BackfillCtx,
+): Promise<ProblemMeta | null> {
   switch (platform) {
     case 'luogu': {
       ctx.luoguTagDict ??= fetchLuoguTagDict(ctx.fetchFn);
@@ -1341,8 +1393,11 @@ export async function fetchProblemMeta(
       return (await platformTable('jisuanke', ctx)).get(problemKey) ?? null;
     case 'nowcoder': {
       const id = ncProblemIdFromKey(problemKey);
-      // Community practice UUIDs are not ACM bank IDs; querying that bank cannot enrich them.
-      if (!/^\d+$/.test(id)) return null;
+      // 社区练习题的 UUID 不是 ACM 题库 id：本题在该平台结构上没有元数据来源（发请求也查不到）。
+      // 返回 noSource 让回填器记终态，而不是每轮重扫、每轮计 failed。
+      if (!/^\d+$/.test(id)) {
+        return { difficulty: null, nativeDifficulty: null, difficultyScale: null, tags: null, title: null, noSource: true };
+      }
       // 目标少 → 逐题 keyword 搜索：整表是几百页的白扫，且降序上限内到不了小题号（见阈值注释）
       if (ctx.ncSearch) {
         const info = await fetchNcProblemInfo(ctx.fetchFn, id);
@@ -1569,6 +1624,7 @@ export async function backfillDifficulties(
     }),
     gapCheckedAt: new Date().toISOString(),
     ncSearch: ncTargets > 0 && ncTargets <= NOWCODER_PROBLEM_SEARCH_MAX,
+    readCredential: (p) => readPlatformCredential(db, p as PlatformId),
     // clist.by 备选（issue #57）：显式开启 **且** 设置页已配置 Key 才建立状态。
     // 未配置时不建立 → 整条链路一次请求都不会发（而不是每题失败一次）。
     clist: (() => {
@@ -1804,6 +1860,42 @@ async function backfillPlatform(
     }
   };
 
+  /**
+   * 「这道题在该平台结构上没有难度来源」的终态：写 gap_state（difficulty + tags 两个维度），
+   * 计 missing 而**不是** failed，并记明细。两条入口共用：
+   * - 平台条目没声明 metaFetcher（如 VJudge 转发站、PTA 公开题集）；
+   * - 插件按题号判定本题无来源（返回 `noSource`，如牛客社区练习题的 UUID 不是 ACM 题库 id）。
+   */
+  const recordNoSource = (t: BackfillTarget, result: PlatformBackfillResult): void => {
+    openTx();
+    const miss = before.get(t.platform, t.problemKey) as GapColumns | undefined;
+    if (miss) {
+      const g = nextGapState({
+        platform: t.platform,
+        oldState: miss.gap_state,
+        oldCheckedAt: miss.gap_checked_at,
+        meta: null,
+        tagsFromUpstream: null,
+        definitiveAbsence: true,
+        checkedAt: ctx.gapCheckedAt,
+        after: miss,
+      });
+      // 标签维度也一并记为「无来源」：转发站/社区题同样没有标签源，
+      // 不记的话这些行会因为 tags = '[]' 继续留在目标里，每轮重扫。
+      const state = g.state === null ? 'difficulty,tags' : g.state.includes('tags') ? g.state : g.state + ',tags';
+      const checkedAt = g.checkedAt ?? ctx.gapCheckedAt;
+      writeGap.run(state, checkedAt, t.platform, t.problemKey);
+      batchedWrites += 1;
+      if (batchedWrites >= WRITE_BATCH) flushTx();
+    }
+    result.missing += 1;
+    result.details.push({
+      problemKey: t.problemKey,
+      action: 'missing',
+      note: '该平台不提供难度数据（已记为终态，不再重复查询）',
+    });
+  };
+
   try {
     report(0);
     for (let i = 0; i < targets.length; i += 1) {
@@ -1825,30 +1917,8 @@ async function backfillPlatform(
        * 现在写 gap_state 作为显式终态（difficulty + tags 两个维度都记为「无来源」），
        * 由 isGapCached 在 TTL 内跳过；计数走 missing（「平台不提供」）而不是 failed（「这次没成功」）。
        */
-      if (!hasDifficultySource(platform, t.problemKey)) {
-        openTx();
-        const miss = before.get(platform, t.problemKey) as GapColumns | undefined;
-        if (miss) {
-          const g = nextGapState({
-            platform,
-            oldState: miss.gap_state,
-            oldCheckedAt: miss.gap_checked_at,
-            meta: null,
-            tagsFromUpstream: null,
-            definitiveAbsence: true,
-            checkedAt: ctx.gapCheckedAt,
-            after: miss,
-          });
-          // 标签维度也一并记为「无来源」：转发站/社区题同样没有标签源，
-          // 不记的话这些行会因为 tags = '[]' 继续留在目标里，每轮重扫。
-          const state = g.state === null ? 'difficulty,tags' : g.state.includes('tags') ? g.state : g.state + ',tags';
-          const checkedAt = g.checkedAt ?? ctx.gapCheckedAt;
-          writeGap.run(state, checkedAt, platform, t.problemKey);
-          batchedWrites += 1;
-          if (batchedWrites >= WRITE_BATCH) flushTx();
-        }
-        r.missing += 1;
-        r.details.push({ problemKey: t.problemKey, action: 'missing', note: '该平台不提供难度数据（已记为终态，不再重复查询）' });
+      if (difficultySourceOf(platform) === 'none') {
+        recordNoSource(t, r);
         continue;
       }
       if (limits.failLimit !== null && consecutiveFails >= limits.failLimit) {
@@ -1872,6 +1942,17 @@ async function backfillPlatform(
           break;
         }
         failed = true;
+      }
+      /**
+       * 插件按题号判定「本题在该平台结构上没有元数据来源」（返回 `noSource`）。
+       *
+       * 例如牛客社区练习题的题号是 UUID，不是 ACM 题库 id —— 插件比主程序更清楚自己平台的
+       * 题号形态，所以在**不发请求**的情况下直接声明无来源。处理与「平台没有 metaFetcher」
+       * 完全一致：记终态、计 missing、不写 failed，下一轮不再重扫。
+       */
+      if (meta !== null && meta.noSource === true) {
+        recordNoSource(t, r);
+        continue;
       }
       /**
        * clist.by 备选（issue #57）：主来源没给难度时，再用第三方站点追问一次。
@@ -2206,3 +2287,8 @@ export function nextGapState(i: GapInput): {
   const checkedAt = state === null ? null : added ? i.checkedAt : i.oldCheckedAt;
   return { state, checkedAt, changed: state !== i.oldState || checkedAt !== i.oldCheckedAt };
 }
+
+/**
+ * （历史）内置平台的 metaFetcher 回调注入 —— 主程序不再内置任何 OJ，这个断循环钩子随之删除：
+ * `fetchProblemMeta` 只查注册表，平台条目的 metaFetcher 由插件提供。
+ */

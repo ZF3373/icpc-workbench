@@ -1,0 +1,29 @@
+{
+  "id": "icpc-oj-leetcode",
+  "name": "LeetCode",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "力扣中国（leetcode.cn）提交同步（需配置 Cookie）、公开题库、难度回填与赛事日历",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "leetcode",
+      "name": "LeetCode",
+      "nameEn": "LeetCode",
+      "hasOfficialApi": false,
+      "homepage": "https://leetcode.cn",
+      "sync": "cookie",
+      "hasBank": true,
+      "difficultyScale": "leetcode-tier",
+      "syncSources": ["none"],
+      "hasCalendar": true
+    },
+    "color": "#ffa116",
+    "hosts": {
+      "leetcode.cn": 1500
+    },
+    "autoContinueDelayMs": 120000
+  }
+}

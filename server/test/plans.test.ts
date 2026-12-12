@@ -4,7 +4,7 @@ import { createDb, type Db } from '../src/db/index.ts';
 import { insertNormalized } from '../src/import/importService.ts';
 import type { NormalizedSubmission } from '../../shared/src/index.ts';
 import { AiProvider } from '../src/ai/provider.ts';
-import { initAdapters } from '../src/adapters/index.ts';
+import { registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 import {
   buildPlanPackage,
   computeUserLevel,
@@ -256,7 +256,7 @@ test('savePlan fuzzy-matches problem by title when AI omits url and key is wrong
 });
 
 test('savePlan builds url from adapter when problem unknown in db', () => {
-  initAdapters();
+  registerFixturePlatforms();
   const planId = savePlan(db, 1, {
     title: '适配器兜底',
     goal: '',

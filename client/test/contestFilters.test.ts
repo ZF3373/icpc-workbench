@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ParticipatedContest } from '../../shared/src/index.ts'
 import * as view from '../src/pages/contestsView.ts'
+import { seedCatalog } from './catalogFixture.ts'
 
 function contest(id: string, over: Partial<ParticipatedContest> = {}): ParticipatedContest {
   return {
@@ -60,6 +61,8 @@ test('补题筛选与活动排序独立：补旧题不改变默认参赛时间�
 })
 
 test('赛事视图从 URL 恢复；非法参数回退，QOJ 切到日历时清除不支持的筛选', () => {
+  // 平台清单由插件提供：QOJ 在目录里但没声明 hasCalendar，参赛页可选、日历页签要丢掉
+  seedCatalog()
   const params = new URLSearchParams('tab=participated&platform=qoj&q=4071&progress=pending&evidence=inferred&sort=activity&page=3')
   const state = view.readContestView(params)
   assert.equal(state.tab, 'participated')

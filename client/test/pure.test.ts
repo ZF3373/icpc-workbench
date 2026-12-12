@@ -16,6 +16,7 @@ import {
   toneVar,
 } from '../src/ui.ts'
 import { assembleCookie, buildCookieItem, mergeCookieFields, splitCookieFields, type CookieFieldDef } from '../src/cookies.ts'
+import { seedCatalog } from './catalogFixture.ts'
 
 // ---------- ui.ts 纯展示函数 ----------
 
@@ -88,11 +89,13 @@ describe('ui.ts', () => {
   })
 
   describe('platformName', () => {
-    it('returns display name for known platforms', () => {
+    it('returns display name from the runtime catalog (plugins)', () => {
+      seedCatalog()
       assert.equal(platformName('codeforces'), 'Codeforces')
       assert.equal(platformName('luogu'), '洛谷')
     })
-    it('falls back to id for unknown platform', () => {
+    it('falls back to id for a platform not in the catalog', () => {
+      seedCatalog()
       assert.equal(platformName('unknown' as never), 'unknown')
     })
   })

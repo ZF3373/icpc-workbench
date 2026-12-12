@@ -37,6 +37,7 @@ const PAGE_KEYWORDS: Record<string, string> = {
   '/calendar': '日历 打卡 calendar 签到 出勤',
   '/reviews': '复习 review 间隔 记忆 重做',
   '/contests': '赛事 比赛 contest 报名 rating',
+  '/plugins': '插件 plugin 扩展 安装 官方 第三方 卸载',
   '/settings': '设置 setting 配置 账号 同步 偏好 主题',
   '/about': '关于 about 版本 更新 反馈',
 }

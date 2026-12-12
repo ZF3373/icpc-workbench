@@ -1,0 +1,20 @@
+/**
+ * 「插件」页：按需扩展工作台能力（OJ 平台 / AI 提供商 / 复习排期算法）。
+ *
+ * 2026-12 从设置页独立出来：插件决定的是「软件有哪些能力」，不是某项偏好配置，
+ * 放在设置里既难找也和「设置」页的其它卡片不是一回事。侧边栏入口在「扩展」组。
+ */
+import PageHeader from '../components/PageHeader'
+import PluginsPanel from './plugins/PluginsPanel'
+
+export default function Plugins() {
+  return (
+    <div>
+      <PageHeader
+        title="插件"
+        description="装哪个插件就有哪个功能；卸载只删插件文件，已有的刷题数据保留"
+      />
+      <PluginsPanel />
+    </div>
+  )
+}

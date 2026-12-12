@@ -10,12 +10,12 @@
 import {
   buildCookieItem,
   cookieFieldValue,
-  cookieOnlyFieldsOf,
   mergeCookieFields,
   splitCookieFields,
   type CookieFieldDef,
 } from '../../shared/src/index.ts'
 import type { PlatformId } from '../../shared/src/index.ts'
+import { credentialFieldsFor } from './platformCredentialFields'
 
 export type { CookieFieldDef }
 export { buildCookieItem, cookieFieldValue, mergeCookieFields, splitCookieFields }
@@ -68,7 +68,7 @@ export function assembleCookie(
     .join('; ')
 }
 
-/** 平台参与 Cookie 头的字段（排除 configOnly 项） */
+/** 平台参与 Cookie 头的字段（排除 configOnly 项；字段表来自服务端下发的插件声明） */
 export function cookieDefsOf(platform: PlatformId): CookieFieldDef[] {
-  return cookieOnlyFieldsOf(platform)
+  return credentialFieldsFor(String(platform)).filter((f) => !f.configOnly)
 }

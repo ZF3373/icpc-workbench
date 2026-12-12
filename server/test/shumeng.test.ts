@@ -10,11 +10,12 @@ import {
   shumengPidOf,
   submissionTimeIso,
 } from '../src/adapters/shumeng.ts';
-import { getAdapter, initAdapters } from '../src/adapters/index.ts';
+import { getAdapter } from '../src/adapters/index.ts';
+import { registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 import { SyncError } from '../src/adapters/types.ts';
 import { parseProblemListText } from '../src/problems/parseProblemList.ts';
 import { toCfRating } from '../../shared/src/difficulty.ts';
-import { platformMeta } from '../../shared/src/index.ts';
+import { getPlatform } from '../src/platform/index.ts';
 
 /**
  * 曙梦 OJ 适配器测试（oj.shumeng.tech，Hydro JSON 模式）。
@@ -184,10 +185,10 @@ test('shumeng: identify 从首页 UserContext 反查账号，游客会话明确�
 });
 
 test('shumeng: 平台元数据的 identify 标记与适配器能力一致', () => {
-  initAdapters();
+  registerFixturePlatforms();
   const adapter = getAdapter('shumeng');
   assert.equal(typeof adapter?.identify, 'function');
-  assert.equal(platformMeta('shumeng').identify, true);
+  assert.equal(getPlatform('shumeng')?.meta.identify, true);
 });
 
 test('shumeng: parseShumengJson merges rdocs + pdict (pid/title/judgeAt)', () => {
@@ -333,7 +334,7 @@ test('shumeng: checkAuth 区分有效/失效 Cookie', async () => {
 // ---------- 注册 / 链接 / 难度 ----------
 
 test('shumeng: registered via initAdapters, problemUrl format', () => {
-  initAdapters();
+  registerFixturePlatforms();
   assert.equal(getAdapter('shumeng')?.platform, 'shumeng');
   const adapter = createShumengAdapter();
   assert.equal(adapter.problemUrl({ problemKey: 'AAA1000' }), 'https://oj.shumeng.tech/p/AAA1000');

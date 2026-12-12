@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { canonicalTag, expandTag, filterNoiseTags } from '../../../shared/src/index.ts';
 import type { PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { hasPlatform, listPlatformDescriptors } from '../platform/index.ts';
 import { nativeDifficultyLabel } from '../../../shared/src/difficulty.ts';
 import { CF_RATING_MAX, CF_RATING_MIN } from '../../../shared/src/difficulty.ts';
 import {
@@ -24,7 +24,7 @@ import {
   requestBackfillStop,
   setBackfillProgress,
 } from '../analysis/backfillRun.ts';
-import { fetchLuoguBank, fetchNowcoderBank, fetchCodeforcesBank, fetchLeetcodeBank, fetchAtcoderBank, fetchDaimayuanBank, fetchDashojBank, fetchShumengBank, fetchJisuankeBank, fetchPtaBank } from '../adapters/problemBank.ts';
+import { getPlatform } from '../platform/index.ts';
 import type { LuoguProblemType } from '../adapters/problemBank.ts';
 import { upsertBankProblems } from '../import/bankService.ts';
 import { problemKeypointsCte, knowledgeTagsJoinSql, knowledgeTagsCoalesceSql, knowledgeTagsExpr, appendAnnotations, effectiveDataDir, tombstoneLine } from '../knowledge/store.ts';
@@ -387,7 +387,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
    */
   r.get('/', (req, res) => {
     const { platform } = req.query;
-    if (typeof platform === 'string' && !PLATFORMS.some((p) => p.id === platform)) {
+    if (typeof platform === 'string' && !hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${String(platform)}` });
     }
     const filters = parseFilters(req.query as Record<string, unknown>);
@@ -412,7 +412,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
    */
   r.get('/page', (req, res) => {
     const { platform } = req.query;
-    if (typeof platform === 'string' && !PLATFORMS.some((p) => p.id === platform)) {
+    if (typeof platform === 'string' && !hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${String(platform)}` });
     }
     const filters = parseFilters(req.query as Record<string, unknown>);
@@ -464,7 +464,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
    */
   r.get('/facets', (req, res) => {
     const { platform } = req.query;
-    if (typeof platform === 'string' && !PLATFORMS.some((p) => p.id === platform)) {
+    if (typeof platform === 'string' && !hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${String(platform)}` });
     }
     const filters = parseFilters(req.query as Record<string, unknown>);
@@ -485,7 +485,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     const difficulty: Record<string, number> = {};
     for (const key of Object.keys(DIFFICULTY_BUCKETS)) difficulty[key] = 0;
     const platformCounts: Record<string, number> = {};
-    for (const p of PLATFORMS) platformCounts[p.id] = 0;
+    for (const p of listPlatformDescriptors()) platformCounts[p.id] = 0;
     const tagCounts = new Map<string, number>();
     for (const row of rows) {
       difficulty[bucketName(row.difficulty)] += 1;
@@ -497,7 +497,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     res.json({
       total: rows.length,
       difficulty,
-      platforms: PLATFORMS.map((p) => ({ id: p.id, name: p.name, count: platformCounts[p.id] ?? 0 })),
+      platforms: listPlatformDescriptors().map((p) => ({ id: p.id, name: p.name, count: platformCounts[p.id] ?? 0 })),
       tags: [...tagCounts.entries()]
         .map(([tag, count]) => ({ tag, count }))
         .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)),
@@ -514,20 +514,26 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
   // atcoderTags：用洛谷 AT 镜像题给 AtCoder 题补算法标签（覆盖有限，命中计数随响应回传）。
   r.post('/bank', asyncHandler(async (req, res) => {
     const { platform, max, luoguMinDifficulty, luoguTypes, atcoderTags, full } = req.body ?? {};
-    // QOJ 没有公开题库页（站点在 Cloudflare 挑战之后，且平台数据模型里没有难度字段）：
-    // 明确拒绝而不是落到默认分支去拉别的平台 —— 否则前端会以为「QOJ 题库已入库」。
-    if (platform === 'qoj') {
+    // 题库能力从平台注册表取：内置平台与外置插件走同一条判定。
+    // 没有 bankFetcher 的平台（如 QOJ：站点在 Cloudflare 挑战之后且无难度字段）明确拒绝，
+    // 而不是落到默认分支去拉别的平台 —— 否则前端会以为「题库已入库」。
+    const bankEntry = typeof platform === 'string' ? getPlatform(platform) : undefined;
+    if (!bankEntry) {
+      // 可用平台清单**运行时生成**（含外置插件平台）：写死的清单会在装了插件之后撒谎，
+      // 也会在插件卸载后继续推荐一个不存在的平台。
+      const available = listPlatformDescriptors()
+        .filter((p) => getPlatform(p.id)?.caps.bankFetcher !== undefined)
+        .map((p) => p.id);
       return res.status(400).json({
-        error: 'qoj 无公开题库页（站点在 Cloudflare 挑战之后，且平台无难度字段），不支持拉取题库',
+        error: `platform 非法: ${String(platform)}（当前可拉题库的平台：${available.join(' / ')}）`,
       });
     }
-    if (
-      platform !== 'luogu' && platform !== 'nowcoder' &&
-      platform !== 'codeforces' && platform !== 'leetcode' &&
-      platform !== 'atcoder' && platform !== 'daimayuan' &&
-      platform !== 'jisuanke' && platform !== 'dashoj' && platform !== 'shumeng' && platform !== 'pta'
-    ) {
-      return res.status(400).json({ error: 'platform 需为 luogu / nowcoder / codeforces / leetcode / atcoder / daimayuan / jisuanke / dashoj / shumeng / pta' });
+    const bankFetcher = bankEntry.caps.bankFetcher;
+    if (!bankFetcher) {
+      // 报错里同时给出平台 id 与名称：id 便于对日志/接口调用，名称便于用户直接看懂是哪个平台
+      return res.status(400).json({
+        error: `${platform}（${bankEntry.meta.name}）没有公开题库拉取能力：该平台不支持拉取题库`,
+      });
     }
     // 已停用的平台不拉题库（与同步一致：停用 = 不再向该站点发请求）
     if (!isPlatformEnabled(snapshotLookup(readSettingsSnapshot(db)), platform as PlatformId)) {
@@ -571,26 +577,8 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
         ? luoguMinDifficulty
         : undefined;
     try {
-      const fetcher =
-        platform === 'luogu'
-          ? fetchLuoguBank
-          : platform === 'nowcoder'
-            ? fetchNowcoderBank
-            : platform === 'leetcode'
-              ? fetchLeetcodeBank
-              : platform === 'atcoder'
-                ? fetchAtcoderBank
-            : platform === 'daimayuan'
-              ? fetchDaimayuanBank
-              : platform === 'dashoj'
-                ? fetchDashojBank
-                : platform === 'shumeng'
-                  ? fetchShumengBank
-                  : platform === 'jisuanke'
-                    ? fetchJisuankeBank
-                    : platform === 'pta'
-                      ? fetchPtaBank
-                      : fetchCodeforcesBank;
+      // 题库拉取器来自平台注册表（内置平台与外置插件同一条路径）
+      const fetcher = bankFetcher;
       // 增量游标（docId 升序平台专用，目前 DashOJ / 曙梦 OJ 的 Hydro fetcher 会读取/产出）：
       // 从 settings 读上次游标传给 fetcher → 只拉尾部新增题；full=true 时跳过游标强制全量重扫。
       // 其它平台的 fetcher 忽略 incrementalFrom、也不产出 cursor，故此处按平台泛化处理即可。
@@ -931,7 +919,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
    */
   r.patch('/:platform/:key/difficulty', (req, res) => {
     const { platform, key } = req.params;
-    if (!PLATFORMS.some((p) => p.id === platform)) {
+    if (!hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${platform}` });
     }
     const platformId = platform as PlatformId;
@@ -977,7 +965,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
   // 记录用户自述的卡点。code 可省略（= 非知识点摩擦）。
   r.post('/:platform/:key/intent', (req, res) => {
     const { platform, key } = req.params;
-    if (!PLATFORMS.some((p) => p.id === platform)) {
+    if (!hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${platform}` });
     }
     const outcome = req.body?.outcome;
@@ -1037,7 +1025,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
   // WHERE 带题目域与 user_id：id 是全局自增，不带域就成了「猜 id 删任意人记录」的越权口。
   r.delete('/:platform/:key/intents/:intentId', (req, res) => {
     const { platform, key } = req.params;
-    if (!PLATFORMS.some((p) => p.id === platform)) {
+    if (!hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${platform}` });
     }
     const intentId = Number(req.params.intentId);

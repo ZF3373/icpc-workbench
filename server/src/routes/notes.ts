@@ -11,7 +11,7 @@ import {
   writeContestNote,
   writeProblemNote,
 } from '../notes/store.ts';
-import { PLATFORMS } from '../../../shared/src/index.ts';
+import { hasPlatform } from '../platform/index.ts';
 
 /**
  * 题目 / 比赛 的独立笔记（issue #71）。
@@ -57,7 +57,7 @@ export function notesRoutes(db: Db): Router {
    */
   r.get('/problem/:platform/:problemKey', (req, res) => {
     const { platform, problemKey } = req.params;
-    if (!PLATFORMS.some((p) => p.id === platform)) {
+    if (!hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${platform}` });
     }
     if (!problemKey || problemKey.length > 200) {
@@ -73,7 +73,7 @@ export function notesRoutes(db: Db): Router {
    */
   r.put('/problem/:platform/:problemKey', (req, res) => {
     const { platform, problemKey } = req.params;
-    if (!PLATFORMS.some((p) => p.id === platform)) {
+    if (!hasPlatform(platform)) {
       return res.status(400).json({ error: `platform 非法: ${platform}` });
     }
     if (!problemKey || problemKey.length > 200) {
@@ -116,7 +116,7 @@ export function notesRoutes(db: Db): Router {
       if (!item || typeof item !== 'object') continue;
       const { platform, problemKey } = item as Record<string, unknown>;
       if (typeof platform !== 'string' || typeof problemKey !== 'string') continue;
-      if (!PLATFORMS.some((p) => p.id === platform) || !problemKey || problemKey.length > 200) continue;
+      if (!hasPlatform(platform) || !problemKey || problemKey.length > 200) continue;
       identities.push(problemNoteKey(platform, problemKey));
     }
     if (identities.length > 1000) return res.status(400).json({ error: 'problems 一次最多 1000 条' });

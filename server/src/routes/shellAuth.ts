@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { PlatformId } from '../../../shared/src/index.ts';
-import { COOKIE_FIELDS, PLATFORMS } from '../../../shared/src/index.ts';
+import { credentialFieldsOf, listPlatformDescriptors } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 
@@ -59,9 +59,12 @@ const HEARTBEAT_STALE_MS = 3 * 60_000;
 /** message 只用于界面展示，截断防壳侧意外超长 */
 const MESSAGE_MAX = 512;
 
-/** 需要凭据的平台（与 shared COOKIE_FIELDS 同口径）；纯公开 API 平台没有登录窗意义 */
+/**
+ * 需要凭据的平台（内置取自 shared COOKIE_FIELDS，外置插件平台取自其清单声明）；
+ * 纯公开 API 平台没有登录窗意义。
+ */
 function isCookiePlatform(p: string): p is PlatformId {
-  return (COOKIE_FIELDS[p as PlatformId] ?? []).length > 0;
+  return credentialFieldsOf(p).length > 0;
 }
 
 export function shellAuthRoutes(db: Db): Router {
@@ -149,7 +152,7 @@ export function shellAuthRoutes(db: Db): Router {
 
   // 供测试与文档对照：当前支持登录抓取的平台清单
   r.get('/platforms', (_req, res) => {
-    res.json({ platforms: PLATFORMS.filter((p) => isCookiePlatform(p.id)).map((p) => p.id) });
+    res.json({ platforms: listPlatformDescriptors().filter((p) => isCookiePlatform(p.id)).map((p) => p.id) });
   });
 
   return r;

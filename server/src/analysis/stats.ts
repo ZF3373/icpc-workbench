@@ -1,5 +1,6 @@
 import type { PlatformId } from '../../../shared/src/index.ts';
-import { PLATFORMS, canonicalTag } from '../../../shared/src/index.ts';
+import { canonicalTag } from '../../../shared/src/index.ts';
+import { listPlatformIds } from '../platform/index.ts';
 import { compareDifficultyBuckets, difficultyBucketOf } from '../../../shared/src/difficulty.ts';
 import type { Db } from '../db/index.ts';
 import { filterNoiseTags } from './tags.ts';
@@ -218,9 +219,10 @@ export function computeOverall(
   }>;
 
   const byPlatform = new Map<PlatformId, MutableStat>();
-  // 始终显示全部接入平台（含 0 数据），避免平台列表中缺失（如洛谷未同步时仍展示）
-  for (const p of PLATFORMS) {
-    byPlatform.set(p.id, { attempts: 0, ac: 0 });
+  // 始终显示全部接入平台（含 0 数据），避免平台列表中缺失（如洛谷未同步时仍展示）。
+  // 清单取运行时注册表（含外置插件带来的平台）——否则装了插件、同步了数据，统计里也永远没有它
+  for (const p of listPlatformIds()) {
+    byPlatform.set(p as PlatformId, { attempts: 0, ac: 0 });
   }
   const byDifficulty = new Map<string, MutableStat>();
   const byTag = new Map<string, MutableStat>();

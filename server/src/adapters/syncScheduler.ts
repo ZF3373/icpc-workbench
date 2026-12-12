@@ -9,25 +9,22 @@
  * - 进程内实现：服务重启后续拉计划丢失，但补全游标（backfill_page）已持久化，用户再点一次同步即续上。
  * - 任一轮失败（尤其鉴权/限流）→ 立即停止该平台续拉（避免把过期 Cookie 打成风控）。
  */
-import type { SyncResult } from '../../../shared/src/index.ts';
-import { AUTO_CONTINUE_DELAY_MS, type PlatformId } from '../../../shared/src/index.ts';
+import type { SyncResult, PlatformId } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import type { SettingLookup } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { syncPlatform, isSyncBusyResult } from './sync.ts';
+import { getPlatform } from '../platform/index.ts';
 
 /**
- * 平台续拉间隔（毫秒）：本次整体翻倍（原 20s–90s → 40s–180s）。
+ * 取某平台的续拉间隔（毫秒）。
  *
- * 理由：续拉是「用户点一次同步后自动连打」的路径，也是短时间请求密度最高的来源；
- * 单次上限下调（默认 300）后每轮请求量本就变小，把间隔拉开可进一步降低触发风控的概率。
- * 代价是补全历史的总时长变长——轮数上限也相应下调（见 DEFAULT_AUTO_CONTINUE_ROUNDS），
- * 用户可再次点击同步继续补。
- *
- * 各平台的值写在平台定义里（shared/src/platforms/*.ts 的 `autoContinueDelayMs`），这里再导出
- * 供排期与测试使用；新增平台漏写会在类型检查时报错。
+ * 节奏由插件在自己的清单里声明（`autoContinueDelayMs`），平台注册表是运行时真相；
+ * 注册表里没有这个平台（插件没装）时用保守的默认值。
  */
-export { AUTO_CONTINUE_DELAY_MS };
+export function autoContinueDelayOf(platform: PlatformId | string): number {
+  return getPlatform(platform)?.autoContinueDelayMs ?? 60_000;
+}
 
 /** 一次点击同步后最多自动续拉几轮（原 6）：更少的自动轮次 = 更低的短时请求密度 */
 export const DEFAULT_AUTO_CONTINUE_ROUNDS = 3;
@@ -103,7 +100,7 @@ export function scheduleAutoContinue(database: Db, platform: PlatformId, handle:
   // 不能让「同步成功但没启动后台调度」变成同步失败
   if (!deps) return null;
   if (jobs.has(platform)) return jobs.get(platform)!.state;
-  const delay = AUTO_CONTINUE_DELAY_MS[platform] ?? 60_000;
+  const delay = autoContinueDelayOf(platform);
   const state: AutoContinueState = {
     platform,
     handle,
@@ -161,7 +158,7 @@ async function runRoundInner(platform: PlatformId): Promise<void> {
   }
   // 执行期间任务可能已被取消（手动同步抢占 / __resetSyncSchedulerForTest）：不再排期
   if (jobs.get(platform) !== job) return;
-  const delay = AUTO_CONTINUE_DELAY_MS[platform] ?? 60_000;
+  const delay = autoContinueDelayOf(platform);
   if (result !== null && isSyncBusyResult(result)) {
     // 非抢占来源（days 窗口 / 模板页例题同步）正持有同平台互斥锁：本轮没跑成但队列不能死——
     // DB 里仍是 sync_truncated=1，用户被告知「再次点击同步可继续补全」。把 errors 当失败

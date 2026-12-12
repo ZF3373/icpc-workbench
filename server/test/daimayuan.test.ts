@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDaimayuanAdapter, objectIdToTimestamp, isLoginRedirect, parseDaimayuanJson } from '../src/adapters/daimayuan.ts';
 import { ManualImportRequiredError } from '../src/adapters/types.ts';
-import { getAdapter, initAdapters } from '../src/adapters/index.ts';
+import { getAdapter } from '../src/adapters/index.ts';
+import { registerFixturePlatforms } from './helpers/fixturePlatforms.ts';
 
 /**
  * 代码源适配器测试（JSON 模式）。
@@ -259,7 +260,7 @@ test('daimayuan: checkAuth validates via own /record page (needs handle)', async
 });
 
 test('daimayuan: registered via initAdapters, problemUrl format', () => {
-  initAdapters();
+  registerFixturePlatforms();
   assert.equal(getAdapter('daimayuan')?.platform, 'daimayuan');
   const adapter = createDaimayuanAdapter();
   assert.equal(adapter.problemUrl({ problemKey: '7' }), 'https://bs.daimayuan.top/p/7');

@@ -1,7 +1,8 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDb, type Db } from '../src/db/index.ts';
-import { PLATFORMS } from '../../shared/src/index.ts';
+import { runtimePlatformRows } from '../src/db/settings.ts';
+// 主程序不再内置任何 OJ：平台行由插件安装时登记（ensurePlatformRow），seed 不播种平台
 
 let db: Db;
 
@@ -38,11 +39,12 @@ test('schema creates all tables', () => {
   }
 });
 
-test('seeds platforms and default user (me)', () => {
+test('seeds runtime platforms (插件加载后登记) and default user (me)', () => {
   const platformCount = db.prepare('SELECT COUNT(*) AS c FROM platforms').get() as {
     c: number;
   };
-  assert.equal(platformCount.c, PLATFORMS.length);
+  // 主程序不再内置任何 OJ：建库时只登记**运行时清单**里的平台（测试进程里是夹具平台）
+  assert.equal(platformCount.c, runtimePlatformRows().length);
   const user = db.prepare('SELECT id, username FROM users').get() as {
     id: number;
     username: string;

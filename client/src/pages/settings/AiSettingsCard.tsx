@@ -80,6 +80,10 @@ export interface SettingsAiData {
  * antd 5 起 `InputNumber` 的 `addonAfter` 已弃用（每次进设置页 6 处各刷一条控制台告警），
  * 官方推荐用 `Space.Compact` 把单位拼成一个附件块。这里统一成一个组件，避免 6 处各写一遍、
  * 又各自长歪；单位用 `disabled` 的 Button，视觉上就是 addonAfter 的等效形态（灰底、贴边）。
+ *
+ * 宽度：竖排 Form 里控件的可用宽度是整行（七百多像素），`block` 的数字框会被拉成一条长廊，
+ * 数字贴最左、单位贴最右，中间全是空框——很难看也难点。默认收窄到 200px，
+ * 需要撑满时由调用方用 `style={{ width: ... }}` 覆盖。
  */
 function NumberUnitInput({
   unit,
@@ -88,7 +92,7 @@ function NumberUnitInput({
   ...rest
 }: Omit<InputNumberProps<number>, 'addonAfter'> & { unit: string }) {
   return (
-    <Space.Compact block className={className}>
+    <Space.Compact block className={className} style={{ maxWidth: 200 }}>
       <InputNumber<number> {...rest} size={size} style={{ width: '100%', ...rest.style }} />
       <Button disabled className="compact-unit" size={size}>
         {unit}

@@ -1,0 +1,29 @@
+{
+  "id": "icpc-oj-daimayuan",
+  "name": "代码源",
+  "version": "1.0.0",
+  "kind": "platform",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "代码源（bs.daimayuan.top）提交同步（需配置 sid Cookie）、公开题库、难度回填与赛事日历",
+  "main": "plugin.mjs",
+  "platform": {
+    "meta": {
+      "id": "daimayuan",
+      "name": "代码源",
+      "nameEn": "Daimayuan",
+      "hasOfficialApi": false,
+      "homepage": "https://bs.daimayuan.top",
+      "sync": "cookie",
+      "hasBank": true,
+      "difficultyScale": "hydro-1-10",
+      "syncSources": ["none"],
+      "hasCalendar": true
+    },
+    "color": "#f2965c",
+    "hosts": {
+      "bs.daimayuan.top": 1500
+    },
+    "autoContinueDelayMs": 120000
+  }
+}

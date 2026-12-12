@@ -22,6 +22,8 @@ import {
   setRequestIntervalScale,
   bucketOf,
   intervalForHost,
+  liveHostIntervalTable,
+  listRuntimeHostIntervals,
 } from '../src/net/hostThrottle.ts';
 
 /** 可控时钟 + 假睡眠（不真正等待，睡眠即推进时钟），并记录每次睡眠时长 */
@@ -248,8 +250,10 @@ test('hostThrottle: 统计每域累计请求数与最近一次请求时刻（同
   assert.deepEqual(throttle.stats('a.test'), { requests: 0, lastRequestAt: 0 }, 'reset 同时清空统计');
 });
 
-test('hostThrottle: 生产间隔表覆盖 8 个平台且不低于各适配器自带页间延迟', () => {
-  // 各适配器自带的页间延迟（server/src/adapters/*.ts），节流层必须是更慢的下限
+test('hostThrottle: 插件声明的站点间隔覆盖各平台且不低于适配器自带页间延迟', () => {
+  // 主程序不再内置任何 OJ：平台站点的间隔由插件清单的 hosts 声明，加载时并入活的间隔表
+  // （这里由 test/setup.ts 的夹具平台注册）。各适配器自带的页间延迟见 server/src/adapters/*.ts，
+  // 节流层必须是更慢的下限。
   const adapterPageDelay: Record<string, number> = {
     'codeforces.com': 500,
     'atcoder.jp': 1000,
@@ -262,12 +266,20 @@ test('hostThrottle: 生产间隔表覆盖 8 个平台且不低于各适配器自
     'pintia.cn': 1200, // PTA 适配器的 PAGE_DELAY_MS
     'passport.pintia.cn': 1200, // 同一适配器（checkAuth/identify 走该子域）
   };
+  const table = liveHostIntervalTable();
   for (const [host, delay] of Object.entries(adapterPageDelay)) {
-    const interval = HOST_MIN_INTERVAL_MS[host];
-    assert.equal(typeof interval, 'number', `${host} 应有显式间隔配置`);
+    const interval = table[host];
+    assert.equal(typeof interval, 'number', `${host} 应由插件声明显式间隔`);
     assert.ok(interval! >= delay * 1.5, `${host} 的节流间隔(${interval})应显著高于适配器自带延迟(${delay})`);
   }
   assert.ok(DEFAULT_HOST_MIN_INTERVAL_MS > 0);
+  // 12 个官方插件声明的站点都进了运行时覆盖表，且主程序的常量表里不再有任何平台域名
+  const declared = listRuntimeHostIntervals();
+  assert.ok(Object.keys(declared).length >= 13, `插件应声明 ≥13 个站点，实际 ${Object.keys(declared).join(',')}`);
+  for (const host of Object.keys(adapterPageDelay)) {
+    assert.ok(host in declared, `${host} 应来自插件声明而不是主程序常量`);
+    assert.equal(HOST_MIN_INTERVAL_MS[host], undefined, `${host} 不应再出现在主程序的内置下限表里`);
+  }
 });
 
 test('hostThrottle: 安全下限足够保守（1× 时各站均 ≥ 官方要求的 2 倍裕度）', () => {
@@ -278,14 +290,16 @@ test('hostThrottle: 安全下限足够保守（1× 时各站均 ≥ 官方要求
     'codeforces.com': 500, // CF 建议 ≤2 req/s
     'kenkoooo.com': 1000, // ≥1s
   };
+  const table = liveHostIntervalTable();
   for (const [host, min] of Object.entries(officialMin)) {
     assert.ok(
-      HOST_MIN_INTERVAL_MS[host]! >= min * 2,
-      `${host} 安全下限(${HOST_MIN_INTERVAL_MS[host]})应 ≥ 官方要求(${min})的 2 倍`,
+      table[host]! >= min * 2,
+      `${host} 安全下限(${table[host]})应 ≥ 官方要求(${min})的 2 倍`,
     );
   }
-  // 其余无明确官方阈值的站点也统一抬到 ≥1.5s
-  for (const [host, interval] of Object.entries(HOST_MIN_INTERVAL_MS)) {
+  // 其余插件声明的站点也统一抬到 ≥1.5s
+  const declared = listRuntimeHostIntervals();
+  for (const [host, interval] of Object.entries(declared)) {
     if (officialMin[host] === undefined) {
       assert.ok(interval >= 1500, `${host} 安全下限(${interval})应 ≥1500ms`);
     }
@@ -294,11 +308,11 @@ test('hostThrottle: 安全下限足够保守（1× 时各站均 ≥ 官方要求
   // 洛谷风控在各平台中最严：间隔必须取全表最长一档，不得回落到短间隔组。
   // 例外：clist.by 的 6s 来自官方「10 次/分钟」的 API 配额（issue #57 的第三方难度源），
   // 属于**合同额度**而不是风控经验值，比洛谷更长是有据可依的。
-  const luogu = HOST_MIN_INTERVAL_MS['www.luogu.com.cn']!;
+  const luogu = declared['www.luogu.com.cn']!;
   const quotaDriven = new Set(['clist.by']);
-  for (const [host, interval] of Object.entries(HOST_MIN_INTERVAL_MS)) {
+  for (const [host, interval] of [...Object.entries(declared), ...Object.entries(HOST_MIN_INTERVAL_MS)]) {
     if (quotaDriven.has(host)) continue;
-    assert.ok(luogu >= interval!, `洛谷间隔(${luogu})应不短于任一平台（${host}=${interval}）`);
+    assert.ok(luogu >= interval!, `洛谷间隔(${luogu})应不短于任一站点（${host}=${interval}）`);
   }
 });
 

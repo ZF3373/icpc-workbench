@@ -2,18 +2,24 @@
  * 平台品牌色 / 平台名 / 训练任务类型语义（原 ui.ts 第三节+三·五节）。
  * 聚合入口仍是 ui.ts。
  */
-import { PLATFORMS, type PlatformId } from '../../shared/src/index.ts'
+import type { PlatformId } from '../../shared/src/index.ts'
+import { platformDisplayOf } from './platformCatalog'
 
-export { PLATFORMS }
-export { PLATFORM_COLOR } from '../../shared/src/index.ts'
 export type { PlatformId } from '../../shared/src/index.ts'
 
-// id→name 的 O(1) 索引：platformName 在列表渲染等热路径被逐行调用，
-// 每次 PLATFORMS.find 线性扫（menuConfig 同场景已用 Map，此处对齐口径）
-const PLATFORM_NAME_BY_ID = new Map<string, string>(PLATFORMS.map((p) => [p.id as string, p.name]))
+/**
+ * 平台展示名。
+ *
+ * 主程序与前端都不再内置任何 OJ：名称只来自服务端下发的平台目录（插件提供），
+ * 目录里没有这个平台时回退 id 本身。
+ */
+export function platformName(id: PlatformId | string): string {
+  return platformDisplayOf(String(id)).name
+}
 
-export function platformName(id: PlatformId): string {
-  return PLATFORM_NAME_BY_ID.get(id) ?? id
+/** 平台品牌色（目录里没有这个平台时用中性灰） */
+export function platformColor(id: PlatformId | string): string {
+  return platformDisplayOf(String(id)).color
 }
 
 /* ============================================================
