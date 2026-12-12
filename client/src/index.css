@@ -2813,6 +2813,24 @@ button.dist-row:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* 已写优先的两段分界：写过的在上，剩下的按课程顺序从这里继续（细线夹一行说明） */
+.template-group-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 10px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.template-group-divider::before,
+.template-group-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
 .code-editor {
   border: 1px solid var(--line);
   border-radius: 10px;

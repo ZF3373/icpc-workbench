@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -11,6 +11,7 @@ import {
   Modal,
   Popconfirm,
   Popover,
+  Segmented,
   Select,
   Space,
   Tag,
@@ -62,6 +63,12 @@ import { del, get, patch, post, put } from '../api'
 import { TEMPLATE_EXPORT_OPTIONS, type TemplateExportFormat } from '../templateExport'
 import { readJson, writeJson } from '../persistence.ts'
 import { readTemplateViewState, writeTemplateViewState } from '../templateView.ts'
+import {
+  orderCategoryTemplates,
+  readTemplateOrderMode,
+  writeTemplateOrderMode,
+  type TemplateOrderMode,
+} from '../templateOrder.ts'
 import { CP_ALGORITHMS, buildArticleAskText } from '../../../shared/src/readingRefs.ts'
 import { openExternal } from '../externalLinks'
 import type { TemplateCategoryInfo, TemplateContentInfo, TemplateExampleInfo, TemplateItemInfo, TemplatesResponse, TemplateStatus } from '../types'
@@ -223,6 +230,11 @@ export default function Templates() {
   const [contentDraft, setContentDraft] = useState<TemplateContentInfo>({ code: '', idea: '', complexity: '', url: '' })
   const [syncingId, setSyncingId] = useState<string>()
   const [exporting, setExporting] = useState(false)
+  /**
+   * 条目顺序：默认「已写优先」。用户反馈写过的模板被埋在几十讲里，每次都要滚着找；
+   * 默认把写过的顶到分类最前面，按课程顺序学的人可以切回「课程顺序」（偏好本地持久化）。
+   */
+  const [orderMode, setOrderMode] = useState<TemplateOrderMode>(readTemplateOrderMode)
   const [dragCat, setDragCat] = useState<string | null>(null)
   const [dragOverCat, setDragOverCat] = useState<{ key: string; pos: 'before' | 'after' } | null>(null)
   /** 拖拽源分类 key（ref 即时读写，不依赖 state 异步更新） */
@@ -783,6 +795,23 @@ export default function Templates() {
 
   const cat = useMemo(() => data?.categories.find((c) => c.key === activeCat), [data, activeCat])
 
+  /**
+   * 当前分类的条目顺序。序号（ordinal）始终按下发顺序，排序只换位置：
+   * 写了一条就让后面几十讲全部换号，找「第 07 讲」的人会当场找不着。
+   */
+  const listing = useMemo(
+    () => orderCategoryTemplates(cat?.templates ?? [], orderMode),
+    [cat, orderMode],
+  )
+
+  const changeOrderMode = (mode: TemplateOrderMode) => {
+    if (mode === orderMode) return
+    setOrderMode(mode)
+    writeTemplateOrderMode(mode)
+    // 换了顺序等于重排这一屏：回到分类顶部，别停在上一份列表的中段
+    setPageScroll(0)
+  }
+
   /** 阅读弹窗按 id 派生：保存状态 / 例题同步后 load() 会换 data 引用，弹窗内容随之更新 */
   const viewingTemplate = useMemo(() => {
     if (!viewingId) return null
@@ -1028,10 +1057,22 @@ export default function Templates() {
         <section>
           {cat && (
             <>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                <p className="band-desc" style={{ margin: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                <p className="band-desc" style={{ margin: 0, flex: 1, minWidth: 160 }}>
                   {cat.description}
                 </p>
+                <Tooltip title="默认把写过模板的排在最前面；想按课程顺序从头看可以切回来">
+                  <Segmented
+                    size="small"
+                    aria-label="条目排序方式"
+                    value={orderMode}
+                    onChange={(value) => changeOrderMode(value as TemplateOrderMode)}
+                    options={[
+                      { label: '已写优先', value: 'written' },
+                      { label: '课程顺序', value: 'course' },
+                    ]}
+                  />
+                </Tooltip>
                 {/* 两种分类都能删：自建标签真删（连带模板，需确认），内置分类删的是可见性（可恢复） */}
                 <Button
                   size="small"
@@ -1058,105 +1099,112 @@ export default function Templates() {
                   />
                 </Card>
               ) : (
-                cat.templates.map((t, idx) => {
+                listing.rows.map(({ template: t, ordinal }, idx) => {
                   const acCount = t.examples.filter((ex) => ex.ac).length
                   const content = contentOf(t)
                   const hasContent = !!(content.code?.trim() || content.idea?.trim())
                   return (
-                    <Card
-                      key={t.id}
-                      size="small"
-                      hoverable
-                      className={`template-card${t.status === 'mastered' ? ' template-mastered' : ''}`}
-                      style={{ marginBottom: 10 }}
-                      onClick={(e) => {
-                        // 卡片整体可点开阅读卡片；标题栏里的按钮 / 链接保持自己的动作
-                        if ((e.target as HTMLElement).closest('button, a, input, .ant-popconfirm')) return
-                        setViewingId(t.id)
-                      }}
-                      title={
-                        <span className="today-problem-head">
-                          <span className="mono template-ordinal">{String(idx + 1).padStart(2, '0')}</span>
-                          <span
-                            className="today-problem-title"
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => setViewingId(t.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
-                                setViewingId(t.id)
-                              }
-                            }}
-                          >
-                            {t.name}
-                          </span>
-                          {t.legacyName && (
-                            <Tooltip
-                              title={`这一讲按具体经典问题改过名，原来叫「${t.legacyName}」。改名只换标题，你之前写的代码、笔记与学习状态都还在这张卡片下。`}
+                    <Fragment key={t.id}>
+                      {/* 已写优先时在这里画分界：上面是写过的，下面按课程顺序继续 */}
+                      {idx === listing.pinnedCount && listing.pinnedCount > 0 && (
+                        <div className="template-group-divider">
+                          <span>其余 {listing.rows.length - listing.pinnedCount} 讲还没写</span>
+                        </div>
+                      )}
+                      <Card
+                        size="small"
+                        hoverable
+                        className={`template-card${t.status === 'mastered' ? ' template-mastered' : ''}`}
+                        style={{ marginBottom: 10 }}
+                        onClick={(e) => {
+                          // 卡片整体可点开阅读卡片；标题栏里的按钮 / 链接保持自己的动作
+                          if ((e.target as HTMLElement).closest('button, a, input, .ant-popconfirm')) return
+                          setViewingId(t.id)
+                        }}
+                        title={
+                          <span className="today-problem-head">
+                            <span className="mono template-ordinal">{String(ordinal).padStart(2, '0')}</span>
+                            <span
+                              className="today-problem-title"
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => setViewingId(t.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault()
+                                  setViewingId(t.id)
+                                }
+                              }}
                             >
-                              <span className="template-legacy-name">原「{t.legacyName}」</span>
-                            </Tooltip>
-                          )}
-                          <span className="template-stars" title={`难度 ${t.difficulty}/5`}>
-                            {'★'.repeat(t.difficulty)}
-                          </span>
-                          <span className="template-tier">{templateTierLabel(t.difficulty)}</span>
-                          {t.custom && <Tag color="geekblue">自建</Tag>}
-                          {t.status === 'mastered' && (
-                            <Tag color="success" className="dot-tag">
-                              已掌握
-                            </Tag>
-                          )}
-                          {t.status === 'learning' && (
-                            <Tag color="processing" className="dot-tag">
-                              学习中
-                            </Tag>
-                          )}
-                        </span>
-                      }
-                      extra={
-                        <Space size={0} onClick={(e) => e.stopPropagation()}>
-                          {!t.custom && (
-                            <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openContentEditor(t)}>
-                              {hasContent ? '编辑' : '写入'}
-                            </Button>
-                          )}
-                          {t.custom && (
-                            <>
-                              <Tooltip title="编辑模板">
-                                <Button size="small" type="text" icon={<EditOutlined />} aria-label="编辑模板" onClick={() => openEdit(t)} />
+                              {t.name}
+                            </span>
+                            {t.legacyName && (
+                              <Tooltip
+                                title={`这一讲按具体经典问题改过名，原来叫「${t.legacyName}」。改名只换标题，你之前写的代码、笔记与学习状态都还在这张卡片下。`}
+                              >
+                                <span className="template-legacy-name">原「{t.legacyName}」</span>
                               </Tooltip>
-                              <Popconfirm title="删除该自建模板？" okText="删除" cancelText="取消" onConfirm={() => removeCustom(t)}>
-                                <Tooltip title="删除模板">
-                                  <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label="删除模板" />
+                            )}
+                            <span className="template-stars" title={`难度 ${t.difficulty}/5`}>
+                              {'★'.repeat(t.difficulty)}
+                            </span>
+                            <span className="template-tier">{templateTierLabel(t.difficulty)}</span>
+                            {t.custom && <Tag color="geekblue">自建</Tag>}
+                            {t.status === 'mastered' && (
+                              <Tag color="success" className="dot-tag">
+                                已掌握
+                              </Tag>
+                            )}
+                            {t.status === 'learning' && (
+                              <Tag color="processing" className="dot-tag">
+                                学习中
+                              </Tag>
+                            )}
+                          </span>
+                        }
+                        extra={
+                          <Space size={0} onClick={(e) => e.stopPropagation()}>
+                            {!t.custom && (
+                              <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openContentEditor(t)}>
+                                {hasContent ? '编辑' : '写入'}
+                              </Button>
+                            )}
+                            {t.custom && (
+                              <>
+                                <Tooltip title="编辑模板">
+                                  <Button size="small" type="text" icon={<EditOutlined />} aria-label="编辑模板" onClick={() => openEdit(t)} />
                                 </Tooltip>
-                              </Popconfirm>
-                            </>
+                                <Popconfirm title="删除该自建模板？" okText="删除" cancelText="取消" onConfirm={() => removeCustom(t)}>
+                                  <Tooltip title="删除模板">
+                                    <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label="删除模板" />
+                                  </Tooltip>
+                                </Popconfirm>
+                              </>
+                            )}
+                            <Button size="small" type="text" icon={<EyeOutlined />} onClick={() => setViewingId(t.id)}>
+                              查看
+                            </Button>
+                          </Space>
+                        }
+                      >
+                        <div className="template-brief">
+                          {t.tags.slice(0, 4).map((tag) => (
+                            <Tag key={tag} color={tagColor(tag)}>
+                              {tag}
+                            </Tag>
+                          ))}
+                          {t.examples.length > 0 && (
+                            <Tag className={acCount > 0 ? 'template-brief-ac' : undefined}>
+                              例题 {acCount > 0 ? `${acCount}/${t.examples.length} AC` : t.examples.length}
+                            </Tag>
                           )}
-                          <Button size="small" type="text" icon={<EyeOutlined />} onClick={() => setViewingId(t.id)}>
-                            查看
-                          </Button>
-                        </Space>
-                      }
-                    >
-                      <div className="template-brief">
-                        {t.tags.slice(0, 4).map((tag) => (
-                          <Tag key={tag} color={tagColor(tag)}>
-                            {tag}
-                          </Tag>
-                        ))}
-                        {t.examples.length > 0 && (
-                          <Tag className={acCount > 0 ? 'template-brief-ac' : undefined}>
-                            例题 {acCount > 0 ? `${acCount}/${t.examples.length} AC` : t.examples.length}
-                          </Tag>
-                        )}
-                        {!t.custom && !hasContent && <Tag color="warning">待写入</Tag>}
-                        <span className="template-brief-text">
-                          {(t.custom ? t.idea : (t.outline ?? '')).slice(0, 70)}…
-                        </span>
-                      </div>
-                    </Card>
+                          {!t.custom && !hasContent && <Tag color="warning">待写入</Tag>}
+                          <span className="template-brief-text">
+                            {(t.custom ? t.idea : (t.outline ?? '')).slice(0, 70)}…
+                          </span>
+                        </div>
+                      </Card>
+                    </Fragment>
                   )
                 })
               )}
