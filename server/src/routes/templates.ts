@@ -22,6 +22,7 @@ import { templateTierBadge } from '../../../shared/src/index.ts';
 import { getPlatform } from '../platform/index.ts';
 import { readingRefsOf } from '../../../shared/src/readingRefs.ts';
 import { compileTypstToPdf, renderTemplatesTypst } from '../templates/typst.ts';
+import { chineseOrdinal } from '../templates/sectionNumber.ts';
 
 interface ProgressRow {
   template_id: string;
@@ -219,38 +220,46 @@ const codeFence = (lang: string, code: string): string => {
   return `${ticks}${lang}\n${code}\n${ticks}`;
 };
 
+/**
+ * 导出一条模板（自建 / 内置同一形状）。
+ *
+ * 合并成一种结构是这次改动的核心：导出的组织方式从「按来源」改成「按课程分类」，
+ * 同一个分类下的条目不该因为来源不同被拆到两章去。两者只有侧重差异——内置条目
+ * 多一份大纲要点，自建模板的链接算「出处」而不是「参考链接」——缺省一律用空串 / null。
+ */
+export interface ExportEntry {
+  id: string;
+  /** 自建模板：标题后标「自建」，不再单独成章 */
+  custom: boolean;
+  name: string;
+  difficulty: number;
+  tags: string[];
+  /** 内置条目的大纲要点；自建模板为空串 */
+  outline: string;
+  status: string;
+  note: string | null;
+  code: string;
+  idea: string;
+  complexity: string;
+  url: string | null;
+}
+
+/** 导出的一个分类块（内置分类或用户自建标签） */
+export interface ExportGroup {
+  key: string;
+  name: string;
+  /** 用户自建标签：分块标题上标一下，免得和自己的课程大纲混在一起 */
+  custom: boolean;
+  entries: ExportEntry[];
+}
+
 export interface ExportBundle {
   version: number;
   exportedAt: string;
   customCount: number;
   builtinNoteCount: number;
-  customTemplates: Array<{
-    id: string;
-    category: string;
-    name: string;
-    difficulty: number;
-    tags: string[];
-    code: string;
-    idea: string;
-    complexity: string;
-    url: string | null;
-    status: string;
-    note: string | null;
-  }>;
-  builtinNotes: Array<{
-    id: string;
-    name: string;
-    category: string;
-    difficulty: number;
-    tags: string[];
-    outline: string;
-    status: string;
-    note: string | null;
-    code: string | null;
-    idea: string | null;
-    complexity: string | null;
-    url: string | null;
-  }>;
+  /** 按课程分类分块：内置分类按大纲顺序，自建标签接在其后；只收写过内容的条目 */
+  groups: ExportGroup[];
 }
 
 export interface TemplatesRouteOptions {
@@ -260,8 +269,9 @@ export interface TemplatesRouteOptions {
 }
 
 /**
- * 汇总可导出的「自己写过的模板」：全部自建模板 + 内置课程条目中用户写入过内容的笔记。
- * 数据结构与渲染解耦——Markdown 现已落地，后续 Word / PDF 生成器复用同一份 bundle。
+ * 汇总可导出的「自己写过的模板」：内置课程条目中写入过内容的条目 + 全部自建模板，
+ * **按课程分类分块**（内置分类按大纲顺序，自建标签接在其后，分类内自建模板排在内置之后）。
+ * 数据结构与渲染解耦——Markdown 与 PDF 共用同一份 bundle。
  */
 function buildExportBundle(db: Db): ExportBundle {
   const progress = loadProgress(db);
@@ -269,119 +279,140 @@ function buildExportBundle(db: Db): ExportBundle {
   const customRows = db
     .prepare('SELECT * FROM custom_templates WHERE user_id = ? ORDER BY category_key, id')
     .all(DEFAULT_USER_ID) as unknown as CustomRow[];
+  const customCategories = loadCustomCategories(db);
   const categoryNames = new Map([
     ...CURRICULUM.map((category) => [category.key, category.name] as const),
-    ...loadCustomCategories(db).map((category) => [category.key, category.name] as const),
+    ...customCategories.map((category) => [category.key, category.name] as const),
   ]);
 
-  const customTemplates = customRows.map((row) => {
-    const id = customId(row.id);
-    const p = progress.get(id);
-    return {
-      id,
-      category: categoryNames.get(row.category_key) ?? row.category_key,
-      name: row.name,
-      difficulty: Math.min(5, Math.max(1, row.difficulty)),
-      tags: safeTags(row.tags),
-      code: row.code,
-      idea: row.idea ?? '',
-      complexity: row.complexity ?? '',
-      url: row.url,
-      status: p?.status ?? 'todo',
-      note: p?.note ?? null,
-    };
-  });
+  /** 分类 key → 条目：内置按大纲顺序先进，自建模板接在所属分类的末尾 */
+  const byCategory = new Map<string, ExportEntry[]>();
+  const push = (key: string, entry: ExportEntry): void => {
+    const list = byCategory.get(key) ?? [];
+    list.push(entry);
+    byCategory.set(key, list);
+  };
 
-  const builtinNotes: ExportBundle['builtinNotes'] = [];
   for (const cat of CURRICULUM) {
     for (const t of cat.templates) {
       const content = contentMap.get(t.id);
       // 只导出用户真正写过内容的内置条目（代码或思路非空），避免把整本空课程大纲倒出来
       if (!content?.code?.trim() && !content?.idea?.trim()) continue;
       const p = progress.get(t.id);
-      builtinNotes.push({
+      push(cat.key, {
         id: t.id,
+        custom: false,
         name: t.name,
-        category: cat.name,
         difficulty: t.difficulty,
         tags: t.tags,
         outline: t.outline,
         status: p?.status ?? 'todo',
         note: p?.note ?? null,
-        code: content.code,
-        idea: content.idea,
-        complexity: content.complexity,
+        code: content.code ?? '',
+        idea: content.idea ?? '',
+        complexity: content.complexity ?? '',
         url: content.url,
       });
+    }
+  }
+
+  for (const row of customRows) {
+    const id = customId(row.id);
+    const p = progress.get(id);
+    push(row.category_key, {
+      id,
+      custom: true,
+      name: row.name,
+      difficulty: Math.min(5, Math.max(1, row.difficulty)),
+      tags: safeTags(row.tags),
+      outline: '',
+      status: p?.status ?? 'todo',
+      note: p?.note ?? null,
+      code: row.code,
+      idea: row.idea ?? '',
+      complexity: row.complexity ?? '',
+      url: row.url,
+    });
+  }
+
+  const groups: ExportGroup[] = [];
+  const addGroup = (key: string, name: string, custom: boolean): void => {
+    const entries = byCategory.get(key);
+    if (!entries?.length) return;
+    groups.push({ key, name, custom, entries });
+    byCategory.delete(key);
+  };
+  for (const cat of CURRICULUM) addGroup(cat.key, cat.name, false);
+  for (const cat of customCategories) addGroup(cat.key, cat.name, true);
+  // 分类被删（隐藏）后，挂在下面的自建模板仍要导出：删分类只是让自己看不见它，
+  // 模板内容本身没消失，导出时不能连内容一起丢。
+  for (const [key, entries] of byCategory) {
+    groups.push({ key, name: categoryNames.get(key) ?? key, custom: true, entries });
+  }
+
+  let customCount = 0;
+  let builtinNoteCount = 0;
+  for (const group of groups) {
+    for (const entry of group.entries) {
+      if (entry.custom) customCount += 1;
+      else builtinNoteCount += 1;
     }
   }
 
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
-    customCount: customTemplates.length,
-    builtinNoteCount: builtinNotes.length,
-    customTemplates,
-    builtinNotes,
+    customCount,
+    builtinNoteCount,
+    groups,
   };
 }
 
-/** 把导出 bundle 渲染成人读 Markdown（分类分节、代码围栏、难度星标、状态/笔记） */
+/** 分块标题：「基础算法（3 篇）」 / 自建标签再多标一句 */
+const groupTitle = (group: ExportGroup): string =>
+  group.custom
+    ? `${group.name}（自建标签 · ${group.entries.length} 篇）`
+    : `${group.name}（${group.entries.length} 篇）`;
+
+/** 把导出 bundle 渲染成人读 Markdown（按课程分类分块、代码围栏、难度星标、状态/笔记） */
 function renderTemplatesMarkdown(db: Db): string {
   const bundle = buildExportBundle(db);
   const ts = new Date().toLocaleString('zh-CN', { hour12: false });
   const out: string[] = [];
   out.push('# ICPC 算法模板库 · 导出', '');
   out.push(`> 导出时间：${ts}  `);
-  out.push(`> 自建模板：${bundle.customCount} 篇 · 内置模板笔记：${bundle.builtinNoteCount} 篇`, '');
+  out.push(
+    `> 自建模板：${bundle.customCount} 篇 · 内置模板笔记：${bundle.builtinNoteCount} 篇` +
+      (bundle.groups.length > 0 ? ` · ${bundle.groups.length} 个分类` : ''),
+    '',
+  );
   out.push('---', '');
 
-  if (bundle.customCount === 0 && bundle.builtinNoteCount === 0) {
+  if (bundle.groups.length === 0) {
     out.push('暂无可导出的模板 —— 你还没有自建模板，也没有在内置课程条目里写入模板内容。', '');
     return out.join('\n');
   }
 
-  let n = 0;
-  if (bundle.customCount > 0) {
-    out.push(`## 一、自建模板（${bundle.customCount} 篇）`, '');
-    for (const t of bundle.customTemplates) {
-      n++;
-      out.push(`### ${n}. ${t.name}`, '');
-      out.push(`- **分类：** ${t.category}`);
+  bundle.groups.forEach((group, groupIndex) => {
+    out.push(`## ${chineseOrdinal(groupIndex + 1)}、${groupTitle(group)}`, '');
+    group.entries.forEach((t, index) => {
+      out.push(`### ${index + 1}. ${t.name}${t.custom ? ' · 自建' : ''}`, '');
       out.push(`- **难度：** ${templateTierBadge(t.difficulty)}`);
       if (t.tags.length) out.push(`- **标签：** ${t.tags.join('、')}`);
-      if (t.complexity) out.push(`- **复杂度：** ${t.complexity}`);
-      if (t.url) out.push(`- **出处：** ${t.url}`);
+      if (t.complexity.trim()) out.push(`- **复杂度：** ${t.complexity}`);
+      if (t.url) out.push(`- **${t.custom ? '出处' : '参考链接'}：** ${t.url}`);
       if (t.status !== 'todo') out.push(`- **状态：** ${EXPORT_STATUS_LABEL[t.status] ?? t.status}`);
       if (t.note) out.push(`- **笔记：** ${t.note}`);
       out.push('');
-      if (t.idea.trim()) out.push('**思路与备注**', '', t.idea.trim(), '');
-      if (t.code.trim()) out.push('**模板代码**', '', codeFence('cpp', t.code.trimEnd()), '');
+      if (t.outline.trim()) out.push('**大纲要点**', '', t.outline.trim(), '');
+      if (t.idea.trim()) out.push(t.custom ? '**思路与备注**' : '**我的思路**', '', t.idea.trim(), '');
+      if (t.code.trim()) {
+        out.push(t.custom ? '**模板代码**' : '**我的模板**', '', codeFence('cpp', t.code.trimEnd()), '');
+      }
       out.push('---', '');
-    }
-  }
-
-  if (bundle.builtinNoteCount > 0) {
-    const titleNum = bundle.customCount > 0 ? '二' : '一';
-    out.push(`## ${titleNum}、内置模板笔记（${bundle.builtinNoteCount} 篇）`, '');
-    let m = 0;
-    for (const t of bundle.builtinNotes) {
-      m++;
-      out.push(`### ${m}. ${t.name}`, '');
-      out.push(`- **分类：** ${t.category}`);
-      out.push(`- **难度：** ${templateTierBadge(t.difficulty)}`);
-      if (t.tags.length) out.push(`- **标签：** ${t.tags.join('、')}`);
-      if (t.complexity) out.push(`- **复杂度：** ${t.complexity}`);
-      if (t.url) out.push(`- **参考链接：** ${t.url}`);
-      if (t.status !== 'todo') out.push(`- **状态：** ${EXPORT_STATUS_LABEL[t.status] ?? t.status}`);
-      if (t.note) out.push(`- **笔记：** ${t.note}`);
-      out.push('');
-      out.push('**大纲要点**', '', t.outline, '');
-      if (t.idea && t.idea.trim()) out.push('**我的思路**', '', t.idea.trim(), '');
-      if (t.code && t.code.trim()) out.push('**我的模板**', '', codeFence('cpp', t.code.trimEnd()), '');
-      out.push('---', '');
-    }
-  }
+    });
+    out.push('');
+  });
 
   return out.join('\n');
 }

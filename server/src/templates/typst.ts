@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { renderMarkdownToTypst } from './markdownTypst.ts';
+import { chineseOrdinal } from './sectionNumber.ts';
 import { typstString } from './typstEscape.ts';
 import { templateTierLabel } from '../../../shared/src/index.ts';
 import type { ExportBundle } from '../routes/templates.ts';
@@ -159,8 +160,8 @@ export async function compileTypstToPdf(
 // 版式
 // ---------------------------------------------------------------------------
 
-type CustomExportItem = ExportBundle['customTemplates'][number];
-type BuiltinExportItem = ExportBundle['builtinNotes'][number];
+type ExportEntryItem = ExportBundle['groups'][number]['entries'][number];
+type ExportGroupItem = ExportBundle['groups'][number];
 
 /** 条目之间只靠标题的左侧色条与间距分隔：不画横线，避免横线被挤到页首变成孤线。 */
 const ENTRY_SEPARATOR = '\n\n';
@@ -254,13 +255,13 @@ function pageSetup(): string[] {
   ];
 }
 
-/** 首页抬头：标题 + 一行灰色统计信息，不加色块与粗线。 */
+/** 首页抬头：标题 + 一行灰色统计信息，不加色块与粗线。按分类分块后也交代一句块数。 */
 function titleBlock(bundle: ExportBundle, exportedAt: string, total: number): string[] {
   return [
     `#heading(level: 1)[${text('ICPC 算法模板库 · 导出')}]`,
     '',
     `#text(size: 9pt, fill: luma(120))[${text(
-      `自建模板 ${bundle.customCount} 篇 · 内置模板笔记 ${bundle.builtinNoteCount} 篇 · 共 ${total} 篇 · 导出时间 ${exportedAt}`,
+      `自建模板 ${bundle.customCount} 篇 · 内置模板笔记 ${bundle.builtinNoteCount} 篇 · 共 ${total} 篇 · ${bundle.groups.length} 个分类 · 导出时间 ${exportedAt}`,
     )}]`,
     '',
   ];
@@ -275,10 +276,9 @@ interface MetaField {
 }
 
 interface MetaInput {
-  category: string;
   difficulty: number;
   tags: string[];
-  complexity: string | null;
+  complexity: string;
   url: string | null;
   status: string;
   note: string | null;
@@ -289,7 +289,6 @@ const metaLabel = (value: string): string => `#text(fill: luma(130))[${text(valu
 
 function buildMetaFields(input: MetaInput): MetaField[] {
   const fields: MetaField[] = [
-    { label: '分类', value: text(input.category) },
     { label: '难度', value: tierText(input.difficulty) },
   ];
   if (input.tags.length > 0) fields.push({ label: '标签', value: text(input.tags.join('、')) });
@@ -307,9 +306,10 @@ function buildMetaFields(input: MetaInput): MetaField[] {
 }
 
 /**
- * 元信息：把「分类 / 难度 / 标签 / 复杂度 / 状态」压成两列标签对，
- * 出处与笔记各自跨满整行。无底色、无边框，只靠灰标签与栅格对齐——
- * 比原先 7 行竖排项目符号紧凑，也比带底色的卡片安静。
+ * 元信息：把「难度 / 标签 / 复杂度 / 状态」压成两列标签对，
+ * 出处与笔记各自跨满整行。分类不在这里占一行——它已经是上一级分块标题。
+ * 无底色、无边框，只靠灰标签与栅格对齐——比原先 7 行竖排项目符号紧凑，
+ * 也比带底色的卡片安静。
  */
 function renderMeta(fields: MetaField[]): string {
   if (fields.length === 0) return '';
@@ -341,62 +341,51 @@ function renderMeta(fields: MetaField[]): string {
   ].join('\n');
 }
 
-function renderCustomEntry(index: number, item: CustomExportItem): string {
+/**
+ * 导出一条模板。自建与内置共用这一套版式 —— 导出的分块依据是课程分类，
+ * 不是「这条是自建的还是课程里的」，所以只有措辞不同：
+ * 自建的链接叫「出处」、代码小节叫「模板代码」，内置的叫「参考链接 / 我的模板」，
+ * 并且内置条目多一段大纲要点。自建在标题后标一个「自建」，不影响归属。
+ */
+function renderEntry(index: number, item: ExportEntryItem): string {
+  // 来源标记用「· 自建」跟在标题后面：用户模板名常自带括号，再接一个（自建）
+  // 会出现「（自用）（自建）」这种叠括号。
+  const title = `${index}. ${item.name}${item.custom ? ' · 自建' : ''}`;
   const blocks: string[] = [
-    `#heading(level: 3)[${text(`${index}. ${item.name}`)}]`,
+    `#heading(level: 3)[${text(title)}]`,
     renderMeta(
       buildMetaFields({
-        category: item.category,
         difficulty: item.difficulty,
         tags: item.tags,
         complexity: item.complexity,
         url: item.url,
         status: item.status,
         note: item.note,
-        urlLabel: '出处',
+        urlLabel: item.custom ? '出处' : '参考链接',
       }),
     ),
   ];
-  const idea = renderMarkdownToTypst(item.idea.trim());
-  if (idea) blocks.push(sectionHeading('思路与备注'), idea);
+  const outline = item.outline.trim() ? renderMarkdownToTypst(item.outline) : '';
+  if (outline) blocks.push(sectionHeading('大纲要点'), outline);
+  const idea = item.idea.trim() ? renderMarkdownToTypst(item.idea.trim()) : '';
+  if (idea) blocks.push(sectionHeading(item.custom ? '思路与备注' : '我的思路'), idea);
   if (item.code.trim()) {
     // block: true 必须显式给出 —— #raw(字符串) 默认是行内 raw，
     // 会被 raw.where(block: false) 的 show 规则包成不可跨页的盒子。
     blocks.push(
-      sectionHeading('模板代码'),
+      sectionHeading(item.custom ? '模板代码' : '我的模板'),
       `#raw(block: true, lang: "cpp", ${typstString(item.code.trimEnd())})`,
     );
   }
   return blocks.join('\n\n');
 }
 
-function renderBuiltinEntry(index: number, item: BuiltinExportItem): string {
-  const blocks: string[] = [
-    `#heading(level: 3)[${text(`${index}. ${item.name}`)}]`,
-    renderMeta(
-      buildMetaFields({
-        category: item.category,
-        difficulty: item.difficulty,
-        tags: item.tags,
-        complexity: item.complexity,
-        url: item.url,
-        status: item.status,
-        note: item.note,
-        urlLabel: '参考链接',
-      }),
-    ),
-  ];
-  const outline = renderMarkdownToTypst(item.outline);
-  if (outline) blocks.push(sectionHeading('大纲要点'), outline);
-  const idea = item.idea?.trim() ? renderMarkdownToTypst(item.idea.trim()) : '';
-  if (idea) blocks.push(sectionHeading('我的思路'), idea);
-  if (item.code?.trim()) {
-    blocks.push(
-      sectionHeading('我的模板'),
-      `#raw(block: true, lang: "cpp", ${typstString(item.code.trimEnd())})`,
-    );
-  }
-  return blocks.join('\n\n');
+/** 分块标题：「二、基础算法（3 篇）」；自建标签再多标一句，免得和课程大纲混淆 */
+function groupHeading(index: number, group: ExportGroupItem): string {
+  const title = group.custom
+    ? `${chineseOrdinal(index)}、${group.name}（自建标签 · ${group.entries.length} 篇）`
+    : `${chineseOrdinal(index)}、${group.name}（${group.entries.length} 篇）`;
+  return `#heading(level: 2)[${text(title)}]`;
 }
 
 /**
@@ -432,39 +421,17 @@ export function renderTemplatesTypst(bundle: ExportBundle): string {
     );
   }
 
-  const sections: string[] = [];
-  if (bundle.customCount > 0) {
-    const entries: string[] = [];
-    let index = 0;
-    for (const item of bundle.customTemplates) {
-      index += 1;
-      entries.push(renderCustomEntry(index, item));
-    }
-    sections.push(
-      [
-        `#heading(level: 2)[${text(`一、自建模板（${bundle.customCount} 篇）`)}]`,
-        '',
-        entries.join(ENTRY_SEPARATOR),
-      ].join('\n'),
-    );
-  }
-
-  if (bundle.builtinNoteCount > 0) {
-    const section = bundle.customCount > 0 ? '二' : '一';
-    const entries: string[] = [];
-    let index = 0;
-    for (const item of bundle.builtinNotes) {
-      index += 1;
-      entries.push(renderBuiltinEntry(index, item));
-    }
-    sections.push(
-      [
-        `#heading(level: 2)[${text(`${section}、内置模板笔记（${bundle.builtinNoteCount} 篇）`)}]`,
-        '',
-        entries.join(ENTRY_SEPARATOR),
-      ].join('\n'),
-    );
-  }
+  // 分块顺序 = 课程分类顺序（自建标签接在其后），条目在块内重新从 1 编号：
+  // 目录因此是「分类 → 条目」两级，跟翻一本按章编排的模板册子一致。
+  const sections: string[] = bundle.groups.map((group, groupIndex) =>
+    [
+      groupHeading(groupIndex + 1, group),
+      '',
+      group.entries
+        .map((item, index) => renderEntry(index + 1, item))
+        .join(ENTRY_SEPARATOR),
+    ].join('\n'),
+  );
   out.push(sections.join('\n\n'), '');
 
   return out.join('\n');

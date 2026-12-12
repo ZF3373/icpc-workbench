@@ -43,8 +43,8 @@ test('export.md: empty library yields a hint with no template bodies', async () 
   });
 });
 
-/** 导出端点：自建模板 + 内置笔记都出现，含分类、难度、状态、代码 */
-test('export.md: custom template + builtin note both rendered', async () => {
+/** 导出端点：自建模板与内置笔记都按课程分类分块，不再按来源分章 */
+test('export.md: custom template + builtin note grouped by course category', async () => {
   await withServer(async (base) => {
     // 自建模板
     const created = await fetch(`${base}/custom`, {
@@ -94,27 +94,100 @@ test('export.md: custom template + builtin note both rendered', async () => {
 
     const md = await (await fetch(`${base}/export.md`)).text();
 
-    // 统计行
-    assert.match(md, /自建模板：1 篇 · 内置模板笔记：1 篇/);
+    // 统计行：来源计数保留，另交代分块数
+    assert.match(md, /自建模板：1 篇 · 内置模板笔记：1 篇 · 2 个分类/);
 
-    // 自建模板分节
-    assert.match(md, /一、自建模板（1 篇）/);
-    assert.match(md, /吉司机线段树（自用）/);
+    // 分块标题是课程分类，按大纲顺序；「自建模板 / 内置模板笔记」两章不再存在
+    const first = CURRICULUM[0];
+    const ds = CURRICULUM.find((cat) => cat.key === 'ds')!;
+    assert.notEqual(first.key, 'ds');
+    assert.match(md, new RegExp(`## 一、${first.name}（1 篇）`));
+    assert.match(md, new RegExp(`## 二、${ds.name}（1 篇）`));
+    assert.doesNotMatch(md, /自建模板（\d+ 篇）/);
+    assert.doesNotMatch(md, /内置模板笔记（\d+ 篇）/);
+    assert.ok(md.indexOf(`## 一、${first.name}`) < md.indexOf(`## 二、${ds.name}`));
+
+    // 内置条目块：大纲 → 我的思路 → 我的模板
+    assert.match(md, new RegExp(`### 1\\. ${builtin.name}`));
+    assert.match(md, /\*\*大纲要点\*\*/);
+    assert.match(md, /我的思路/);
+    assert.match(md, /我的模板/);
+    assert.match(md, /找第一个 >= x/);
+    assert.match(md, /\/\/ my binary search/);
+    assert.match(md, /https:\/\/notes\.example\/x/);
+    assert.match(md, /\*\*状态：\*\* 学习中/);
+
+    // 自建条目：同一套版式，标题后跟「· 自建」，链接叫「出处」
+    assert.match(md, /### 1\. 吉司机线段树（自用） · 自建/);
     assert.match(md, /线段树、势能分析/);
     assert.match(md, /O\(n log\^2 n\)/);
     assert.match(md, /https:\/\/example\.com\/seg-beats/);
     assert.match(md, /\*\*状态：\*\* 已掌握/);
     assert.match(md, /\*\*笔记：\*\* 注意势能释放条件/);
     assert.match(md, /struct SegBeats \{ int n; \};/);
+    assert.match(md, /思路与备注/);
+    assert.match(md, /模板代码/);
 
-    // 内置笔记分节
-    assert.match(md, /二、内置模板笔记（1 篇）/);
-    assert.match(md, new RegExp(builtin.name));
-    assert.match(md, /我的思路/);
-    assert.match(md, /找第一个 >= x/);
-    assert.match(md, /\/\/ my binary search/);
-    assert.match(md, /https:\/\/notes\.example\/x/);
-    assert.match(md, /\*\*状态：\*\* 学习中/);
+    // 分类不再逐条重复（它已经是分块标题）
+    assert.doesNotMatch(md, /\*\*分类：\*\*/);
+  });
+});
+
+/** 同一分类下：内置条目在前、自建模板接在后面，共用同一个块 */
+test('export.md: custom template shares its course category block with builtin notes', async () => {
+  await withServer(async (base) => {
+    const cat = CURRICULUM[2];
+    const builtin = cat.templates[0];
+
+    await fetch(`${base}/${builtin.id}/content`, {
+      method: 'PUT',
+      headers: jsonHeaders,
+      body: JSON.stringify({ code: 'int a;', idea: '', complexity: '', url: '' }),
+    });
+    await fetch(`${base}/custom`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        categoryKey: cat.key,
+        name: '自建同分类模板',
+        difficulty: 2,
+        tags: [],
+        code: 'int b;',
+      }),
+    });
+
+    const md = await (await fetch(`${base}/export.md`)).text();
+    assert.match(md, new RegExp(`## 一、${cat.name}（2 篇）`));
+    assert.match(md, new RegExp(`### 1\\. ${builtin.name}`));
+    assert.match(md, /### 2\. 自建同分类模板 · 自建/);
+    assert.ok(md.indexOf(`### 1. ${builtin.name}`) < md.indexOf('### 2. 自建同分类模板 · 自建'));
+  });
+});
+
+/** 用户自建标签单独成块，标题上标明是自建标签 */
+test('export.md: user-created tag becomes its own block marked as 自建标签', async () => {
+  await withServer(async (base) => {
+    const created = await fetch(`${base}/categories`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ name: '我的专题', description: '自己攒的' }),
+    });
+    const { key } = (await created.json()) as { key: string };
+    await fetch(`${base}/custom`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        categoryKey: key,
+        name: '可持久化并查集',
+        difficulty: 4,
+        tags: [],
+        code: 'int fa[N];',
+      }),
+    });
+
+    const md = await (await fetch(`${base}/export.md`)).text();
+    assert.match(md, /## 一、我的专题（自建标签 · 1 篇）/);
+    assert.match(md, /### 1\. 可持久化并查集 · 自建/);
   });
 });
 
