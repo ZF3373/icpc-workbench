@@ -44,7 +44,6 @@ header.nav { position: sticky; top: 0; z-index: 30; background: rgba(13, 13, 15,
 .btn-primary:hover { background: #8d70ff; }
 
 /* 通用 */
-.eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; color: #cfc6ff; background: rgba(124, 92, 255, 0.14); border: 1px solid rgba(124, 92, 255, 0.3); }
 .shot { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 40px 80px -44px rgba(0, 0, 0, 0.95); }
 .shot img { width: 100%; }
 section { padding: 72px 0 0; }
@@ -140,9 +139,8 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 <div class="hero">
   <div class="container hero-grid">
     <div>
-      <span class="eyebrow">本地优先 · 开源 GPL-3.0</span>
-      <h1>把刷题记录，变成能执行的训练计划</h1>
-      <p class="lead">同步 11 个 OJ 的刷题记录，定位弱项知识点，AI 排出每日任务，配合遗忘曲线复习与 200 节模板课程。数据全部留在本机。</p>
+      <h1>一个本地运行的 ICPC 备赛工作台</h1>
+      <p class="lead">同步 11 个 OJ 的提交记录，统计各知识点的 AC 率，生成每天的训练任务，按遗忘曲线安排复习，另外附带 200 节算法模板课程。数据存在本机，不上传。</p>
       <div class="actions">
         <a class="btn btn-primary" href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">下载桌面版</a>
         <a class="btn" href="https://github.com/ZF3373/icpc-workbench" target="_blank" rel="noopener">GitHub 仓库</a>
@@ -171,36 +169,35 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 <section id="templates">
   <div class="container">
     <div class="section-head">
-      <span class="eyebrow">核心功能</span>
-      <h2>模板库：把会做的题，沉淀成自己的模板</h2>
-      <p>200 节内置课程、11 大类，按学习依赖链排序——从「入门基础」一路到「STL 与杂项」，每一课都落在你真正要写的那段代码上。</p>
+      <h2>模板库</h2>
+      <p>内置 200 节课程、11 大类，按学习依赖链排序。看完一节，可以把思路和代码写进自己的模板里。</p>
     </div>
 
     <div class="tpl">
       <div class="points">
         <div class="point">
-          <h4>一讲只讲一个算法</h4>
-          <p>「归并排序」「平面最近点对」「滑动窗口：和不超 k 的最长区间」——没有「分治 / 倍增」这类空泛占位。</p>
+          <h4>一节课一个算法</h4>
+          <p>课程名具体到做法：「归并排序」「平面最近点对」「滑动窗口：和不超 k 的最长区间」，没有「分治 / 倍增」这种占位。</p>
         </div>
         <div class="point">
-          <h4>五档段位标注难度</h4>
-          <p>入门 / 铜牌 / 银牌 / 金牌 / 争冠，一眼看出这节课该在什么时候学。</p>
+          <h4>难度分五档</h4>
+          <p>入门 / 铜牌 / 银牌 / 金牌 / 争冠，看一眼就知道现在该不该学。</p>
         </div>
         <div class="point">
-          <h4>例题实战自动追踪</h4>
-          <p>每节课带 OJ 原题例题，入库后自动追踪 AC，课程卡片直接显示「例题 2/5 AC」。</p>
+          <h4>例题自动追踪 AC</h4>
+          <p>每节课带 OJ 原题，入库后自动追踪，课程卡片上直接显示「例题 2/5 AC」。</p>
         </div>
         <div class="point">
-          <h4>写入我的模板</h4>
-          <p>Markdown 思路 + 语法高亮 C++ 代码，外加复杂度与参考链接；全屏编辑是「说明 / 渲染 / 代码」三栏。</p>
+          <h4>写成自己的模板</h4>
+          <p>Markdown 记思路，C++ 代码有语法高亮，可以填复杂度和参考链接；全屏编辑分「说明 / 渲染 / 代码」三栏。</p>
         </div>
         <div class="point">
-          <h4>学习进度与下一课</h4>
-          <p>未学 / 学习中 / 已掌握三态，笔记独立保存；页头按依赖链推荐「下一课」。</p>
+          <h4>学习进度</h4>
+          <p>未学 / 学习中 / 已掌握三态，笔记单独保存；页头按依赖链给出下一课。</p>
         </div>
         <div class="point">
-          <h4>自建、导出与 AI 沉淀</h4>
-          <p>自建分类与模板自由归类，整套一键导出 Markdown / PDF；AI 助手里聊出的思路可直接入库。</p>
+          <h4>自建与导出</h4>
+          <p>可以自己建分类和模板，整套导出 Markdown / PDF；在 AI 助手里聊出来的思路也能直接存成模板。</p>
         </div>
       </div>
 
@@ -222,8 +219,7 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 <section id="features">
   <div class="container">
     <div class="section-head">
-      <h2>其余功能：一条从数据到行动的闭环</h2>
-      <p>点选切换，每一块都能单独看明白。</p>
+      <h2>其他功能</h2>
     </div>
 
     <div class="seg" id="feat-tabs">
@@ -236,12 +232,12 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 
     <div class="panel active" id="f-mastery">
       <div>
-        <h3>先看清卡在哪</h3>
-        <p>按知识点统计真实 AC 率，五档掌握度串联刷题数据、弱项画像与模板课程。</p>
+        <h3>按知识点看 AC 率</h3>
+        <p>每个知识点统计真实 AC 率，分五档掌握度。刷题数据、弱项和模板课程用的是同一套知识点。</p>
         <ul>
-          <li>未开始 → 接触 → 入门 → 掌握 → 熟练</li>
-          <li>每个知识点直达对应练习题与课程</li>
-          <li>多账号可切换视角，弱项基准随之收窄</li>
+          <li>未开始 / 接触 / 入门 / 掌握 / 熟练</li>
+          <li>每个知识点可以直接跳到对应的练习题和课程</li>
+          <li>多个账号可以切换，弱项范围跟着变</li>
         </ul>
       </div>
       <div class="shot"><img src="assets/shots/mastery.jpg" alt="掌握度地图页：知识点分档与进度条" /></div>
@@ -249,12 +245,12 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 
     <div class="panel" id="f-plan">
       <div>
-        <h3>计划落到每一天</h3>
-        <p>AI 读取完整练习画像编排任务；没有 API Key 时自动降级为模板计划，也可导出提示词喂给任意 AI。</p>
+        <h3>训练计划</h3>
+        <p>AI 根据你的练习记录排任务。没有 API Key 时用模板计划，也可以导出提示词，自己喂给别的 AI。</p>
         <ul>
-          <li>任务带题目链接，复习题按真实到期日落位</li>
-          <li>未完成任务可整体顺延、避开周末</li>
-          <li>今日训练只给一个可执行的小目标</li>
+          <li>每条任务带题目链接，复习题按到期日排进去</li>
+          <li>没做完的任务可以整体顺延，也可以避开周末</li>
+          <li>今日训练只给一件当前要做的事</li>
         </ul>
       </div>
       <div class="shot"><img src="assets/shots/plan-detail.jpg" alt="训练计划详情：按日期排列的任务与打卡按钮" /></div>
@@ -262,12 +258,12 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 
     <div class="panel" id="f-review">
       <div>
-        <h3>让「做过」变成「会做」</h3>
-        <p>间隔阶梯 3–480 天乘留存系数，或切换 FSRS 按记忆稳定度反解间隔。</p>
+        <h3>复习</h3>
+        <p>间隔按 3–480 天的阶梯乘留存系数计算，也可以换成 FSRS。</p>
         <ul>
-          <li>答对进一档、轻松跳两档、失手只退两档</li>
-          <li>到期题目直接进今日训练与日历</li>
-          <li>每次反馈都有日志，排期可解释</li>
+          <li>答对进一档，轻松跳两档，做错退两档</li>
+          <li>到期的题会进今日训练和日历</li>
+          <li>每次反馈都有记录，排期能查</li>
         </ul>
       </div>
       <div class="shot"><img src="assets/shots/reviews.jpg" alt="复习库页：到期题目与困难/掌握/轻松反馈" /></div>
@@ -275,12 +271,12 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
 
     <div class="panel" id="f-contest">
       <div>
-        <h3>比赛不再错过</h3>
-        <p>九平台赛程聚合，关注后才有赛前提醒；参赛记录自动推导，可一键交给 AI 复盘。</p>
+        <h3>赛事</h3>
+        <p>聚合九个平台的赛程，关注之后才有赛前提醒。参赛记录自动生成，可以交给 AI 复盘。</p>
         <ul>
-          <li>即将开始的比赛与倒计时同屏展示</li>
-          <li>只提醒你真正关注的赛事</li>
-          <li>赛后复盘直接落到弱项与计划里</li>
+          <li>即将开始的比赛和倒计时放在一起</li>
+          <li>只提醒你关注过的比赛</li>
+          <li>赛后复盘的结果会回到弱项和计划里</li>
         </ul>
       </div>
       <div class="shot"><img src="assets/shots/contests.jpg" alt="赛事中心页：即将开始的比赛与倒计时" /></div>
@@ -289,11 +285,11 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
     <div class="panel" id="f-problems">
       <div>
         <h3>题目管理</h3>
-        <p>内置约 1.3 万题离线题库，重复题自动去重，删除进回收站可恢复。</p>
+        <p>内置约 1.3 万题的离线题库，重复题自动去重，删掉的进回收站。</p>
         <ul>
-          <li>平台原生难度 + 统一 CF 标尺并列展示</li>
-          <li>一键回填难度与标签，可随时中止</li>
-          <li>自建知识点管线，标注可审计可重建</li>
+          <li>平台原生难度和统一的 CF 标尺并排显示</li>
+          <li>可以一键回填难度和标签，随时中止</li>
+          <li>自建知识点管线，标注可查可重建</li>
         </ul>
       </div>
       <div class="shot"><img src="assets/shots/problems.jpg" alt="题目管理页：难度分布、平台分布与题库表格" /></div>
@@ -322,7 +318,7 @@ footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 26px 0 40
     </div>
 
     <div>
-      <h3 class="mini-head">开始使用<small>桌面安装包、源码、Docker 任选其一。</small></h3>
+      <h3 class="mini-head">开始使用<small>三种方式选一种。</small></h3>
       <div class="seg" id="tabs">
         <button class="active" data-target="p-desktop">桌面版</button>
         <button data-target="p-source">源码</button>
