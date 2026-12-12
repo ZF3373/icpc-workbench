@@ -7,662 +7,319 @@
 <meta name="description" content="多平台刷题同步 + 个人模板库 + AI 训练计划 + 弱项分析 + 日历打卡。本地优先的 ICPC 备赛工作台。" />
 <meta property="og:title" content="ICPC Workbench · ICPC 备赛工作台" />
 <meta property="og:description" content="多平台刷题同步 + 个人模板库 + AI 训练计划 + 弱项分析 + 日历打卡。" />
-<meta property="og:image" content="assets/hero.jpg" />
+<meta property="og:image" content="assets/shots/dashboard.jpg" />
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
 <style>
 :root {
-  --bg: #0b0716;
-  --bg-2: #120b24;
-  --card: rgba(255, 255, 255, 0.04);
-  --card-border: rgba(255, 255, 255, 0.09);
-  --text: #ece8ff;
-  --muted: #a69fc4;
-  --brand: #863bff;
-  --brand-2: #47bfff;
-  --radius: 16px;
-  --max: 1160px;
+  --bg: #0d0d0f;
+  --surface: #161618;
+  --line: rgba(255, 255, 255, 0.08);
+  --text: #ececf1;
+  --muted: #9b9ba8;
+  --brand: #7c5cff;
+  --max: 1120px;
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  line-height: 1.7;
-  -webkit-font-smoothing: antialiased;
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  line-height: 1.7; -webkit-font-smoothing: antialiased;
 }
 a { color: inherit; text-decoration: none; }
-img { max-width: 100%; display: block; }
+img { display: block; max-width: 100%; }
 .container { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 24px; }
 
-/* ---------- 背景光晕 ---------- */
-.glow { position: fixed; inset: 0; pointer-events: none; z-index: -1; overflow: hidden; }
-.glow span { position: absolute; border-radius: 50%; filter: blur(120px); opacity: .35; }
-.glow span:nth-child(1) { width: 520px; height: 520px; background: var(--brand); top: -160px; left: -120px; }
-.glow span:nth-child(2) { width: 460px; height: 460px; background: #2b6bff; top: 20%; right: -160px; opacity: .22; }
-.glow span:nth-child(3) { width: 420px; height: 420px; background: var(--brand-2); bottom: -200px; left: 30%; opacity: .14; }
-
-/* ---------- 导航 ---------- */
-header.nav {
-  position: sticky; top: 0; z-index: 50;
-  backdrop-filter: blur(14px);
-  background: rgba(11, 7, 22, 0.78);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-}
-.nav-inner { display: flex; align-items: center; gap: 28px; height: 64px; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2px; }
-.brand img { width: 28px; height: 28px; }
-.nav-links { display: flex; gap: 22px; margin-left: auto; font-size: 14.5px; color: var(--muted); }
+/* 导航 */
+header.nav { position: sticky; top: 0; z-index: 20; background: rgba(13, 13, 15, 0.86); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.nav-inner { display: flex; align-items: center; gap: 28px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.brand img { width: 26px; height: 26px; }
+.nav-links { display: flex; gap: 24px; margin-left: auto; font-size: 14px; color: var(--muted); }
 .nav-links a:hover { color: #fff; }
-.btn {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 10px 18px; border-radius: 999px; font-size: 14.5px; font-weight: 600;
-  border: 1px solid var(--card-border); background: rgba(255, 255, 255, 0.05);
-  transition: transform .15s ease, background .15s ease, border-color .15s ease;
-  white-space: nowrap;
-}
-.btn:hover { transform: translateY(-1px); background: rgba(255, 255, 255, 0.1); }
-.btn-primary {
-  background: linear-gradient(135deg, #863bff, #5b6bff);
-  border-color: transparent; color: #fff;
-  box-shadow: 0 10px 30px -10px rgba(134, 59, 255, .8);
-}
-.btn-primary:hover { background: linear-gradient(135deg, #9a55ff, #6b78ff); }
-.btn-sm { padding: 8px 14px; font-size: 13.5px; }
-.nav-toggle { display: none; background: none; border: 0; color: #fff; font-size: 22px; cursor: pointer; margin-left: auto; }
+.btn { display: inline-flex; align-items: center; padding: 9px 18px; border-radius: 999px; font-size: 14px; font-weight: 500; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); transition: background .15s ease, border-color .15s ease; white-space: nowrap; }
+.btn:hover { background: rgba(255, 255, 255, 0.09); }
+.btn-primary { background: var(--brand); border-color: transparent; color: #fff; }
+.btn-primary:hover { background: #8d70ff; }
 
-/* ---------- Hero ---------- */
-.hero { padding: 76px 0 56px; }
-.hero-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 48px; align-items: center; }
-.eyebrow {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 5px 12px; border-radius: 999px; font-size: 12.5px; color: #d9ccff;
-  background: rgba(134, 59, 255, .16); border: 1px solid rgba(134, 59, 255, .35);
-}
-.hero h1 { font-size: clamp(34px, 5vw, 54px); line-height: 1.15; margin: 18px 0 16px; letter-spacing: -0.5px; }
-.hero h1 em { font-style: normal; background: linear-gradient(120deg, #b98cff, #47bfff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.hero p.lead { color: var(--muted); font-size: 17px; margin: 0 0 28px; max-width: 560px; }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
-.badges { display: flex; flex-wrap: wrap; gap: 8px; }
-.badges img { height: 22px; border-radius: 4px; }
-.hero-art { position: relative; }
-.hero-art img { border-radius: 20px; border: 1px solid var(--card-border); box-shadow: 0 30px 80px -30px rgba(134, 59, 255, .7); }
-.caption { margin-top: 10px; font-size: 12px; color: #7d7699; text-align: center; }
+/* Hero */
+.hero { padding: 84px 0 40px; text-align: center; }
+.hero h1 { font-size: clamp(32px, 4.6vw, 50px); line-height: 1.2; margin: 0 0 16px; letter-spacing: -0.4px; }
+.hero p { color: var(--muted); font-size: 17px; margin: 0 auto 28px; max-width: 620px; }
+.actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.badges { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
+.badges img { height: 20px; border-radius: 4px; }
 
-/* ---------- 数据条 ---------- */
-.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin: 28px 0 20px; }
-.stat { background: var(--card); border: 1px solid var(--card-border); border-radius: var(--radius); padding: 18px 16px; text-align: center; }
-.stat b { display: block; font-size: 26px; background: linear-gradient(120deg, #c9a6ff, #47bfff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+/* 截图 */
+.shot { margin: 56px auto 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 40px 80px -40px rgba(0, 0, 0, 0.9); }
+.shot img { width: 100%; }
+.note { margin-top: 12px; font-size: 12.5px; color: #6f6f7c; text-align: center; }
+
+/* 数字 */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 64px 0 0; }
+.stat { border: 1px solid var(--line); border-radius: 12px; padding: 18px 12px; text-align: center; background: var(--surface); }
+.stat b { display: block; font-size: 24px; font-weight: 600; }
 .stat span { font-size: 13px; color: var(--muted); }
 
-/* ---------- 通用区块 ---------- */
-section { padding: 72px 0; }
-.section-head { text-align: center; max-width: 720px; margin: 0 auto 44px; }
-.section-head h2 { font-size: clamp(26px, 3.4vw, 36px); margin: 0 0 12px; letter-spacing: -0.3px; }
-.section-head p { color: var(--muted); margin: 0; }
+/* 区块 */
+section { padding: 88px 0 0; }
+.section-head { max-width: 640px; margin: 0 0 40px; }
+.section-head h2 { font-size: clamp(24px, 3vw, 32px); margin: 0 0 10px; letter-spacing: -0.2px; }
+.section-head p { margin: 0; color: var(--muted); }
 
-/* ---------- 功能网格 ---------- */
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-.card {
-  background: var(--card); border: 1px solid var(--card-border); border-radius: var(--radius);
-  padding: 24px 22px; transition: transform .18s ease, border-color .18s ease, background .18s ease;
-}
-.card:hover { transform: translateY(-3px); border-color: rgba(134, 59, 255, .55); background: rgba(134, 59, 255, .07); }
-.card .icon {
-  width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; margin-bottom: 14px;
-  background: linear-gradient(135deg, rgba(134, 59, 255, .32), rgba(71, 191, 255, .22));
-  border: 1px solid rgba(255, 255, 255, .1);
-}
-.card .icon svg { width: 20px; height: 20px; stroke: #d9ccff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.card h3 { margin: 0 0 8px; font-size: 17px; }
-.card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-.card .tag { display: inline-block; margin-top: 12px; font-size: 12px; color: #b98cff; }
+/* 图文 */
+.feature { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: 48px; align-items: center; margin-bottom: 96px; }
+.feature h3 { font-size: 22px; margin: 0 0 12px; }
+.feature p { color: var(--muted); margin: 0 0 16px; font-size: 15.5px; }
+.feature ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; font-size: 14.5px; color: #c9c9d4; }
+.feature li { padding-left: 16px; position: relative; }
+.feature li::before { content: ""; position: absolute; left: 0; top: 11px; width: 5px; height: 5px; border-radius: 50%; background: var(--brand); }
+.feature .shot { margin: 0; }
 
-/* ---------- 图文交替 ---------- */
-.feature { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; margin-bottom: 88px; }
-.feature:last-child { margin-bottom: 0; }
-.feature.reverse .feature-art { order: -1; }
-.feature h3 { font-size: 26px; margin: 0 0 14px; }
-.feature p { color: var(--muted); margin: 0 0 18px; }
-.feature ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
-.feature li { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
-.feature li::before {
-  content: ""; flex: none; width: 8px; height: 8px; margin-top: 9px; border-radius: 50%;
-  background: linear-gradient(135deg, #863bff, #47bfff);
-}
-.feature-art img { border-radius: 18px; border: 1px solid var(--card-border); box-shadow: 0 24px 60px -30px rgba(71, 191, 255, .5); }
-.kicker { font-size: 13px; font-weight: 600; color: #b98cff; letter-spacing: .5px; margin-bottom: 8px; }
+/* 平台 */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { padding: 7px 14px; border-radius: 999px; font-size: 14px; color: #d6d6e0; border: 1px solid var(--line); background: var(--surface); }
 
-/* ---------- 表格 ---------- */
-.table-wrap { overflow-x: auto; border: 1px solid var(--card-border); border-radius: var(--radius); background: var(--card); }
-table { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 720px; }
-th, td { text-align: left; padding: 14px 18px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); vertical-align: top; }
-th { font-size: 13px; color: #cdb9ff; font-weight: 600; background: rgba(134, 59, 255, .1); }
-tr:last-child td { border-bottom: 0; }
-td.name { font-weight: 600; white-space: nowrap; }
-.pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; background: rgba(71, 191, 255, .14); color: #9be1ff; border: 1px solid rgba(71, 191, 255, .28); }
-.pill.warn { background: rgba(255, 190, 92, .12); color: #ffd591; border-color: rgba(255, 190, 92, .3); }
-.note { margin-top: 14px; font-size: 13px; color: #8a83a8; }
-
-/* ---------- 快速开始 ---------- */
-.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-.tab {
-  padding: 8px 16px; border-radius: 999px; font-size: 14px; cursor: pointer; color: var(--muted);
-  border: 1px solid var(--card-border); background: rgba(255, 255, 255, 0.03);
-}
-.tab.active { color: #fff; background: rgba(134, 59, 255, .22); border-color: rgba(134, 59, 255, .6); }
+/* 快速开始 */
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.tab { padding: 7px 15px; border-radius: 999px; font-size: 14px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); background: transparent; font-family: inherit; }
+.tab.active { color: #fff; border-color: var(--brand); background: rgba(124, 92, 255, 0.16); }
 .panel { display: none; }
 .panel.active { display: block; }
-pre {
-  margin: 0; padding: 20px 22px; border-radius: var(--radius); overflow-x: auto;
-  background: #07040f; border: 1px solid var(--card-border);
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 13.5px; line-height: 1.75; color: #d7d0f5;
-}
-pre .c { color: #7d7699; }
-pre .k { color: #b98cff; }
+pre { margin: 0; padding: 20px 22px; border-radius: 12px; overflow-x: auto; background: #08080a; border: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; line-height: 1.75; color: #d2d2de; }
+pre .c { color: #6f6f7c; }
 .hint { margin-top: 12px; font-size: 13.5px; color: var(--muted); }
-.hint a { color: #9be1ff; border-bottom: 1px dashed rgba(155, 225, 255, .4); }
+.hint a { color: #b7a6ff; border-bottom: 1px dashed rgba(183, 166, 255, 0.4); }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12.5px; background: rgba(255, 255, 255, 0.07); color: #d6d6e0; }
 
-/* ---------- 架构 ---------- */
-.arch { display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; align-items: start; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-.chip { padding: 6px 12px; border-radius: 999px; font-size: 13px; color: #d9ccff; background: rgba(134, 59, 255, .14); border: 1px solid rgba(134, 59, 255, .3); }
-.mini-list { display: grid; gap: 12px; }
-.mini { background: var(--card); border: 1px solid var(--card-border); border-radius: 14px; padding: 16px 18px; }
-.mini b { display: block; margin-bottom: 4px; }
-.mini span { font-size: 14px; color: var(--muted); }
-
-/* ---------- FAQ ---------- */
-.faq { max-width: 820px; margin: 0 auto; display: grid; gap: 12px; }
-details {
-  background: var(--card); border: 1px solid var(--card-border); border-radius: 14px; padding: 16px 20px;
-}
-details summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
-details summary::-webkit-details-marker { display: none; }
-details summary::after { content: "+"; color: #b98cff; font-size: 20px; line-height: 1; }
-details[open] summary::after { content: "–"; }
-details p { margin: 12px 0 0; color: var(--muted); font-size: 14.5px; }
-
-/* ---------- CTA ---------- */
-.cta {
-  text-align: center; border-radius: 24px; padding: 56px 28px;
-  background: linear-gradient(135deg, rgba(134, 59, 255, .28), rgba(71, 191, 255, .16));
-  border: 1px solid rgba(255, 255, 255, .12);
-}
-.cta h2 { margin: 0 0 12px; font-size: clamp(24px, 3.2vw, 32px); }
-.cta p { color: #d6cff0; margin: 0 0 26px; }
-.cta .hero-actions { justify-content: center; margin-bottom: 0; }
-
-/* ---------- 页脚 ---------- */
-footer { border-top: 1px solid rgba(255, 255, 255, .07); padding: 36px 0 48px; color: #8a83a8; font-size: 13.5px; }
-.foot { display: flex; flex-wrap: wrap; gap: 18px; justify-content: space-between; align-items: center; }
-.foot a { color: #a69fc4; }
+/* 页脚 */
+footer { margin-top: 96px; border-top: 1px solid var(--line); padding: 32px 0 44px; color: #6f6f7c; font-size: 13.5px; }
+.foot { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; }
+.foot a { color: var(--muted); }
 .foot a:hover { color: #fff; }
 .foot-links { display: flex; gap: 18px; flex-wrap: wrap; }
 
-/* ---------- 响应式 ---------- */
-@media (max-width: 960px) {
-  .hero-grid, .feature, .arch { grid-template-columns: 1fr; gap: 32px; }
-  .feature.reverse .feature-art { order: 0; }
-  .grid { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 900px) {
+  .feature { grid-template-columns: 1fr; gap: 24px; margin-bottom: 64px; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .nav-links, .nav .btn { display: none; }
-  .nav-toggle { display: block; }
-  .nav-links.open {
-    display: flex; flex-direction: column; position: absolute; top: 64px; left: 0; right: 0;
-    background: rgba(11, 7, 22, .97); padding: 18px 24px; border-bottom: 1px solid rgba(255, 255, 255, .08); gap: 14px;
-  }
-}
-@media (max-width: 600px) {
-  .grid { grid-template-columns: 1fr; }
-  section { padding: 52px 0; }
-  .hero { padding: 44px 0 32px; }
+  section { padding-top: 64px; }
+  .hero { padding-top: 56px; }
 }
 </style>
 </head>
 <body>
 
-<div class="glow"><span></span><span></span><span></span></div>
-
-<!-- ================= 导航 ================= -->
 <header class="nav">
   <div class="container nav-inner">
-    <a class="brand" href="#top">
-      <img src="assets/favicon.svg" alt="ICPC Workbench 图标" />
-      <span>ICPC Workbench</span>
-    </a>
-    <button class="nav-toggle" id="navToggle" aria-label="展开菜单">☰</button>
-    <nav class="nav-links" id="navLinks">
-      <a href="#features">功能</a>
-      <a href="#deepdive">核心模块</a>
-      <a href="#platforms">支持平台</a>
-      <a href="#quickstart">快速开始</a>
-      <a href="#architecture">架构</a>
-      <a href="#faq">FAQ</a>
+    <a class="brand" href="#top"><img src="assets/favicon.svg" alt="ICPC Workbench 图标" /><span>ICPC Workbench</span></a>
+    <nav class="nav-links">
+      <a href="#screens">界面</a>
+      <a href="#platforms">平台</a>
+      <a href="#start">开始</a>
     </nav>
-    <a class="btn btn-sm btn-primary" href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">下载最新版</a>
+    <a class="btn btn-primary" href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">下载</a>
   </div>
 </header>
 
-<!-- ================= Hero ================= -->
 <main id="top">
-<section class="hero">
-  <div class="container hero-grid">
-    <div>
-      <span class="eyebrow">本地优先 · 开源 · GPL-3.0</span>
-      <h1>把刷题记录变成<br /><em>能执行的训练计划</em></h1>
-      <p class="lead">
-        ICPC Workbench 自动同步 11 个 OJ 的刷题记录，定位你的弱项知识点，由 AI 生成个性化训练计划，
-        配合遗忘曲线复习、模板课程与日历打卡——所有数据都留在你自己的电脑上。
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">下载桌面版</a>
-        <a class="btn" href="https://github.com/ZF3373/icpc-workbench" target="_blank" rel="noopener">在 GitHub 查看</a>
-        <a class="btn" href="#quickstart">本地运行</a>
-      </div>
-      <div class="badges">
-        <img alt="GitHub stars" src="https://img.shields.io/github/stars/ZF3373/icpc-workbench?style=flat&label=Stars&color=863bff" />
-        <img alt="最新版本" src="https://img.shields.io/github/v/release/ZF3373/icpc-workbench?label=Release&color=47bfff" />
-        <img alt="许可证" src="https://img.shields.io/badge/License-GPL--3.0-blue" />
-      </div>
-    </div>
-    <div class="hero-art">
-      <img src="assets/hero.jpg" alt="ICPC Workbench 主视觉：数据看板、算法图结构与日历的抽象插画" />
-      <div class="caption">概念示意图（AI 生成），非软件实际界面</div>
-    </div>
-  </div>
 
+<div class="hero">
   <div class="container">
+    <h1>把刷题记录，变成能执行的训练计划</h1>
+    <p>同步 11 个 OJ 的刷题记录，定位弱项知识点，AI 生成训练计划，配合遗忘曲线复习、模板课程与日历打卡。数据全部留在本机。</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">下载桌面版</a>
+      <a class="btn" href="https://github.com/ZF3373/icpc-workbench" target="_blank" rel="noopener">GitHub 仓库</a>
+    </div>
+    <div class="badges">
+      <img alt="GitHub stars" src="https://img.shields.io/github/stars/ZF3373/icpc-workbench?style=flat&label=Stars&color=7c5cff" />
+      <img alt="最新版本" src="https://img.shields.io/github/v/release/ZF3373/icpc-workbench?label=Release&color=47bfff" />
+      <img alt="许可证" src="https://img.shields.io/badge/License-GPL--3.0-blue" />
+    </div>
+
+    <div class="shot">
+      <img src="assets/shots/dashboard.jpg" alt="数据概览页：总提交、AC 率、刷题热力图与各平台分布" />
+    </div>
+    <div class="note">以下均为软件真实界面截图，使用脱敏演示数据（账号与凭据已替换为占位值）</div>
+
     <div class="stats">
-      <div class="stat"><b>11</b><span>个 OJ 平台刷题同步</span></div>
+      <div class="stat"><b>11</b><span>个 OJ 平台同步</span></div>
       <div class="stat"><b>1.3 万+</b><span>内置离线题库</span></div>
       <div class="stat"><b>200 节</b><span>算法模板课程</span></div>
-      <div class="stat"><b>9</b><span>平台赛事日历聚合</span></div>
-      <div class="stat"><b>45</b><span>个 MCP 工具供 Agent 接入</span></div>
+      <div class="stat"><b>45 个</b><span>MCP 工具</span></div>
     </div>
   </div>
-</section>
+</div>
 
-<!-- ================= 功能网格 ================= -->
-<section id="features">
+<section id="screens">
   <div class="container">
+
     <div class="section-head">
-      <h2>备赛全流程，一个工作台</h2>
-      <p>从「记录做了什么」到「今天该做什么」，中间的分析、选题、排期与复盘都由软件完成。</p>
+      <h2>界面一览</h2>
+      <p>从数据到行动，每一步都在同一个工作台里完成。</p>
     </div>
-    <div class="grid">
 
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg></div>
-        <h3>多平台刷题同步</h3>
-        <p>Codeforces、AtCoder、洛谷、牛客、代码源、LeetCode、计蒜客、QOJ、DashOJ、PTA、VJudge 增量去重同步；每次同步都留下可解释的成败记录。</p>
-        <span class="tag">支持手动导入 JSON / CSV</span>
+    <div class="feature">
+      <div>
+        <h3>先看清卡在哪</h3>
+        <p>按知识点统计真实 AC 率，五档掌握度串联刷题数据、弱项画像与模板课程。</p>
+        <ul>
+          <li>未开始 → 接触 → 入门 → 掌握 → 熟练</li>
+          <li>每个知识点直达对应练习题与课程</li>
+          <li>多账号可切换视角，弱项基准随之收窄</li>
+        </ul>
       </div>
+      <div class="shot"><img src="assets/shots/mastery.jpg" alt="掌握度地图页：知识点分档与进度条" /></div>
+    </div>
 
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-5 4 3 5-7"/></svg></div>
-        <h3>弱项分析</h3>
-        <p>按知识点、标签、难度区间与平台统计真实 AC 率，结合卡点与最近复习反馈给出补强优先级，而不是只看刷题量。</p>
+    <div class="feature">
+      <div>
+        <h3>计划落到每一天</h3>
+        <p>AI 读取你的完整练习画像编排任务；没有 API Key 时自动降级为模板计划，也可导出提示词喂给任意 AI。</p>
+        <ul>
+          <li>任务带题目链接，复习题按真实到期日落位</li>
+          <li>未完成任务可整体顺延、避开周末</li>
+          <li>今日训练只给一个可执行的小目标</li>
+        </ul>
       </div>
+      <div class="shot"><img src="assets/shots/plan-detail.jpg" alt="训练计划详情：按日期排列的任务与打卡按钮" /></div>
+    </div>
 
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg></div>
-        <h3>掌握度地图</h3>
-        <p>每个知识点五档评估（未开始 → 熟练），串联刷题数据、弱项画像与模板课程，可直达对应练习题与课程。</p>
+    <div class="feature">
+      <div>
+        <h3>让「做过」变成「会做」</h3>
+        <p>间隔阶梯 3–480 天乘留存系数，或切换 FSRS 按记忆稳定度反解间隔。</p>
+        <ul>
+          <li>答对进一档、轻松跳两档、失手只退两档</li>
+          <li>到期题目直接进今日训练与日历</li>
+          <li>每次反馈都有日志，排期可解释</li>
+        </ul>
       </div>
+      <div class="shot"><img src="assets/shots/reviews.jpg" alt="复习库页：到期题目与困难/掌握/轻松反馈" /></div>
+    </div>
 
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg></div>
-        <h3>AI 训练计划</h3>
-        <p>内置生成（DeepSeek / OpenAI / 智谱 / Ollama 等 OpenAI 兼容接口）与导出通道双轨：没有 Key 也能导出数据包喂给任意 AI。</p>
-        <span class="tag">复习题按真实到期日落位</span>
+    <div class="feature">
+      <div>
+        <h3>比赛、模板与题库</h3>
+        <p>九平台赛程聚合，关注后才有赛前提醒；模板库 200 节课程按依赖链排序，支持笔记与导出。</p>
+        <ul>
+          <li>参赛记录自动推导，可一键交给 AI 复盘</li>
+          <li>题库双标度难度，缺难度如实标注</li>
+          <li>题单粘贴即建，按知识点分类</li>
+        </ul>
       </div>
+      <div class="shot"><img src="assets/shots/contests.jpg" alt="赛事中心页：即将开始的比赛与倒计时" /></div>
+    </div>
 
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-        <h3>AI 助手</h3>
-        <p>全局对话窗口：答疑、调试代码、解读练习数据、赛后复盘、读题面，可直接修改计划或把思路沉淀成模板。</p>
-        <span class="tag">支持联网搜索与文档附件</span>
-      </div>
-
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M3 17c4 0 4-10 8-10s4 10 8 10"/><circle cx="11" cy="7" r="1.5"/></svg></div>
-        <h3>复习库</h3>
-        <p>固定间隔阶梯（3–480 天）× 留存系数，或可选 FSRS 按记忆稳定度反解间隔；每次反馈都有日志可回看。</p>
-      </div>
-
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/></svg></div>
-        <h3>今日训练与日历打卡</h3>
-        <p>每天一个可执行的小目标：三档推荐题 + 当日计划 + 到期复习；月历打卡、连续天数与每日提醒。</p>
-      </div>
-
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>
+    <div class="feature">
+      <div>
         <h3>模板库</h3>
-        <p>200 节内置算法模板课程（11 大类，按学习依赖排序），支持自建分类、Markdown 笔记与一键导出 PDF / Markdown。</p>
-      </div>
-
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
-        <h3>题单整理</h3>
-        <p>粘贴题号或链接自动建单，按知识点分类（规则 + AI + 手动），并给出可一键应用的练习顺序。</p>
-      </div>
-
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg></div>
-        <h3>赛事中心</h3>
-        <p>九平台赛程聚合，支持关注与赛前提醒；「我参加的」汇总参赛记录，可一键交给 AI 做赛后复盘。</p>
-      </div>
-
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
-        <h3>数据保护</h3>
-        <p>每日首启、升级前、大批量导入前自动创建 SQLite 恢复点；手动备份、一键恢复、逐条下载异地留存。</p>
-      </div>
-
-      <div class="card">
-        <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg></div>
-        <h3>MCP 接口</h3>
-        <p>内置无状态 Streamable HTTP MCP 服务器，45 个工具与 REST API 一一映射，任意支持 MCP 的客户端都能直连工作台。</p>
-      </div>
-
-    </div>
-  </div>
-</section>
-
-<!-- ================= 核心模块（图文） ================= -->
-<section id="deepdive">
-  <div class="container">
-
-    <div class="feature">
-      <div>
-        <div class="kicker">弱项分析 · 掌握度地图</div>
-        <h3>先看清「卡在哪」，再谈练什么</h3>
-        <p>多账号用户还能切换「全部账号 / 某个账号」视角——弱项基准随视角收窄，不会被小号的水题冲淡主力号的卡点。</p>
+        <p>一讲只讲一个经典算法或经典问题，课程名就是能直接搜到做法的那一级。</p>
         <ul>
-          <li>按知识点 / 标签 / 难度 / 平台统计真实 AC 率，差值与原始值都保留</li>
-          <li>五档掌握度：未开始 → 接触 → 入门 → 掌握 → 熟练，带升档进度</li>
-          <li>自建知识点管线：标注可审计、可重建，人工校正优先</li>
-          <li>刷题热力图 + 近 12 周趋势，一眼看出状态起伏</li>
+          <li>11 大类，按学习依赖链排序</li>
+          <li>学习状态、笔记与进度追踪</li>
+          <li>一键导出 Markdown / PDF</li>
         </ul>
       </div>
-      <div class="feature-art">
-        <img src="assets/weakness.jpg" alt="能力雷达与掌握度阶梯的概念插画" />
-        <div class="caption">概念示意图（AI 生成）</div>
-      </div>
-    </div>
-
-    <div class="feature reverse">
-      <div>
-        <div class="kicker">AI 训练计划 · 今日训练</div>
-        <h3>计划不是模板，是从你的数据长出来的</h3>
-        <p>提示词里内置完整练习画像：薄弱知识点、课程盲区、近期在练的题、卡壳题、复习库到期与打卡节奏。也可以手写要求，如「重点补 DP 和图论」「每天不超过 3 题」。</p>
-        <ul>
-          <li>AI 未配置或失败时，明确提示降级原因并给出模板计划</li>
-          <li>每个任务都带可点击题目链接，复习题按真实到期日落到当天</li>
-          <li>推荐带冷却机制：近期推过的题不会天天重复</li>
-          <li>未完成任务支持整体顺延、避开周末、限制每日题量</li>
-        </ul>
-      </div>
-      <div class="feature-art">
-        <img src="assets/plan.jpg" alt="AI 编排训练任务时间轴的概念插画" />
-        <div class="caption">概念示意图（AI 生成）</div>
-      </div>
+      <div class="shot"><img src="assets/shots/templates.jpg" alt="模板库页：课程分类、进度与下一课推荐" /></div>
     </div>
 
     <div class="feature">
       <div>
-        <div class="kicker">复习库</div>
-        <h3>让「做过」真正变成「会做」</h3>
-        <p>答对前进一档、轻松跳两档、失手只退两档；同一档位再乘留存系数——失手次数、知识点掌握度、是否看过题解都会影响排期。</p>
+        <h3>题目管理</h3>
+        <p>内置约 1.3 万题离线题库，重复题自动去重，删除进回收站可恢复。</p>
         <ul>
-          <li>阶梯 3 / 7 / 14 / 30 / 60 / 120 / 240 / 480 天，队列会收敛</li>
-          <li>可选 FSRS：只看记忆稳定度与难度，由目标保留率反解下次间隔</li>
-          <li>到期题目直接进「今日训练」与日历，可就地反馈</li>
-          <li>每次反馈写一行日志：「为什么排到 37 天后」事后可查</li>
+          <li>平台原生难度 + 统一 CF 标尺并列展示</li>
+          <li>一键回填难度与标签，可随时中止</li>
+          <li>自建知识点管线，标注可审计可重建</li>
         </ul>
       </div>
-      <div class="feature-art">
-        <img src="assets/review.jpg" alt="遗忘曲线与复习间隔阶梯的概念插画" />
-        <div class="caption">概念示意图（AI 生成）</div>
-      </div>
-    </div>
-
-    <div class="feature reverse">
-      <div>
-        <div class="kicker">赛事中心 · 日历打卡</div>
-        <h3>比赛与打卡都收进同一张日历</h3>
-        <p>九平台赛程聚合，单源失败自动降级；关注比赛后才有赛前提醒，未关注的比赛不再打扰。</p>
-        <ul>
-          <li>即将开始 / 进行中 / 最近结束，全量赛程可搜索与筛选</li>
-          <li>「我参加的」自动推导参赛记录，带排名与 Rating 变化</li>
-          <li>月历逐任务打卡，连续天数与提醒时间可配置</li>
-          <li>复习条目单独成区，不计入打卡与连续天数</li>
-        </ul>
-      </div>
-      <div class="feature-art">
-        <img src="assets/contest.jpg" alt="赛事日历与打卡的概念插画" />
-        <div class="caption">概念示意图（AI 生成）</div>
-      </div>
+      <div class="shot"><img src="assets/shots/problems.jpg" alt="题目管理页：难度分布、平台分布与题库表格" /></div>
     </div>
 
   </div>
 </section>
 
-<!-- ================= 支持平台 ================= -->
 <section id="platforms">
   <div class="container">
     <div class="section-head">
       <h2>支持的平台</h2>
-      <p>各平台原生难度统一映射到 Codeforces rating 标尺（800–3500），映射表只有一份，平台改档只改一个文件。</p>
+      <p>各平台原生难度统一映射到 Codeforces rating 标尺，用于训练推荐与弱项分档。</p>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th>平台</th><th>自动同步</th><th>方式</th><th>说明</th></tr>
-        </thead>
-        <tbody>
-          <tr><td class="name">Codeforces</td><td><span class="pill">免登录</span></td><td>官方公开 API</td><td>增量分页；Gym / Unrated 题如实标注无官方难度</td></tr>
-          <tr><td class="name">AtCoder</td><td><span class="pill">免登录</span></td><td>社区 API</td><td>难度来自社区 IRT 模型；标签经洛谷 AT 镜像补齐</td></tr>
-          <tr><td class="name">洛谷</td><td><span class="pill warn">需 Cookie</span></td><td>非官方接口</td><td>难度 0–8 九档；接口结构可能随平台变化</td></tr>
-          <tr><td class="name">牛客</td><td><span class="pill">免登录</span></td><td>公开页面解析</td><td>整合在线编程、ACM 练习与竞赛提交</td></tr>
-          <tr><td class="name">代码源</td><td><span class="pill warn">需 Cookie</span></td><td>Hydro JSON API</td><td>不依赖 HTML 模板解析，上游改前端不破坏适配器</td></tr>
-          <tr><td class="name">LeetCode</td><td><span class="pill warn">需 Cookie</span></td><td>leetcode.cn GraphQL</td><td>仅中国站；难度为面试导向的启发式映射</td></tr>
-          <tr><td class="name">计蒜客</td><td><span class="pill warn">需 Cookie</span></td><td>比赛 + 题库接口</td><td>按「参加过的比赛」逐场拉取，另含练习提交</td></tr>
-          <tr><td class="name">QOJ</td><td><span class="pill warn">需 Cookie</span></td><td>UOJ 系接口</td><td>平台无难度字段，由 ICPC/CCPC 公开榜单推导档位</td></tr>
-          <tr><td class="name">PTA</td><td><span class="pill">公开题集免登录</span></td><td>站点 Web API</td><td>公开题集匿名可读；填 Cookie 额外覆盖「我加入的题集」</td></tr>
-          <tr><td class="name">DashOJ / VJudge</td><td><span class="pill">支持</span></td><td>平台接口</td><td>与上述平台共用同一套提交与难度口径</td></tr>
-        </tbody>
-      </table>
+    <div class="chips">
+      <span class="chip">Codeforces</span>
+      <span class="chip">AtCoder</span>
+      <span class="chip">洛谷</span>
+      <span class="chip">牛客</span>
+      <span class="chip">代码源</span>
+      <span class="chip">LeetCode</span>
+      <span class="chip">计蒜客</span>
+      <span class="chip">QOJ</span>
+      <span class="chip">PTA</span>
+      <span class="chip">DashOJ</span>
+      <span class="chip">VJudge</span>
     </div>
-    <p class="note">所有平台均支持手动导入（JSON / CSV / 表单），导入前会先展示变更预览，确认后才写入。Cookie 与 API Key 只保存在本机数据库。</p>
+    <p class="hint">所有平台均支持手动导入（JSON / CSV / 表单）；Cookie 与 API Key 只保存在本机，服务端默认只监听 127.0.0.1。</p>
   </div>
 </section>
 
-<!-- ================= 快速开始 ================= -->
-<section id="quickstart">
+<section id="start">
   <div class="container">
     <div class="section-head">
-      <h2>快速开始</h2>
-      <p>四种运行形态任选：桌面安装包、源码开发、Docker、单文件 exe。数据都在本地。</p>
+      <h2>开始使用</h2>
+      <p>桌面安装包、源码、Docker 任选其一。</p>
     </div>
 
     <div class="tabs" id="tabs">
-      <button class="tab active" data-target="p-desktop">桌面版（推荐）</button>
-      <button class="tab" data-target="p-source">源码开发</button>
+      <button class="tab active" data-target="p-desktop">桌面版</button>
+      <button class="tab" data-target="p-source">源码</button>
       <button class="tab" data-target="p-docker">Docker</button>
-      <button class="tab" data-target="p-exe">单文件 exe</button>
     </div>
 
     <div class="panel active" id="p-desktop">
-      <pre><span class="c"># Windows：下载 NSIS 安装程序（中文向导、免管理员）</span>
+      <pre><span class="c"># Windows：安装程序（中文向导、免管理员）或便携版双 exe</span>
 icpc-workbench_&lt;版本&gt;_x64-setup.exe
 
-<span class="c"># 或便携版：两个 exe 放同一文件夹，解压即用</span>
-icpc-workbench.exe  +  icpc-core.exe
-
-<span class="c"># macOS（Apple Silicon）：拖入「应用程序」即完成安装</span>
+<span class="c"># macOS（Apple Silicon）：拖入「应用程序」</span>
 icpc-workbench_&lt;版本&gt;_aarch64.dmg</pre>
-      <p class="hint">前往 <a href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">Releases</a> 下载。应用内「一键更新」可自动完成升级；macOS 暂不支持应用内更新。</p>
+      <p class="hint">前往 <a href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">Releases</a> 下载；Windows 支持应用内一键更新。</p>
     </div>
 
     <div class="panel" id="p-source">
-      <pre><span class="c"># 要求：Node.js ≥ 22.16（使用内置 node:sqlite）与 npm</span>
-<span class="k">git clone</span> https://github.com/ZF3373/icpc-workbench.git
-<span class="k">cd</span> icpc-workbench
-<span class="k">npm install</span>     <span class="c"># 安装全部 workspace 依赖</span>
-<span class="k">npm run dev</span>     <span class="c"># 同时启动 server(:3001) 与 client(:5173)</span></pre>
-      <p class="hint">打开 <span class="pill">http://localhost:5173</span> 使用。数据存储在 <span class="pill">server/data/icpc.db</span>（首次启动自动创建）。</p>
+      <pre>git clone https://github.com/ZF3373/icpc-workbench.git
+cd icpc-workbench
+npm install
+npm run dev</pre>
+      <p class="hint">要求 Node.js ≥ 22.16。打开 <span class="pill">http://localhost:5173</span>，数据存于 <span class="pill">server/data/icpc.db</span>。</p>
     </div>
 
     <div class="panel" id="p-docker">
-      <pre><span class="c"># 预构建镜像（CI 自动发布，amd64 + arm64）</span>
-<span class="k">docker run</span> -d --name icpc-workbench \
+      <pre>docker run -d --name icpc-workbench \
   -p 127.0.0.1:3080:3001 \
   -v icpc-data:/app/server/data \
-  ghcr.io/ZF3373/icpc-workbench:latest
-
-<span class="c"># 或本地构建</span>
-<span class="k">docker compose up</span> -d</pre>
-      <p class="hint">访问 <span class="pill">http://127.0.0.1:3080</span>。应用本身无认证，默认只绑本机回环；如需公网访问，请自行加反向代理 + 认证 + TLS。</p>
-    </div>
-
-    <div class="panel" id="p-exe">
-      <pre><span class="c"># 浏览器模式：双击即用，自动打开默认浏览器</span>
-<span class="k">node</span> server/scripts/build-exe.mjs
-
-<span class="c"># 产物在 server/release/</span>
-icpc-workbench.exe  +  使用说明.txt</pre>
-      <p class="hint">仅监听 127.0.0.1，不触发防火墙弹窗；端口被占自动顺延，数据库落在 exe 旁 <span class="pill">data/icpc.db</span>。</p>
+  ghcr.io/ZF3373/icpc-workbench:latest</pre>
+      <p class="hint">应用本身无认证，如需公网访问请自行加反向代理 + 认证 + TLS。</p>
     </div>
   </div>
 </section>
 
-<!-- ================= 架构 ================= -->
-<section id="architecture">
-  <div class="container">
-    <div class="section-head">
-      <h2>技术架构</h2>
-      <p>单进程、零原生依赖：Node.js 内置 SQLite 存数据，前端 React + Ant Design，桌面壳用 Tauri。</p>
-    </div>
-    <div class="arch">
-      <pre>icpc-workbench/
-├── server/      <span class="c"># Node.js + Express + node:sqlite</span>
-│   ├── adapters/   <span class="c"># 平台适配器 + 增量同步</span>
-│   ├── analysis/   <span class="c"># 统计 / 弱项画像 / 周趋势</span>
-│   ├── ai/         <span class="c"># OpenAI 兼容 provider + 提示词</span>
-│   ├── knowledge/  <span class="c"># 自建知识点管线</span>
-│   ├── plans/      <span class="c"># 计划生成与入库</span>
-│   └── routes/     <span class="c"># REST API</span>
-├── client/      <span class="c"># React + Vite + Ant Design</span>
-├── desktop/     <span class="c"># Tauri 桌面壳 + Node sidecar</span>
-└── shared/      <span class="c"># 跨端共享类型与平台元信息</span></pre>
-
-      <div>
-        <div class="mini-list">
-          <div class="mini"><b>本地安全边界</b><span>服务端默认只监听 127.0.0.1；设置接口只回传「是否已配置」，绝不返回密钥原文；AI 网页抓取内置 SSRF 防护。</span></div>
-          <div class="mini"><b>多设备同步</b><span>可配置 WebDAV：按内容指纹只传有变化的数据块；应用远端数据前自动创建本地恢复点。</span></div>
-          <div class="mini"><b>可被 Agent 驱动</b><span>内置 MCP 端点（<span class="pill">http://127.0.0.1:3001/mcp</span>），外部 LLM 客户端可查画像、选题、改计划、打卡。</span></div>
-        </div>
-        <div class="chips">
-          <span class="chip">Node.js ≥ 22.16</span>
-          <span class="chip">Express</span>
-          <span class="chip">node:sqlite</span>
-          <span class="chip">React</span>
-          <span class="chip">Vite</span>
-          <span class="chip">Ant Design</span>
-          <span class="chip">Tauri</span>
-          <span class="chip">TypeScript</span>
-          <span class="chip">Docker</span>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ================= FAQ ================= -->
-<section id="faq">
-  <div class="container">
-    <div class="section-head">
-      <h2>常见问题</h2>
-      <p>部署与使用前最常被问到的几件事。</p>
-    </div>
-    <div class="faq">
-      <details>
-        <summary>我的刷题数据和 API Key 会上传到服务器吗？</summary>
-        <p>不会。应用是本地 Web 应用，服务端默认只监听 127.0.0.1；数据库、Cookie、API Key 都存在本机。设置接口只返回「是否已配置」，不返回原文。只有你自己配置 AI 接口或第三方难度源时，相关请求才会发往对应服务。</p>
-      </details>
-      <details>
-        <summary>必须要有 AI API Key 才能用吗？</summary>
-        <p>不需要。没有 Key 时训练计划会明确提示并降级为模板计划；也可以走「导出通道」：下载数据包与提示词，喂给任意 AI，再把返回的 JSON 导入。AI 助手、赛后复盘等能力则需要配置 OpenAI 兼容接口。</p>
-      </details>
-      <details>
-        <summary>难度是准确的吗？</summary>
-        <p>各平台原生难度映射到 CF rating 是近似值（±100–200，QOJ 只有 4 档、误差更大），用于训练推荐与弱项分档，不作为精确评级。平台确实给不出难度的题会如实标注「无官方难度」，不会臆造数值。</p>
-      </details>
-      <details>
-        <summary>同步失败怎么办？</summary>
-        <p>每次同步（成败皆记）都会写入任务历史，标注失败分类：凭据失效、限流、页面结构变化、需手动导入等。可导出不含任何密钥的纯文本诊断报告；洛谷等平台通常更新 Cookie 后重试即可。</p>
-      </details>
-      <details>
-        <summary>换电脑或重装系统会丢数据吗？</summary>
-        <p>桌面版数据在 exe 旁的 <span class="pill">data/</span>，整体搬迁即可；Docker 数据在挂载卷里，换镜像不丢。建议再配合「备份与恢复点」逐条下载异地留存，或配置 WebDAV 多设备同步。</p>
-      </details>
-      <details>
-        <summary>可以给团队或公网部署吗？</summary>
-        <p>可以跑成容器服务，但应用本身没有任何认证。请务必自行加装反向代理 + 认证 + TLS——直接暴露等同公开你的练习数据与 AI API Key。</p>
-      </details>
-    </div>
-  </div>
-</section>
-
-<!-- ================= CTA ================= -->
-<section>
-  <div class="container">
-    <div class="cta">
-      <h2>今天就开始，让训练有迹可循</h2>
-      <p>下载桌面版或 clone 源码，几分钟即可同步你的第一份刷题画像。</p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/ZF3373/icpc-workbench/releases/latest" target="_blank" rel="noopener">下载最新版</a>
-        <a class="btn" href="https://github.com/ZF3373/icpc-workbench" target="_blank" rel="noopener">Star on GitHub</a>
-        <a class="btn" href="https://github.com/ZF3373/icpc-workbench/issues" target="_blank" rel="noopener">反馈问题</a>
-      </div>
-    </div>
-  </div>
-</section>
 </main>
 
-<!-- ================= 页脚 ================= -->
 <footer>
   <div class="container foot">
-    <div>
-      <div>ICPC Workbench · ICPC 备赛工作台</div>
-      <div>以 GPL-3.0 许可证发布 · 第三方依赖许可见 CREDITS.md</div>
-    </div>
+    <div>ICPC Workbench · 以 GPL-3.0 许可证发布</div>
     <div class="foot-links">
       <a href="https://github.com/ZF3373/icpc-workbench" target="_blank" rel="noopener">仓库</a>
       <a href="https://github.com/ZF3373/icpc-workbench/releases" target="_blank" rel="noopener">Releases</a>
       <a href="https://github.com/ZF3373/icpc-workbench/issues" target="_blank" rel="noopener">Issues</a>
       <a href="https://github.com/ZF3373/icpc-workbench/blob/master/SECURITY.md" target="_blank" rel="noopener">安全报告</a>
-      <a href="https://github.com/sponsors/ZF3373" target="_blank" rel="noopener">赞助</a>
     </div>
   </div>
 </footer>
 
 <script>
 (function () {
-  // 移动端菜单
-  var toggle = document.getElementById('navToggle');
-  var links = document.getElementById('navLinks');
-  toggle.addEventListener('click', function () { links.classList.toggle('open'); });
-  links.querySelectorAll('a').forEach(function (a) {
-    a.addEventListener('click', function () { links.classList.remove('open'); });
-  });
-
-  // 快速开始页签
   var tabs = document.querySelectorAll('#tabs .tab');
   tabs.forEach(function (tab) {
     tab.addEventListener('click', function () {
