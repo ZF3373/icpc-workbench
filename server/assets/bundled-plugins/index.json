@@ -66,14 +66,6 @@
       "size": 9485
     },
     {
-      "id": "icpc-oj-atcoder",
-      "name": "AtCoder",
-      "version": "1.0.1",
-      "file": "icpc-oj-atcoder-1.0.1.zip",
-      "sha256": "a307578387aacf66e42c37ea5289552783e56ff5bdcfb2a62d042d61413dad24",
-      "size": 19390
-    },
-    {
       "id": "icpc-oj-codeforces",
       "name": "Codeforces",
       "version": "1.0.1",
@@ -96,6 +88,14 @@
       "file": "icpc-oj-nowcoder-1.0.1.zip",
       "sha256": "7426ea555b3bb2f87812ae4bc3ce84b70163e64a528076a024b9a512c0b4d879",
       "size": 15958
+    },
+    {
+      "id": "icpc-oj-atcoder",
+      "name": "AtCoder",
+      "version": "1.0.2",
+      "file": "icpc-oj-atcoder-1.0.2.zip",
+      "sha256": "cd3ab0aef1e621b5605230c04ff1a0049bba7697e59f508c4e604dbe7cc39f87",
+      "size": 19993
     }
   ]
 }

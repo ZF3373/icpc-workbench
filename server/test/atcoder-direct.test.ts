@@ -260,6 +260,124 @@ test('整页都是新行才翻页；页内全已知即停', async () => {
   }
 });
 
+test('镜像（kenkoooo）不可达但有 Cookie：改走直连继续同步，并在 note 里说明原因', async () => {
+  // 复刻线上症状：国内到 CloudFront 的连接成片超时，镜像请求直接抛网络错误
+  const base = makeFetch({ pages: [pageHtml([rowOf(79730001)])] });
+  const fetchFn: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes('/user/submissions')) {
+      throw new TypeError('fetch failed', { cause: new Error('The operation was aborted due to timeout') });
+    }
+    return base.fetchFn(input, init);
+  };
+  const { adapter, cleanup } = await makeAdapter(fetchFn);
+  try {
+    const opts: FetchOptions = {
+      cookie: 'REVEL_SESSION=s3cret',
+      knownProblemKeys: new Map([['79727830', 'abc478_d']]),
+      pageDelayMs: 0,
+    };
+    // 关键：不能因为镜像挂了就整次同步失败 —— 直连拿到的行照常返回
+    const rows = await adapter.fetchUserSubmissions('hieZF123', opts);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.externalId, '79730001');
+    assert.match(opts.mirrorNote ?? '', /kenkoooo/);
+    assert.match(opts.mirrorNote ?? '', /直连/);
+  } finally {
+    cleanup();
+  }
+});
+
+test('镜像不可达且没有 Cookie：报错指向镜像与配置，而不是裸的超时文案', async () => {
+  const base = makeFetch({ pages: [] });
+  const fetchFn: typeof fetch = async (input, init) => {
+    if (String(input).includes('/user/submissions')) {
+      throw new TypeError('fetch failed', { cause: new Error('The operation was aborted due to timeout') });
+    }
+    return base.fetchFn(input, init);
+  };
+  const { adapter, cleanup } = await makeAdapter(fetchFn);
+  try {
+    await assert.rejects(
+      () => adapter.fetchUserSubmissions('hieZF123', {}),
+      (e: Error) => {
+        assert.match(e.message, /kenkoooo/);
+        assert.match(e.message, /Cookie/);
+        // sync.ts 靠消息里的 timeout/网络 判定 error_code
+        assert.match(e.message, /timeout/);
+        return true;
+      },
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test('题目字典拉取失败不阻断同步：标题回退题号，原因进 metaNote', async () => {
+  const base = makeFetch({
+    kenkooooRows: [
+      {
+        id: 71000001,
+        epoch_second: 1790000000,
+        problem_id: 'abc999_z',
+        contest_id: 'abc999',
+        user_id: 'hieZF123',
+        language: 'C++ 23 (gcc 12.2)',
+        result: 'AC',
+      },
+    ],
+    pages: [],
+  });
+  const fetchFn: typeof fetch = async (input, init) => {
+    if (String(input).includes('/resources/')) {
+      throw new TypeError('fetch failed', { cause: new Error('The operation was aborted due to timeout') });
+    }
+    return base.fetchFn(input, init);
+  };
+  const { adapter, cleanup } = await makeAdapter(fetchFn);
+  try {
+    const opts: FetchOptions = {};
+    const rows = await adapter.fetchUserSubmissions('hieZF123', opts);
+    assert.equal(rows.length, 1, '字典挂了也要把提交收进来');
+    assert.equal(rows[0]!.problem.problemKey, 'abc999_z');
+    assert.equal(rows[0]!.problem.title, 'abc999_z', '没有标题就用题号，不能编造');
+    assert.equal(rows[0]!.problem.difficulty, undefined, '没有难度字典就别猜难度');
+    assert.match(opts.metaNote ?? '', /题目字典/);
+  } finally {
+    cleanup();
+  }
+});
+
+test('直连扫描超出整轮时间预算时收工，剩余比赛留给下次同步', async () => {
+  const { adapter, cleanup } = await makeAdapter(
+    makeFetch({
+      pages: [
+        pageHtml([rowOf(79730001)]),
+        pageHtml([rowOf(79730002)]),
+        pageHtml([rowOf(79730003)]),
+      ],
+    }).fetchFn,
+  );
+  try {
+    const opts: FetchOptions = {
+      cookie: 'REVEL_SESSION=s3cret',
+      knownProblemKeys: new Map([
+        ['a', 'abc478_a'],
+        ['b', 'abc479_b'],
+        ['c', 'abc480_c'],
+      ]),
+      pageDelayMs: 0,
+      directScanBudgetMs: 0,
+    };
+    const rows = await adapter.fetchUserSubmissions('hieZF123', opts);
+    assert.ok(rows.length >= 1, '预算用尽前的行必须保留');
+    assert.match(opts.directScanNote ?? '', /时间预算/);
+    assert.match(opts.directScanNote ?? '', /留到下次同步/);
+  } finally {
+    cleanup();
+  }
+});
+
 test('直连请求被风控（429）时中止本轮直连扫描，镜像结果不受影响', async () => {
   const { fetchFn } = makeFetch({ pages: [], atcoderStatus: 429 });
   const { adapter, cleanup } = await makeAdapter(fetchFn);

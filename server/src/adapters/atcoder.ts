@@ -172,12 +172,27 @@ export function createAtcoderAdapter(
       let rowCapped = false; // 触及单次上限
       let lastScannedSecond: number | undefined; // 本批已扫描到的最后一行时刻（秒）
       let retriedSecond: number | undefined; // 已按「页边界同秒」退回重拉过的秒
+      /**
+       * 镜像（kenkoooo）网络层失败：**不要**立刻让整次同步失败。
+       * 国内到 CloudFront 的连接会成片超时（实测 21:57 / 22:03 两次「全部同步」都在这里
+       * 20s×3 后整体失败，用户看到的就是「AtCoder 无法同步」）：有 Cookie 时改走直连补充扫描
+       * 继续同步，没有 Cookie 才如实报错并给出可操作的提示。
+       */
+      let mirrorError: Error | undefined;
 
       for (let page = 0; page < budget; page += 1) {
         // 官方要求页间访问间隔 >= 1s：只在「真的还要再发一次请求」前等待
         if (page > 0) await sleep(PAGE_DELAY_MS);
         const url = `${API}/atcoder-api/v3/user/submissions?user=${encodeURIComponent(handle)}&from_second=${pageFrom}`;
-        const res = await http.fetch(url, {}, { timeoutMs: 20000 });
+        let res: Response;
+        try {
+          // retries: 1 —— 生产默认 2 次重试 + 20s 超时意味着「镜像挂了要等 60s」才轮到直连兜底；
+          // 一次重试足够吃掉偶发抖动，整体不可达时尽快降级。
+          res = await http.fetch(url, {}, { timeoutMs: 20000, retries: 1 });
+        } catch (e) {
+          mirrorError = e as Error;
+          break;
+        }
         if (!res.ok) {
           throw new Error(`AtCoder API HTTP ${res.status}`);
         }
@@ -234,6 +249,26 @@ export function createAtcoderAdapter(
         pageFrom = Math.max(lastRow.epoch_second + 1, pageFrom + 1);
       }
 
+      // 镜像彻底不可达：有 Cookie 就交给直连补充扫描兜底，没有就把原因讲清楚（不再只抛一句
+      // 「The operation was aborted due to timeout」，用户无法判断是网络还是配置问题）。
+      if (mirrorError) {
+        // undici 的 message 只有一句「fetch failed」，真实原因（连接超时 / DNS）在 cause 里
+        const detail =
+          mirrorError.cause instanceof Error
+            ? `${mirrorError.message}：${mirrorError.cause.message}`
+            : mirrorError.message;
+        if (!opts?.cookie) {
+          throw new Error(
+            `AtCoder 镜像 kenkoooo.com 请求失败（${detail}）：` +
+              '该账号没有配置 Cookie，无法改走直连补充。请稍后重试；' +
+              '若长期如此，可在设置页粘贴 AtCoder Cookie 让同步不再依赖镜像',
+          );
+        }
+        opts.mirrorNote =
+          `镜像 kenkoooo.com 不可用（${detail}），本次改由直连补充扫描继续` +
+          '；直连只覆盖最近提交过的比赛，缺失的历史会在镜像恢复后补回';
+      }
+
       /**
        * 直连补充扫描（可选，仅当账号配置了 Cookie）：AtCoder 已把提交列表页全部加上登录墙，
        * kenkoooo 对赛后补题/练习提交的收录延迟不可控（实测 abc478 补题 3 天未收录，而其爬虫
@@ -266,10 +301,16 @@ export function createAtcoderAdapter(
             contests: directContests.slice(0, DIRECT_SCAN_MAX_CONTESTS),
             knownIds: known,
             ...(opts.pageDelayMs !== undefined ? { pageDelayMs: opts.pageDelayMs } : {}),
+            ...(opts.directScanBudgetMs !== undefined ? { budgetMs: opts.directScanBudgetMs } : {}),
           });
           if (direct.droppedOtherUser > 0) {
             opts.directScanNote =
               `直连扫描丢弃了 ${direct.droppedOtherUser} 条归属不符的提交：Cookie 的登录账号与该账号（${handle}）不一致，请检查设置里的 Cookie 是否贴对了账号`;
+          }
+          if (direct.budgetExceeded !== undefined) {
+            opts.directScanNote =
+              `直连扫描超出时间预算，还有 ${direct.budgetExceeded} 场比赛留到下次同步` +
+              (opts.directScanNote ? `；${opts.directScanNote}` : '');
           }
           for (const s of direct.rows) {
             const id = String(s.id);
@@ -312,7 +353,17 @@ export function createAtcoderAdapter(
       const truncated = rowCapped || !naturalEnd;
       if (truncated && opts) opts.truncated = true;
 
-      await ensureMaps();
+      // 题目字典（标题 / 难度）只是**锦上添花**：镜像或 CDN 抖一下就整次同步失败，
+      // 会出现「提交都拉到了却一条都没入库」。失败时降级为空表，标题回退题号、难度留空。
+      try {
+        await ensureMaps();
+      } catch (e) {
+        if (opts) {
+          opts.metaNote =
+            `题目字典（标题/难度）拉取失败：${(e as Error).message}` +
+            '；本次先按题号入库，难度留空，字典恢复后会在后续同步里补全';
+        }
+      }
       return raws.map((s) =>
         normalize(s, problems ?? new Map(), models ?? new Map()),
       );

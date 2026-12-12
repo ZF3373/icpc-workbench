@@ -273,15 +273,20 @@ test('caches resources to disk and skips refetch within TTL', async () => {
     const adapter = makeAdapter(() => [submission({})], cacheDir);
     await adapter.fetchUserSubmissions('u');
     assert.ok(fs.existsSync(path.join(cacheDir, 'atcoder-problems.json')));
-    // 再次调用：资源命中缓存，仅 user/submissions 请求发生
-    let statusCalls = 0;
+    // 再次调用：资源命中缓存，只有 user/submissions 会被请求
+    // （镜像请求允许重试一次，所以不数次数，只断言「没有任何一次打到 resources」）
+    const urls: string[] = [];
     const fetchFn = async (input: string | URL | Request) => {
-      if (String(input).includes('user/submissions')) statusCalls += 1;
+      urls.push(String(input));
       throw new Error(`unexpected fetch: ${String(input)}`);
     };
     const adapter2 = createAtcoderAdapter(cacheDir, fetchFn);
     await assert.rejects(() => adapter2.fetchUserSubmissions('u'), /unexpected fetch: .*user\/submissions/);
-    assert.equal(statusCalls, 1);
+    assert.ok(urls.length > 0);
+    assert.ok(
+      urls.every((u) => u.includes('user/submissions')),
+      `资源命中缓存后不应再请求字典：${urls.join(', ')}`,
+    );
   } finally {
     fs.rmSync(cacheDir, { recursive: true, force: true });
   }

@@ -462,7 +462,9 @@ async function runSyncPlatform(
     const applyDirectScanNote = (result: SyncResult): void => {
       const parts: string[] = [];
       if (fetchOpts.directScanAdded) parts.push(`直连通道补充 ${fetchOpts.directScanAdded} 条`);
+      if (fetchOpts.mirrorNote) parts.push(fetchOpts.mirrorNote);
       if (fetchOpts.directScanNote) parts.push(fetchOpts.directScanNote);
+      if (fetchOpts.metaNote) parts.push(fetchOpts.metaNote);
       if (parts.length > 0) result.note = result.note ? `${result.note}（${parts.join('；')}）` : parts.join('；');
     };
 

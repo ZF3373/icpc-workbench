@@ -34,6 +34,17 @@ export interface KenkoooSubmission {
 const MAX_PAGES_PER_CONTEST = 5;
 /** 请求间隔下限：AtCoder 官方对爬取礼仪的要求是 ≥1s */
 const REQUEST_DELAY_MS = 1100;
+/**
+ * 单请求超时：直连是**补充**通道，宁可放弃也不要拖住整次同步。
+ * 曾经用 20s + 生产装配的 2 次重试：atcoder.jp 连接被阻断时，一场比赛就烧掉 60s，
+ * 8 场候选比赛足以让「同步」转上几分钟 —— 用户看到的就是卡住不动。
+ */
+const REQUEST_TIMEOUT_MS = 12000;
+/**
+ * 整轮直连扫描的时间预算：超出即收工，把已拿到的行交给同步层。
+ * 剩余比赛留给下一次同步（比赛集合基本稳定，下一轮还在候选里）。
+ */
+const DEFAULT_BUDGET_MS = 25000;
 
 /**
  * 该响应是否实际落在了 AtCoder 登录页。
@@ -130,6 +141,8 @@ export interface DirectScanArgs {
   knownIds?: Set<string>;
   /** 请求间隔（毫秒）：缺省 1100；测试传 0 */
   pageDelayMs?: number;
+  /** 整轮扫描时间预算（毫秒），缺省 25000；超出即停，剩余比赛留给下次同步 */
+  budgetMs?: number;
 }
 
 export interface DirectScanResult {
@@ -138,6 +151,8 @@ export interface DirectScanResult {
   requests: number;
   /** 因归属不符（页面用户 ≠ 期望账号）被丢弃的行数：>0 说明 Cookie 贴错了账号槽位 */
   droppedOtherUser: number;
+  /** 因整体时间预算用尽而没扫完：还有多少场比赛留到下次同步 */
+  budgetExceeded?: number;
 }
 
 /**
@@ -148,17 +163,30 @@ export interface DirectScanResult {
  */
 export async function fetchOwnContestSubmissions(args: DirectScanArgs): Promise<DirectScanResult> {
   const delay = args.pageDelayMs ?? REQUEST_DELAY_MS;
+  const deadline = Date.now() + (args.budgetMs ?? DEFAULT_BUDGET_MS);
   const rows: KenkoooSubmission[] = [];
   const seen = new Set<string>();
   let requests = 0;
   let droppedOtherUser = 0;
+  let budgetExceeded: number | undefined;
   const wantUser = args.handle.trim().toLowerCase();
 
-  for (const contest of args.contests) {
+  for (const [index, contest] of args.contests.entries()) {
+    // 预算按「整轮」而非「单场」算：连接整体不可用时，每场都要等一次超时，
+    // 只按单场限制仍会把整次同步拖成几分钟。
+    if (requests > 0 && Date.now() >= deadline) {
+      budgetExceeded = args.contests.length - index;
+      break;
+    }
     for (let page = 1; page <= MAX_PAGES_PER_CONTEST; page += 1) {
       if (requests > 0) await sleep(delay);
       const url = `https://atcoder.jp/contests/${encodeURIComponent(contest)}/submissions/me?page=${page}`;
-      const res = await args.http.fetch(url, { headers: authHeaders(args.cookie, args.ua), redirect: 'follow' }, { timeoutMs: 20000 });
+      // retries: 0 —— 直连是补充通道，单次超时已经说明这条链路此刻不通，重试只会加倍等待
+      const res = await args.http.fetch(
+        url,
+        { headers: authHeaders(args.cookie, args.ua), redirect: 'follow' },
+        { timeoutMs: REQUEST_TIMEOUT_MS, retries: 0 },
+      );
       requests += 1;
       if (res.status === 429 || res.status === 403) {
         throw new Error(`AtCoder 直连请求被拒（HTTP ${res.status}），本轮停止直连扫描以防风控`);
@@ -189,5 +217,5 @@ export async function fetchOwnContestSubmissions(args: DirectScanArgs): Promise<
       if (newRows === 0) break;
     }
   }
-  return { rows, requests, droppedOtherUser };
+  return { rows, requests, droppedOtherUser, ...(budgetExceeded !== undefined ? { budgetExceeded } : {}) };
 }
