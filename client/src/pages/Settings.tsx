@@ -1310,9 +1310,17 @@ export default function Settings() {
           {/* 「同步」分区的锚点容器（P4-1）：同步类设置都在本卡片内，包一层只为给导航/搜索
               一个可滚动的整体锚点，不加任何样式（子元素原有的 margin 折叠行为不变） */}
           <div id="settings-sync">
-          <div style={{ marginTop: 4 }}>
-            <Space>
-              <span>单次同步上限</span>
+          {/* 这组参数原先直接贴在平台折叠面板下面，没有任何标题，读起来像是平台的附属项；
+              它其实是「同步行为」的一组独立参数，补个小节标题把层级讲清楚。 */}
+          <div className="settings-subsection">
+          <div className="settings-subsection-title">同步参数</div>
+          {/* 同步参数区：标签 / 控件 / 说明 三列网格。
+              此前每行是一个 Space，控件跟在标签后面 —— 标签长度不同（「单次同步上限」6 字
+              vs「拉取速度」4 字），四行的控件起始位置各不相同，横向扫读对不齐。
+              改成固定标签列后，四行的输入框/滑块左边缘对齐成一列。 */}
+          <div className="settings-field-grid">
+            <span className="settings-field-label">单次同步上限</span>
+            <div className="settings-field-control">
               <Space.Compact block style={{ width: 140 }}>
                 <InputNumber
                   min={100}
@@ -1332,12 +1340,11 @@ export default function Settings() {
                 {/* antd 5 起 InputNumber 的 addonAfter 已弃用（控制台告警），改用 Space.Compact 拼单位 */}
                 <Button disabled className="compact-unit">条</Button>
               </Space.Compact>
-              <span className="muted-note">提交记录过多时分批拉取，防触发平台风控封号（默认 300，保守为主）</span>
-            </Space>
-          </div>
-          <div style={{ marginTop: 8 }}>
-            <Space wrap>
-              <span>后台续拉轮数</span>
+            </div>
+            <span className="muted-note">提交记录过多时分批拉取，防触发平台风控封号（默认 300，保守为主）</span>
+
+            <span className="settings-field-label">后台续拉轮数</span>
+            <div className="settings-field-control">
               <Space.Compact block style={{ width: 140 }}>
                 <InputNumber
                   min={0}
@@ -1353,15 +1360,14 @@ export default function Settings() {
                 />
                 <Button disabled className="compact-unit">轮</Button>
               </Space.Compact>
-              <span className="muted-note">
+            </div>
+            <span className="muted-note">
                 单次同步达到上限被截断后，后台按平台节奏自动续拉的最大轮数（0 = 关闭，默认 3）。
                 续拉进度与「停止续拉」在「题目管理 → 导入 → 平台同步」中显示。
-              </span>
-            </Space>
-          </div>
-          <div style={{ marginTop: 12 }}>
-            <Space align="center" wrap={false} style={{ width: '100%', maxWidth: 460 }}>
-              <span style={{ whiteSpace: 'nowrap' }}>拉取速度</span>
+            </span>
+
+            <span className="settings-field-label">拉取速度</span>
+            <div className="settings-field-control settings-field-control-wide">
               <Slider
                 min={1}
                 max={5}
@@ -1382,40 +1388,43 @@ export default function Settings() {
                 style={{ flex: 1, minWidth: 140 }}
               />
               <Tag color="blue" style={{ marginInlineEnd: 0 }}>{syncScale.toFixed(1)}×</Tag>
-            </Space>
-            <div className="muted-note" style={{ fontSize: 12, lineHeight: '20px', marginTop: 2 }}>
-              {data.platforms.filter((p) => data.adapterEnabled[p.id] !== false).map((p, i) => {
-                const baseMs = intervalBase[p.id]
-                if (!baseMs) return null
-                return (
-                  // display:inline-block 让每个平台成为**原子行内盒**：既能保证「LeetCode 1.5s」
-                  // 自身不被拆断（whiteSpace:nowrap），又给了浏览器在两项之间换行的机会。
-                  // 全是 nowrap 的行内 span 且相邻无空白时，整串是一个不可断的长行 ——
-                  // 窄窗口（≤1280）下会直接把页面撑出水平滚动条。
-                  <span key={p.id} style={{ whiteSpace: 'nowrap', display: 'inline-block' }}>
-                    {i > 0 && <span style={{ margin: '0 4px', opacity: 0.5 }}>·</span>}
-                    {p.name} {((baseMs * syncScale) / 1000).toFixed(1)}s
-                  </span>
-                )
-              })}
             </div>
-            <div className="muted-note" style={{ fontSize: 12, lineHeight: '18px' }}>
-              1× = 安全下限：最快也不触发风控；大于 1× 时每次请求（含同步首请求）都按上述间隔执行。
+            {/* 说明列：平台间隔明细 + 口径说明，同属第三列 */}
+            <div className="settings-field-note">
+              <div className="muted-note" style={{ fontSize: 12, lineHeight: '20px' }}>
+                {data.platforms.filter((p) => data.adapterEnabled[p.id] !== false).map((p, i) => {
+                  const baseMs = intervalBase[p.id]
+                  if (!baseMs) return null
+                  return (
+                    // display:inline-block 让每个平台成为**原子行内盒**：既能保证「LeetCode 1.5s」
+                    // 自身不被拆断（whiteSpace:nowrap），又给了浏览器在两项之间换行的机会。
+                    // 全是 nowrap 的行内 span 且相邻无空白时，整串是一个不可断的长行 ——
+                    // 窄窗口（≤1280）下会直接把页面撑出水平滚动条。
+                    <span key={p.id} style={{ whiteSpace: 'nowrap', display: 'inline-block' }}>
+                      {i > 0 && <span style={{ margin: '0 4px', opacity: 0.5 }}>·</span>}
+                      {p.name} {((baseMs * syncScale) / 1000).toFixed(1)}s
+                    </span>
+                  )
+                })}
+              </div>
+              <div className="muted-note" style={{ fontSize: 12, lineHeight: '18px' }}>
+                1× = 安全下限：最快也不触发风控；大于 1× 时每次请求（含同步首请求）都按上述间隔执行。
+              </div>
             </div>
-          </div>
-          <div style={{ marginTop: 8 }}>
-            <Space wrap>
-              <span>计蒜客「同步自由练题提交」</span>
+
+            <span className="settings-field-label">计蒜客同步</span>
+            <div className="settings-field-control">
               <Switch
                 size="small"
                 checked={practiceSync}
                 loading={isPending('practice')}
                 onChange={(v) => void savePracticeSync(v)}
               />
-              <span className="muted-note">
-                开启后同步计蒜客题库（自由练）的提交记录，关闭则只同步比赛提交（默认开启，与旧行为一致）
-              </span>
-            </Space>
+            </div>
+            <span className="muted-note">
+              开启后同步计蒜客题库（自由练）的提交记录，关闭则只同步比赛提交（默认开启，与旧行为一致）
+            </span>
+          </div>
           </div>
           </div>
         </Card>
@@ -1436,7 +1445,10 @@ export default function Settings() {
           onSave={saveAi}
           onReload={load}
         />
-        <div style={{ height: 16 }} />
+      </Col>
+      {/* 「追加 AI 提示词」独立成列：与上面那张卡共用一列时只能靠手写间隔对齐，
+          拆成独立列后由 Row 的纵向 gutter（24px）统一控制，与其它卡片的间距一致。 */}
+      <Col span={24}>
         <AiCustomPromptsCard />
       </Col>
 

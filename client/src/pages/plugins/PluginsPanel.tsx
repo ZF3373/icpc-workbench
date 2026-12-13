@@ -13,7 +13,16 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { App as AntdApp, Alert, Button, Card, Empty, Input, List, Space, Switch, Tag, Typography } from 'antd'
-import { DeleteOutlined, DownloadOutlined, ReloadOutlined, WarningOutlined } from '@ant-design/icons'
+import {
+  AppstoreOutlined,
+  CloudDownloadOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  FolderOpenOutlined,
+  InboxOutlined,
+  ReloadOutlined,
+  WarningOutlined,
+} from '@ant-design/icons'
 import {
   disablePlugin,
   enablePlugin,
@@ -265,6 +274,7 @@ export default function PluginsPanel() {
 
   const renderInstalled = (p: InstalledPlugin) => {
     const isLoaded = loaded.includes(p.id)
+    const versionMismatch = apiVersion !== null && p.apiVersion !== apiVersion
     return (
       <List.Item
         key={p.id}
@@ -293,29 +303,33 @@ export default function PluginsPanel() {
             <Space size={6} wrap>
               <Text strong>{p.name}</Text>
               <Tag color="blue">{p.version}</Tag>
-              <Tag>{KIND_LABEL[p.kind] ?? p.kind}</Tag>
-              <Tag color={SOURCE_LABEL[p.source].color}>{SOURCE_LABEL[p.source].text}</Tag>
-              {p.signed && <Tag color="cyan">已签名</Tag>}
               {!p.manifestOk && <Tag color="red">文件损坏</Tag>}
               {p.enabled && !isLoaded && <Tag color="red">未加载</Tag>}
               {!p.enabled && <Tag>已停用</Tag>}
             </Space>
           }
           description={
-            <div style={{ fontSize: 12 }}>
-              <div>
-                {p.platformIds.length > 0 ? `平台：${p.platformIds.join('、')}` : '非平台插件'}
-                {` · 接口 v${p.apiVersion}`}
-                {apiVersion !== null && p.apiVersion !== apiVersion ? (
-                  <Text type="danger">（与本程序 v{apiVersion} 不匹配）</Text>
-                ) : null}
-              </div>
-              {p.lastError && (
-                <Text type="danger" style={{ fontSize: 12 }}>
-                  加载错误：{p.lastError}
-                </Text>
+            /*
+             * 分类 / 来源 / 签名 / 平台 / 接口版本等次要信息统一放在第二行：
+             * 之前它们与标题挤在同一行，卡片收窄后这行标签换行，行与行之间
+             * 高低不齐（有的第二行是平台，有的第二行是标签）。分层后每行固定两行，
+             * 第一行只留名字与状态（需要警惕的状态用红色/醒目标记），第二行是说明。
+             */
+            <Space size={6} wrap className="plugin-row-meta">
+              <span>{KIND_LABEL[p.kind] ?? p.kind}</span>
+              <span>{SOURCE_LABEL[p.source].text}</span>
+              {p.signed && <span>已签名</span>}
+              <span>
+                平台：{p.platformIds.length > 0 ? p.platformIds.join('、') : '非平台插件'}
+              </span>
+              <span>接口 v{p.apiVersion}</span>
+              {versionMismatch && (
+                <Text type="danger">（与本程序 v{apiVersion} 不匹配）</Text>
               )}
-            </div>
+              {p.lastError && (
+                <Text type="danger">加载错误：{p.lastError}</Text>
+              )}
+            </Space>
           }
         />
       </List.Item>
@@ -323,8 +337,15 @@ export default function PluginsPanel() {
   }
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Card title={`已安装（${installed.length}）`}>
+    <div className="plugins-panel">
+      <div className="plugins-col">
+      <Card
+        title={
+          <span className="settings-section-title">
+            <AppstoreOutlined />已安装（{installed.length}）
+          </span>
+        }
+      >
         <Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
           功能模块不必都打包进安装包：装哪个插件就有哪个功能，卸载后已有数据保留。
           插件与主程序在同一进程内运行（没有沙箱）。官方插件经过签名验证；安装其它来源的插件前，需要你确认风险自负。
@@ -335,7 +356,7 @@ export default function PluginsPanel() {
         ) : (
           <List size="small" dataSource={installed} renderItem={renderInstalled} />
         )}
-        <div className="muted-note" style={{ fontSize: 12, marginTop: 8 }}>
+        <div className="muted-note">
           停用插件 = 这个插件的功能（含它带来的 OJ 平台）暂时不加载，<b>数据一律保留</b>：
           平台仍会出现在已有数据的筛选里，重新启用即恢复同步。
         </div>
@@ -343,7 +364,11 @@ export default function PluginsPanel() {
 
       {bundled.length > 0 && (
         <Card
-          title={`随应用附带（${bundled.length}）`}
+          title={
+            <span className="settings-section-title">
+              <InboxOutlined />随应用附带（{bundled.length}）
+            </span>
+          }
           extra={
             <Button
               size="small"
@@ -370,6 +395,11 @@ export default function PluginsPanel() {
                     <Space size={6} wrap>
                       <Text strong>{p.name}</Text>
                       <Tag color="blue">{p.version}</Tag>
+                    </Space>
+                  }
+                  description={
+                    /* 与「已安装」列表同一分层：第一行名字 + 版本，第二行是状态与说明 */
+                    <Space size={6} wrap className="plugin-row-meta">
                       {p.installed ? (
                         <Tag color="green">已安装 {p.installedVersion}</Tag>
                       ) : p.previouslyInstalled ? (
@@ -377,13 +407,9 @@ export default function PluginsPanel() {
                       ) : (
                         <Tag color="red">未安装</Tag>
                       )}
+                      <span>{p.id}</span>
+                      <span>包大小 {(p.size / 1024).toFixed(0)} KB</span>
                     </Space>
-                  }
-                  description={
-                    <span style={{ fontSize: 12 }}>
-                      {p.id}
-                      {` · 包大小 ${(p.size / 1024).toFixed(0)} KB`}
-                    </span>
                   }
                 />
               </List.Item>
@@ -391,9 +417,16 @@ export default function PluginsPanel() {
           />
         </Card>
       )}
+      </div>
+
+      <div className="plugins-col plugins-col-sticky">
 
       <Card
-        title={`官方插件（${official.length}）`}
+        title={
+          <span className="settings-section-title">
+            <CloudDownloadOutlined />官方插件（{official.length}）
+          </span>
+        }
         extra={
           <Button
             size="small"
@@ -457,7 +490,13 @@ export default function PluginsPanel() {
         )}
       </Card>
 
-      <Card title="安装非官方插件">
+      <Card
+        title={
+          <span className="settings-section-title">
+            <FolderOpenOutlined />安装非官方插件
+          </span>
+        }
+      >
         <Space.Compact style={{ width: '100%' }}>
           <Input
             placeholder="本机插件文件夹或 .zip 的完整路径，例如 D:\plugins\example-oj"
@@ -469,7 +508,7 @@ export default function PluginsPanel() {
             本地安装
           </Button>
         </Space.Compact>
-        <Space.Compact style={{ width: '100%', marginTop: 6 }}>
+        <Space.Compact style={{ width: '100%', marginTop: 12 }}>
           <Input
             placeholder="或填写插件 .zip 的下载链接，例如 https://example.com/plugin.zip"
             value={zipUrl}
@@ -480,10 +519,11 @@ export default function PluginsPanel() {
             从链接安装
           </Button>
         </Space.Compact>
-        <div className="muted-note" style={{ fontSize: 12, marginTop: 4 }}>
+        <div className="muted-note">
           不限定只能安装官方插件，但非官方插件无法验证来源：安装前会要求你确认风险自负。
         </div>
       </Card>
-    </Space>
+      </div>
+    </div>
   )
 }

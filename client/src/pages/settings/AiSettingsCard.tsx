@@ -913,13 +913,20 @@ export const AiSettingsCard = ({
   return (
     <Card title={<span className="settings-section-title"><RobotOutlined />AI 配置</span>} size="small">
       <Form form={form} layout="vertical">
-        <Form.Item name="enabled" label="启用 AI 生成" valuePropName="checked">
+        {/* 开关与标签同行：竖排时标签独占一行、开关在下一行，
+            与设置页其余卡片（每日提醒 / 自动同步）里「文字 + 开关」的排法不一致。 */}
+        <Form.Item
+          name="enabled"
+          label="启用 AI 生成"
+          valuePropName="checked"
+          className="settings-switch-item"
+        >
           <Switch />
         </Form.Item>
 
         {/* ---- 模型提供商（多提供商管理） ---- */}
-        <div style={{ borderTop: '1px solid var(--line)', margin: '12px 0', paddingTop: 12 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, color: 'var(--text)' }}>模型提供商</div>
+        <div className="settings-subsection">
+          <div className="settings-subsection-title">模型提供商</div>
           <p style={{ fontSize: 12, color: 'var(--text-3)', margin: '0 0 12px' }}>
             可配置多个 OpenAI 兼容提供商，各自维护模型目录。「当前使用」选完
             <b>立即生效</b>（不用保存），其余改动点下方「保存 AI 配置」生效。
@@ -1316,13 +1323,13 @@ export const AiSettingsCard = ({
         <Form.Item name="timeoutMs" label="对话超时（秒）" tooltip="AI 助手对话的最长等待时间。响应慢的模型可适当调大，默认 120 秒">
           <NumberUnitInput min={30} max={600} step={30} unit="秒" />
         </Form.Item>
-        <div style={{ borderTop: '1px solid var(--line)', margin: '12px 0', paddingTop: 12 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>联网搜索（可选）</div>
+        <div className="settings-subsection">
+          <div className="settings-subsection-title">联网搜索（可选）</div>
           <p style={{ fontSize: 12, color: 'var(--text-3)', margin: '0 0 8px' }}>
             启用多个引擎后按顺序尝试，失败或额度用尽自动切换；同一引擎可每行填写一个 Key，按序轮换。
             带「抓取」标记的引擎也可读取网页正文。需模型支持工具调用，改动点「保存 AI 配置」生效。
           </p>
-          <div style={{ fontSize: 13, fontWeight: 600, margin: '12px 0 8px' }}>已启用引擎（顺序即 fallback 顺序）</div>
+          <div className="settings-subsection-subtitle">已启用引擎（顺序即 fallback 顺序）</div>
           {searchOrder.length === 0 && (
             <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 8 }}>尚未启用引擎，可从下方选择。</div>
           )}
@@ -1387,7 +1394,7 @@ export const AiSettingsCard = ({
               </div>
             )
           })}
-          <div style={{ fontSize: 13, fontWeight: 600, margin: '12px 0 4px' }}>其他可用引擎</div>
+          <div className="settings-subsection-subtitle">其他可用引擎</div>
           {SEARCH_ENGINES.filter((meta) => !searchOrder.includes(meta.id)).map((meta) => (
             <div key={meta.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '8px 0', borderBottom: '1px solid var(--line-soft)' }}>
               <span style={{ fontWeight: 500 }}>{meta.label}</span>

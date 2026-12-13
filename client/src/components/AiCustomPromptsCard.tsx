@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { App, Button, Card, Form, Input, Modal, Popconfirm, Space, Spin } from 'antd'
+import { FileTextOutlined } from '@ant-design/icons'
 import type { AiCustomPrompt } from '../../../shared/src/index.ts'
 import { get, post } from '../api'
 
@@ -32,7 +33,9 @@ export default function AiCustomPromptsCard() {
     }
   }
 
-  return <Card title="追加 AI 提示词" size="small" style={{ marginTop: 16 }}>
+  // 标题用 settings-section-title（图标 + 同名字号）与其余设置卡一致；
+  // 间距交给外层容器，不再自带 marginTop —— 与外层间隔叠加会多出 8px 空隙。
+  return <Card title={<span className="settings-section-title"><FileTextOutlined />追加 AI 提示词</span>} size="small">
     <p className="muted-note">每次 AI 辅导时，按列表顺序合并全部提示词，与题目、训练信息一起发送，不显示在会话框中。</p>
     {!loaded ? <Space><Spin /><Button onClick={load}>重新加载</Button></Space> : <Space direction="vertical" style={{ width: '100%' }}>
       {prompts.map((prompt, index) => <div key={index} style={{ borderBottom: '1px solid var(--border-color, #d9d9d9)', paddingBottom: 12 }}>

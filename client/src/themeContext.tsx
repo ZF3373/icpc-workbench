@@ -122,7 +122,10 @@ const darkTheme = {
       dangerShadow: 'none',
       defaultBorderColor: TOKEN_PAIRS.line.dark,
     },
-    Input: { borderRadius: 10, activeShadow: 'none', paddingBlock: 6 },
+    // paddingBlock 必须与 controlHeight 对齐：3 + 行高 22 + 3 + 上下边框 2 = 30px，
+    // 与按钮/选择器同高。此前写成 6 → 输入框 36px、按钮 30px，
+    // 同一行的输入框 + 按钮（Space.Compact 里更明显）底边错开 6px。
+    Input: { borderRadius: 10, activeShadow: 'none', paddingBlock: 3 },
     Select: { borderRadius: 10, optionSelectedBg: '#2a2a2e' },
     Segmented: { borderRadius: 10, itemSelectedBg: '#2f2f35', trackBg: TOKEN_PAIRS.surface2.dark },
     Table: {
@@ -208,7 +211,8 @@ const lightTheme = {
       dangerShadow: 'none',
       defaultBorderColor: TOKEN_PAIRS.line.light,
     },
-    Input: { borderRadius: 10, activeShadow: 'none', paddingBlock: 6 },
+    // 与 controlHeight（30）对齐，理由同暗色主题。
+    Input: { borderRadius: 10, activeShadow: 'none', paddingBlock: 3 },
     Select: { borderRadius: 10, optionSelectedBg: '#f2f2f3' },
     Segmented: { borderRadius: 10, itemSelectedBg: '#ffffff', trackBg: '#f2f2f3' },
     Table: {

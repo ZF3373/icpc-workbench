@@ -4574,6 +4574,174 @@ button.dist-row:hover {
   margin: 8px 0 0;
 }
 
+/* 卡片内第一段说明是 .muted-note 时，它自带的 margin-top: 8px 会把首行往下推 8px，
+   而首行是 <div>/<Space> 的卡片顶部留白只有 16px —— 同一设置页里两种卡片首行基线
+   差 8px，肉眼就是「有的卡文字高一点」。作为首个子元素时去掉这段上边距。 */
+.settings-body .ant-card-body > .muted-note:first-child,
+.plugins-panel .ant-card-body > .muted-note:first-child {
+  margin-top: 0;
+}
+
+/* 卡片内的小节分隔：一条细线 + 小标题。
+   此前 AI 配置卡里的三处分隔都是各自的内联 borderTop / fontSize / margin，
+   同一张卡里出现了三种间距（12px 0 / 12px 0 8px / 12px 0 4px），
+   统一成这一组类后，分隔线粗细与分组标题一致（--line-soft）。 */
+.settings-subsection {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.settings-subsection-title {
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.settings-subsection-subtitle {
+  margin: 12px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* 「文字 + 开关」同行的表单项：antd 竖排表单默认把标签放上一行、控件放下行，
+   但开关这类控件与标签分行会让一行被拉成两倍高，也和设置页其余卡片不一致。 */
+.settings-switch-item .ant-form-item-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-switch-item .ant-form-item-label {
+  padding: 0;
+}
+
+.settings-switch-item .ant-form-item-label > label {
+  height: 30px;
+  line-height: 30px;
+}
+
+/* 控件列默认占满整行宽度（竖排表单的固有行为），与标签并排时会把标签挤到下一行，
+   这里让它按内容宽度收缩。 */
+.settings-switch-item .ant-form-item-control {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+/* 「标签 / 控件 / 说明」三列网格：
+   设置页里「单次同步上限」「后台续拉轮数」「拉取速度」这类参数，标签字数不一，
+   控件跟在标签后面时每行的控件起点都不同，横向扫读对不齐。
+   用固定宽度的标签列把控件排成一列，说明文字跟在控件列之后。 */
+.settings-field-grid {
+  display: grid;
+  /* 标签列按最宽标签定宽（6 字 ≈ 78px），控件列固定宽，说明列吃掉剩余宽度。
+     标签列若用 max-content，说明文字的 min-content 会把它一起撑开，
+     控件被推到页面右侧 —— 所以说明列必须允许换行（minmax(0,1f) + min-width:0）。 */
+  grid-template-columns: 78px 320px minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 10px;
+  align-items: center;
+}
+
+.settings-field-label {
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.settings-field-control {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* 滑块行比输入框行宽：控件列给一段固定宽度，四行控件左边缘仍然对齐。 */
+.settings-field-control-wide {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* 说明文字自带 margin-top: 8px（.muted-note），网格里由 row-gap 统一控制，去掉。 */
+.settings-field-grid > .muted-note {
+  margin-top: 0;
+}
+
+/* 第三列的说明组：滑块行有两行说明（各平台间隔 + 口径），必须收在一个格子里，
+   否则会占掉两格、把下一项挤到网格外面。 */
+.settings-field-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-field-note > .muted-note {
+  margin-top: 0;
+}
+
+@media (max-width: 1080px) {
+  /* 窄窗口放不下三列：控件列与说明列各自整行排布，标签列保持宽度，控件仍对齐。 */
+  .settings-field-grid {
+    grid-template-columns: 78px minmax(0, 1fr);
+  }
+
+  /* 说明文字落在控件列内（第二列），不另起一行 */
+  .settings-field-grid > .muted-note,
+  .settings-field-note {
+    grid-column: 2;
+  }
+}
+
+/* ============================================================
+   插件页
+   ============================================================ */
+
+/* 容器查询：内容区宽度随侧栏展开/收起变化，按视口断点会算错，
+   这里用内容区自身宽度决定是否分两列（与 .stats-strip-host 同一思路）。 */
+.plugins-panel-host {
+  container-type: inline-size;
+}
+
+/* 插件页原来是一列到底的四张整宽卡片：每行插件名与它的开关/卸载按钮相距近 900px，
+   视线要横穿整行才能对上号，整页高度也接近 2500px。
+   改成两列：左列放两张长列表，右列放官方/非官方两张操作卡，
+   行宽减半后「名字 ↔ 开关」的距离回到一屏之内，页面也短了一半。 */
+.plugins-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.plugins-col {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+@container (min-width: 980px) {
+  .plugins-panel {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+
+  /* 右栏（可安装来源）比左栏的两张长列表短得多，滚动时它会早早离开视口，
+     想装插件得往回滚。分栏时让它吸顶跟随，安装入口始终可见。 */
+  .plugins-col-sticky {
+    position: sticky;
+    top: 8px;
+  }
+}
+
+/* 列表行里的次要信息（平台 / 接口版本 / 包大小）：与标题同行的灰色小字 */
+.plugin-row-meta {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+
 /* 平台账号折叠面板：每平台一个独立圆角面板，可收起 */
 .platform-collapse.ant-collapse {
   border: none;

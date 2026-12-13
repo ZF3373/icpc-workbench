@@ -14,7 +14,10 @@ export default function Plugins() {
         title="插件"
         description="装哪个插件就有哪个功能；卸载只删插件文件，已有的刷题数据保留"
       />
-      <PluginsPanel />
+      {/* 容器查询宿主：面板按内容区自身宽度决定是否分两列 */}
+      <div className="plugins-panel-host">
+        <PluginsPanel />
+      </div>
     </div>
   )
 }
