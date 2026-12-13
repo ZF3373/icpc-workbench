@@ -44,6 +44,8 @@ export interface SchedulerDeps {
   schedule: (fn: () => void, ms: number) => unknown;
   cancelTimer: (id: unknown) => void;
   run: (platform: PlatformId, handle: string) => Promise<SyncResult>;
+  /** 应用配置（后台续拉解密账号 Cookie 用） */
+  appConfig?: import('../config.ts').AppConfig;
 }
 
 let deps: SchedulerDeps | null = null;
@@ -59,10 +61,15 @@ export function configureSyncScheduler(partial: Partial<SchedulerDeps>): void {
     now: partial.now ?? prev?.now ?? (() => Date.now()),
     schedule: partial.schedule ?? prev?.schedule ?? ((fn, ms) => setTimeout(fn, ms)),
     cancelTimer: partial.cancelTimer ?? prev?.cancelTimer ?? ((id) => clearTimeout(id as NodeJS.Timeout)),
+    appConfig: partial.appConfig ?? prev?.appConfig,
     run:
       partial.run ??
       prev?.run ??
-      ((platform, handle) => syncPlatform(database, platform, handle, { triggeredBy: 'auto' })),
+      ((platform, handle) =>
+        syncPlatform(database, platform, handle, {
+          triggeredBy: 'auto',
+          appConfig: partial.appConfig ?? prev?.appConfig,
+        })),
   };
 }
 
@@ -93,7 +100,11 @@ export function cancelAutoContinue(platform: PlatformId): boolean {
 }
 
 /** 注册续拉；已在队列中返回既有状态，轮数上限为 0 或调度器未装配时返回 null */
-export function scheduleAutoContinue(database: Db, platform: PlatformId, handle: string): AutoContinueState | null {
+export function scheduleAutoContinue(
+  database: Db,
+  platform: PlatformId,
+  handle: string,
+): AutoContinueState | null {
   const maxRounds = getAutoContinueRounds(database);
   if (maxRounds === 0) return null;
   // 未调用 configureSyncScheduler（脚本/测试直接调用 syncPlatform）时静默不排期，
@@ -137,7 +148,9 @@ async function runRound(platform: PlatformId): Promise<void> {
   try {
     await runRoundInner(platform);
   } catch (e) {
-    console.error(`[sync-scheduler] ${platform} 续拉轮次异常（已吞掉，避免进程崩溃）: ${(e as Error).message}`);
+    console.error(
+      `[sync-scheduler] ${platform} 续拉轮次异常（已吞掉，避免进程崩溃）: ${(e as Error).message}`,
+    );
   }
 }
 

@@ -1,0 +1,18 @@
+# 依赖 / 产物 / 本地数据
+node_modules/
+dist/
+release/
+vendor/
+data/
+videos/
+site/
+desktop/
+official-plugins/
+
+# 锁文件与生成物
+package-lock.json
+client/test/.render-out/
+server/public/
+
+# 本地内部文档（本就不入库）
+icpc-workbench-*.md

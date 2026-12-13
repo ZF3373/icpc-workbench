@@ -1,69 +1,70 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
-import { Layout, Tooltip } from 'antd'
-import { IconPanelLeft, IconPanelRight, IconSearch } from './components/icons'
-import { Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { Layout, Tooltip } from 'antd';
+import { IconPanelLeft, IconPanelRight, IconSearch } from './components/icons';
+import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 // 首屏页面保持同步 import：Dashboard 是默认路由，懒加载只会多一次往返
-import Dashboard from './pages/Dashboard'
+import Dashboard from './pages/Dashboard';
 // 其余页面路由级懒加载：recharts / katex / codemirror 等重依赖随之拆出主 chunk
-const Problems = lazy(() => import('./pages/Problems'))
-const Plans = lazy(() => import('./pages/Plans'))
-const Assistant = lazy(() => import('./pages/Assistant'))
-const Lists = lazy(() => import('./pages/Lists'))
-const CalendarPage = lazy(() => import('./pages/Calendar'))
-const Settings = lazy(() => import('./pages/Settings'))
-const Plugins = lazy(() => import('./pages/Plugins'))
-const About = lazy(() => import('./pages/About'))
-const Today = lazy(() => import('./pages/Today'))
-const Reviews = lazy(() => import('./pages/Reviews'))
-const Contests = lazy(() => import('./pages/Contests'))
-const Templates = lazy(() => import('./pages/Templates'))
-const Mastery = lazy(() => import('./pages/Mastery'))
-import PageSkeleton from './components/PageSkeleton'
-import Reminder from './Reminder'
-import ContestReminder from './ContestReminder'
-import UpdateChecker from './UpdateChecker'
-import SyncProgressBadge from './SyncProgressBadge'
-import { get } from './api'
-import SiderMenu from './components/SiderMenu'
-import CommandPalette from './components/CommandPalette'
-import { MENU } from './menuConfig'
-import { pushRecentPage } from './recentPages'
-import ZoomControl from './components/ZoomControl'
+const Problems = lazy(() => import('./pages/Problems'));
+const Plans = lazy(() => import('./pages/Plans'));
+const Assistant = lazy(() => import('./pages/Assistant'));
+const Lists = lazy(() => import('./pages/Lists'));
+const CalendarPage = lazy(() => import('./pages/Calendar'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Plugins = lazy(() => import('./pages/Plugins'));
+const About = lazy(() => import('./pages/About'));
+const Today = lazy(() => import('./pages/Today'));
+const Reviews = lazy(() => import('./pages/Reviews'));
+const Contests = lazy(() => import('./pages/Contests'));
+const Templates = lazy(() => import('./pages/Templates'));
+const Mastery = lazy(() => import('./pages/Mastery'));
+import PageSkeleton from './components/PageSkeleton';
+import ErrorBoundary from './components/ErrorBoundary';
+import Reminder from './Reminder';
+import ContestReminder from './ContestReminder';
+import UpdateChecker from './UpdateChecker';
+import SyncProgressBadge from './SyncProgressBadge';
+import { get } from './api';
+import SiderMenu from './components/SiderMenu';
+import CommandPalette from './components/CommandPalette';
+import { MENU } from './menuConfig';
+import { pushRecentPage } from './recentPages';
+import ZoomControl from './components/ZoomControl';
 
-const { Sider, Content } = Layout
+const { Sider, Content } = Layout;
 
 export default function App() {
-  const nav = useNavigate()
-  const loc = useLocation()
-  const selected = MENU.some((m) => m.key === loc.pathname) ? loc.pathname : '/'
-  const [collapsed, setCollapsed] = useState(false)
-  const [version, setVersion] = useState('')
+  const nav = useNavigate();
+  const loc = useLocation();
+  const selected = MENU.some((m) => m.key === loc.pathname) ? loc.pathname : '/';
+  const [collapsed, setCollapsed] = useState(false);
+  const [version, setVersion] = useState('');
   /** 全局命令面板（Cmd/Ctrl + K） */
-  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
     // 侧边栏版本号取自后端（exe 打包时注入 git tag；源码运行为 dev）
     get<{ version?: string }>('/api/health')
       .then((h) => setVersion(h.version ?? ''))
-      .catch(() => {})
-  }, [])
+      .catch(() => {});
+  }, []);
 
   // 记录最近访问（命令面板的第一个分组）；只记已知路由，避免把带 query 的地址记成两个入口
   useEffect(() => {
-    if (MENU.some((m) => m.key === loc.pathname)) pushRecentPage(loc.pathname)
-  }, [loc.pathname])
+    if (MENU.some((m) => m.key === loc.pathname)) pushRecentPage(loc.pathname);
+  }, [loc.pathname]);
 
   // 快捷键：Cmd/Ctrl + K 唤起命令面板，Esc 由面板自己处理
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setPaletteOpen((open) => !open)
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
       }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   return (
     <Layout style={{ minHeight: 'var(--app-viewport-height)' }}>
@@ -98,7 +99,9 @@ export default function App() {
           </span>
         </div>
         <SiderMenu selected={selected} collapsed={collapsed} onNavigate={nav} />
-        <div className="sider-zoom"><ZoomControl kind="global" compact={collapsed} /></div>
+        <div className="sider-zoom">
+          <ZoomControl kind="global" compact={collapsed} />
+        </div>
         <div className="sider-footer">
           <button
             type="button"
@@ -133,25 +136,27 @@ export default function App() {
         <div className="content-container page-content" key={loc.pathname}>
           {/* Suspense 放 key 容器内层：切路由时 key 先强制重挂载，再按新页面 chunk 加载显示骨架 */}
           <Suspense fallback={<PageSkeleton stats={false} table rows={8} />}>
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/today" element={<Today />} />
-              <Route path="/ai" element={<Assistant />} />
-              <Route path="/templates" element={<Templates />} />
-              <Route path="/lists" element={<Lists />} />
-              <Route path="/problems" element={<Problems />} />
-              <Route path="/mastery" element={<Mastery />} />
-              <Route path="/plans" element={<Plans />} />
-              <Route path="/calendar" element={<CalendarPage />} />
-              <Route path="/reviews" element={<Reviews />} />
-              <Route path="/contests" element={<Contests />} />
-              <Route path="/plugins" element={<Plugins />} />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/about" element={<About />} />
-            </Routes>
+            <ErrorBoundary>
+              <Routes>
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/today" element={<Today />} />
+                <Route path="/ai" element={<Assistant />} />
+                <Route path="/templates" element={<Templates />} />
+                <Route path="/lists" element={<Lists />} />
+                <Route path="/problems" element={<Problems />} />
+                <Route path="/mastery" element={<Mastery />} />
+                <Route path="/plans" element={<Plans />} />
+                <Route path="/calendar" element={<CalendarPage />} />
+                <Route path="/reviews" element={<Reviews />} />
+                <Route path="/contests" element={<Contests />} />
+                <Route path="/plugins" element={<Plugins />} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/about" element={<About />} />
+              </Routes>
+            </ErrorBoundary>
           </Suspense>
         </div>
       </Content>
     </Layout>
-  )
+  );
 }

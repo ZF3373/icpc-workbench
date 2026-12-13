@@ -27,7 +27,15 @@ import {
 import { getPlatform } from '../platform/index.ts';
 import type { LuoguProblemType } from '../adapters/problemBank.ts';
 import { upsertBankProblems } from '../import/bankService.ts';
-import { problemKeypointsCte, knowledgeTagsJoinSql, knowledgeTagsCoalesceSql, knowledgeTagsExpr, appendAnnotations, effectiveDataDir, tombstoneLine } from '../knowledge/store.ts';
+import {
+  problemKeypointsCte,
+  knowledgeTagsJoinSql,
+  knowledgeTagsCoalesceSql,
+  knowledgeTagsExpr,
+  appendAnnotations,
+  effectiveDataDir,
+  tombstoneLine,
+} from '../knowledge/store.ts';
 import { isValidCode } from '../knowledge/taxonomy.ts';
 import { annotateProblemsL1 } from '../knowledge/pipeline.ts';
 import { intentFactor } from '../today/ability.ts';
@@ -143,7 +151,12 @@ function parseSort(query: Record<string, unknown>): string | null {
 
 /** 洛谷题库类型白名单（与 adapters/problemBank.ts 的 LuoguProblemType 同源；此处只做入参校验） */
 const LUOGU_PROBLEM_TYPES: ReadonlySet<LuoguProblemType> = new Set<LuoguProblemType>([
-  'P', 'B', 'CF', 'AT', 'SP', 'UVA',
+  'P',
+  'B',
+  'CF',
+  'AT',
+  'SP',
+  'UVA',
 ]);
 
 type StatusFilter = 'all' | 'ac' | 'tried' | 'none';
@@ -188,7 +201,8 @@ function buildProblemFilterSql(f: ProblemFilters): { where: string; params: Arra
   if (f.intentOnly) {
     // 记过「卡在哪」的题：声明表按 (user_id, problem_id) 建有索引，EXISTS 走索引；
     // 不用 attachIntentStats 的聚合结果判——那是 JS 后处理，COUNT 查询里拿不到
-    where += ' AND EXISTS (SELECT 1 FROM submission_intents si WHERE si.user_id = ? AND si.problem_id = p.id)';
+    where +=
+      ' AND EXISTS (SELECT 1 FROM submission_intents si WHERE si.user_id = ? AND si.problem_id = p.id)';
     params.push(DEFAULT_USER_ID);
   }
   if (f.platform !== undefined) {
@@ -216,8 +230,11 @@ function buildProblemFilterSql(f: ProblemFilters): { where: string; params: Arra
   // 标签：所选标签「逻辑或」——任一别名命中即保留
   if (f.tagAliases.length > 0) {
     where +=
-      ' AND EXISTS (SELECT 1 FROM json_each(' + knowledgeTagsExpr() +
-      ') je WHERE je.value IN (' + f.tagAliases.map(() => '?').join(', ') + '))';
+      ' AND EXISTS (SELECT 1 FROM json_each(' +
+      knowledgeTagsExpr() +
+      ') je WHERE je.value IN (' +
+      f.tagAliases.map(() => '?').join(', ') +
+      '))';
     params.push(...f.tagAliases);
   }
   return { where, params };
@@ -347,7 +364,8 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
    *
    * 刻意**不塞进 coreSelect 的 LEFT JOIN**：最差卡点的权重真相在 intentFactor
    * （今日推荐/复习排序共用同一份），SQL 里再写一份 CASE 权重迟早漂移。
-   * 单独一条按用户分组的查询取回（声明表极小，且与行数无关），在 JS 侧按 intentFactor 定最差。
+   * 单独一条按**当前页 problem_id** 分组的查询取回（声明表会随使用增长，全表 GROUP BY
+   * 会让每次翻页/筛选都线性变慢），在 JS 侧按 intentFactor 定最差。
    * 平局（cant_start / editorial / upsolved 权重同为 0.45）按 outcome 字母序取先到者，稳定即可——
    * 三者对用户本就是同一档「没思路/借助外力」。
    */
@@ -357,15 +375,17 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       r.worst_intent = null;
     }
     if (rows.length === 0) return;
+    const ids = rows.map((r) => r.id);
+    const placeholders = ids.map(() => '?').join(', ');
     const groups = db
       .prepare(
         `SELECT problem_id, outcome, COUNT(*) AS cnt
            FROM submission_intents
-          WHERE user_id = ?
+          WHERE user_id = ? AND problem_id IN (${placeholders})
           GROUP BY problem_id, outcome
           ORDER BY problem_id, outcome`,
       )
-      .all(DEFAULT_USER_ID) as Array<{ problem_id: number; outcome: string; cnt: number }>;
+      .all(DEFAULT_USER_ID, ...ids) as Array<{ problem_id: number; outcome: string; cnt: number }>;
     if (groups.length === 0) return;
     const byId = new Map(rows.map((r) => [r.id, r]));
     for (const g of groups) {
@@ -428,7 +448,9 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       from +
       ' GROUP BY p.id' +
       statusHavingSql(filters.status) +
-      ' ORDER BY ' + orderBy + ' LIMIT ? OFFSET ?';
+      ' ORDER BY ' +
+      orderBy +
+      ' LIMIT ? OFFSET ?';
     const items = db
       .prepare(listSql)
       .all(DEFAULT_USER_ID, ...params, pageSize, offset) as unknown as ProblemRow[];
@@ -497,7 +519,11 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     res.json({
       total: rows.length,
       difficulty,
-      platforms: listPlatformDescriptors().map((p) => ({ id: p.id, name: p.name, count: platformCounts[p.id] ?? 0 })),
+      platforms: listPlatformDescriptors().map((p) => ({
+        id: p.id,
+        name: p.name,
+        count: platformCounts[p.id] ?? 0,
+      })),
       tags: [...tagCounts.entries()]
         .map(([tag, count]) => ({ tag, count }))
         .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)),
@@ -512,129 +538,145 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
   // luoguTypes：洛谷题库类型（'P' 普通题 / 'CF'、'AT' 镜像题 / 'B' 入门与面试 / 'SP'、'UVA'），
   //   默认 ['P']；镜像题用来批量补齐 CF/AtCoder 题面上的中文标签。
   // atcoderTags：用洛谷 AT 镜像题给 AtCoder 题补算法标签（覆盖有限，命中计数随响应回传）。
-  r.post('/bank', asyncHandler(async (req, res) => {
-    const { platform, max, luoguMinDifficulty, luoguTypes, atcoderTags, full } = req.body ?? {};
-    // 题库能力从平台注册表取：内置平台与外置插件走同一条判定。
-    // 没有 bankFetcher 的平台（如 QOJ：站点在 Cloudflare 挑战之后且无难度字段）明确拒绝，
-    // 而不是落到默认分支去拉别的平台 —— 否则前端会以为「题库已入库」。
-    const bankEntry = typeof platform === 'string' ? getPlatform(platform) : undefined;
-    if (!bankEntry) {
-      // 可用平台清单**运行时生成**（含外置插件平台）：写死的清单会在装了插件之后撒谎，
-      // 也会在插件卸载后继续推荐一个不存在的平台。
-      const available = listPlatformDescriptors()
-        .filter((p) => getPlatform(p.id)?.caps.bankFetcher !== undefined)
-        .map((p) => p.id);
-      return res.status(400).json({
-        error: `platform 非法: ${String(platform)}（当前可拉题库的平台：${available.join(' / ')}）`,
-      });
-    }
-    const bankFetcher = bankEntry.caps.bankFetcher;
-    if (!bankFetcher) {
-      // 报错里同时给出平台 id 与名称：id 便于对日志/接口调用，名称便于用户直接看懂是哪个平台
-      return res.status(400).json({
-        error: `${platform}（${bankEntry.meta.name}）没有公开题库拉取能力：该平台不支持拉取题库`,
-      });
-    }
-    // 已停用的平台不拉题库（与同步一致：停用 = 不再向该站点发请求）
-    if (!isPlatformEnabled(snapshotLookup(readSettingsSnapshot(db)), platform as PlatformId)) {
-      return res.status(400).json({ error: `平台 ${String(platform)} 已停用，请先在设置的「平台账号与适配器」中启用` });
-    }
-    // luoguTypes 校验：非法类型直接拒绝，不静默回退默认 ['P']
-    // （静默回退会让「我要 CF 镜像题」变成一次普通题拉取，调用方无从察觉）
-    let types: LuoguProblemType[] | undefined;
-    if (luoguTypes !== undefined) {
-      if (
-        !Array.isArray(luoguTypes) ||
-        luoguTypes.some((t) => !LUOGU_PROBLEM_TYPES.has(t as LuoguProblemType))
-      ) {
+  r.post(
+    '/bank',
+    asyncHandler(async (req, res) => {
+      const { platform, max, luoguMinDifficulty, luoguTypes, atcoderTags, full } = req.body ?? {};
+      // 题库能力从平台注册表取：内置平台与外置插件走同一条判定。
+      // 没有 bankFetcher 的平台（如 QOJ：站点在 Cloudflare 挑战之后且无难度字段）明确拒绝，
+      // 而不是落到默认分支去拉别的平台 —— 否则前端会以为「题库已入库」。
+      const bankEntry = typeof platform === 'string' ? getPlatform(platform) : undefined;
+      if (!bankEntry) {
+        // 可用平台清单**运行时生成**（含外置插件平台）：写死的清单会在装了插件之后撒谎，
+        // 也会在插件卸载后继续推荐一个不存在的平台。
+        const available = listPlatformDescriptors()
+          .filter((p) => getPlatform(p.id)?.caps.bankFetcher !== undefined)
+          .map((p) => p.id);
         return res.status(400).json({
-          error: `luoguTypes 需为 'P' | 'B' | 'CF' | 'AT' | 'SP' | 'UVA' 构成的数组`,
+          error: `platform 非法: ${String(platform)}（当前可拉题库的平台：${available.join(' / ')}）`,
         });
       }
-      const picked = [...new Set(luoguTypes as LuoguProblemType[])];
-      if (picked.length > 0) types = picked; // 空数组 = 未指定类型 → 交由拉取器用默认 ['P']
-    }
-    if (atcoderTags !== undefined && typeof atcoderTags !== 'boolean') {
-      return res.status(400).json({ error: 'atcoderTags 需为布尔值' });
-    }
-    const maxCap = platform === 'codeforces' ? 20000 : platform === 'atcoder' ? 10000 : platform === 'dashoj' ? 20000 : platform === 'shumeng' ? 5000 : platform === 'pta' ? 20000 : 5000;
-    const maxN =
-      typeof max === 'number' && Number.isFinite(max)
-        ? Math.min(maxCap, Math.max(50, Math.floor(max)))
-        : platform === 'codeforces'
+      const bankFetcher = bankEntry.caps.bankFetcher;
+      if (!bankFetcher) {
+        // 报错里同时给出平台 id 与名称：id 便于对日志/接口调用，名称便于用户直接看懂是哪个平台
+        return res.status(400).json({
+          error: `${platform}（${bankEntry.meta.name}）没有公开题库拉取能力：该平台不支持拉取题库`,
+        });
+      }
+      // 已停用的平台不拉题库（与同步一致：停用 = 不再向该站点发请求）
+      if (!isPlatformEnabled(snapshotLookup(readSettingsSnapshot(db)), platform as PlatformId)) {
+        return res
+          .status(400)
+          .json({ error: `平台 ${String(platform)} 已停用，请先在设置的「平台账号与适配器」中启用` });
+      }
+      // luoguTypes 校验：非法类型直接拒绝，不静默回退默认 ['P']
+      // （静默回退会让「我要 CF 镜像题」变成一次普通题拉取，调用方无从察觉）
+      let types: LuoguProblemType[] | undefined;
+      if (luoguTypes !== undefined) {
+        if (
+          !Array.isArray(luoguTypes) ||
+          luoguTypes.some((t) => !LUOGU_PROBLEM_TYPES.has(t as LuoguProblemType))
+        ) {
+          return res.status(400).json({
+            error: `luoguTypes 需为 'P' | 'B' | 'CF' | 'AT' | 'SP' | 'UVA' 构成的数组`,
+          });
+        }
+        const picked = [...new Set(luoguTypes as LuoguProblemType[])];
+        if (picked.length > 0) types = picked; // 空数组 = 未指定类型 → 交由拉取器用默认 ['P']
+      }
+      if (atcoderTags !== undefined && typeof atcoderTags !== 'boolean') {
+        return res.status(400).json({ error: 'atcoderTags 需为布尔值' });
+      }
+      const maxCap =
+        platform === 'codeforces'
           ? 20000
           : platform === 'atcoder'
-            ? 5000
+            ? 10000
             : platform === 'dashoj'
-              ? 20000 // DashOJ 题库约 2034 题且持续新增，缺省即拉全量（蓝桥杯/考研真题排在最高 docId）
+              ? 20000
               : platform === 'shumeng'
-                ? 5000 // 曙梦 OJ 题库实测 450 题（9 页），缺省拉全量并预留增长空间
+                ? 5000
                 : platform === 'pta'
-                ? 20000 // PTA 公开题集合计约 4700 题（ZOJ 一套就 3179），缺省即拉全量
-                : 2000;
-    const minDiff =
-      typeof luoguMinDifficulty === 'number' && Number.isFinite(luoguMinDifficulty)
-        ? luoguMinDifficulty
-        : undefined;
-    try {
-      // 题库拉取器来自平台注册表（内置平台与外置插件同一条路径）
-      const fetcher = bankFetcher;
-      // 增量游标（docId 升序平台专用，目前 DashOJ / 曙梦 OJ 的 Hydro fetcher 会读取/产出）：
-      // 从 settings 读上次游标传给 fetcher → 只拉尾部新增题；full=true 时跳过游标强制全量重扫。
-      // 其它平台的 fetcher 忽略 incrementalFrom、也不产出 cursor，故此处按平台泛化处理即可。
-      const cursorKey = `bank.cursor.${String(platform)}`;
-      let incrementalFrom: { maxDocId: number; pcount: number } | undefined;
-      if (full !== true) {
-        const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(cursorKey) as
-          | { value: string }
-          | undefined;
-        if (row?.value) {
-          try {
-            const parsed = JSON.parse(row.value) as { maxDocId?: number; pcount?: number };
-            if (typeof parsed.maxDocId === 'number' && parsed.maxDocId > 0) {
-              incrementalFrom = { maxDocId: parsed.maxDocId, pcount: parsed.pcount ?? 0 };
+                  ? 20000
+                  : 5000;
+      const maxN =
+        typeof max === 'number' && Number.isFinite(max)
+          ? Math.min(maxCap, Math.max(50, Math.floor(max)))
+          : platform === 'codeforces'
+            ? 20000
+            : platform === 'atcoder'
+              ? 5000
+              : platform === 'dashoj'
+                ? 20000 // DashOJ 题库约 2034 题且持续新增，缺省即拉全量（蓝桥杯/考研真题排在最高 docId）
+                : platform === 'shumeng'
+                  ? 5000 // 曙梦 OJ 题库实测 450 题（9 页），缺省拉全量并预留增长空间
+                  : platform === 'pta'
+                    ? 20000 // PTA 公开题集合计约 4700 题（ZOJ 一套就 3179），缺省即拉全量
+                    : 2000;
+      const minDiff =
+        typeof luoguMinDifficulty === 'number' && Number.isFinite(luoguMinDifficulty)
+          ? luoguMinDifficulty
+          : undefined;
+      try {
+        // 题库拉取器来自平台注册表（内置平台与外置插件同一条路径）
+        const fetcher = bankFetcher;
+        // 增量游标（docId 升序平台专用，目前 DashOJ / 曙梦 OJ 的 Hydro fetcher 会读取/产出）：
+        // 从 settings 读上次游标传给 fetcher → 只拉尾部新增题；full=true 时跳过游标强制全量重扫。
+        // 其它平台的 fetcher 忽略 incrementalFrom、也不产出 cursor，故此处按平台泛化处理即可。
+        const cursorKey = `bank.cursor.${String(platform)}`;
+        let incrementalFrom: { maxDocId: number; pcount: number } | undefined;
+        if (full !== true) {
+          const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(cursorKey) as
+            | { value: string }
+            | undefined;
+          if (row?.value) {
+            try {
+              const parsed = JSON.parse(row.value) as { maxDocId?: number; pcount?: number };
+              if (typeof parsed.maxDocId === 'number' && parsed.maxDocId > 0) {
+                incrementalFrom = { maxDocId: parsed.maxDocId, pcount: parsed.pcount ?? 0 };
+              }
+            } catch {
+              // 游标损坏 → 忽略，按全量拉取（并在下面用新游标覆盖）
             }
-          } catch {
-            // 游标损坏 → 忽略，按全量拉取（并在下面用新游标覆盖）
           }
         }
+        const result = await fetcher(fetchFn, {
+          max: maxN,
+          ...(incrementalFrom ? { incrementalFrom } : {}),
+          ...(minDiff !== undefined ? { luoguMinDifficulty: minDiff } : {}),
+          ...(types !== undefined ? { luoguTypes: types } : {}),
+          ...(atcoderTags === true ? { atcoderTagsFromLuogu: true } : {}),
+        });
+        const imported = upsertBankProblems(db, result.problems);
+        // 持久化本次游标供下次增量（仅产出 cursor 的平台，如 DashOJ / 曙梦 OJ）
+        if (result.cursor) {
+          db.prepare(
+            'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+          ).run(cursorKey, JSON.stringify(result.cursor));
+        }
+        res.json({
+          ok: true,
+          platform,
+          total: result.total,
+          fetched: result.problems.length,
+          inserted: imported[0]?.inserted ?? 0,
+          updated: imported[0]?.updated ?? 0,
+          // 标签桥计数只在真的开了桥时下发（未开时不产出这些键，避免前端把 undefined 当 0 展示）
+          ...(result.tagScanned === undefined
+            ? {}
+            : {
+                tagScanned: result.tagScanned,
+                tagMatched: result.tagMatched,
+                tagWithTags: result.tagWithTags,
+                tagSkipped: result.tagSkipped,
+              }),
+        });
+      } catch (e) {
+        // 引擎/DB 细节只进日志；上游 HTTP 状态码（403/429 等）保留给前端做可操作提示
+        sendRouteError(res, 502, e, `题库拉取失败`);
       }
-      const result = await fetcher(fetchFn, {
-        max: maxN,
-        ...(incrementalFrom ? { incrementalFrom } : {}),
-        ...(minDiff !== undefined ? { luoguMinDifficulty: minDiff } : {}),
-        ...(types !== undefined ? { luoguTypes: types } : {}),
-        ...(atcoderTags === true ? { atcoderTagsFromLuogu: true } : {}),
-      });
-      const imported = upsertBankProblems(db, result.problems);
-      // 持久化本次游标供下次增量（仅产出 cursor 的平台，如 DashOJ / 曙梦 OJ）
-      if (result.cursor) {
-        db.prepare(
-          'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-        ).run(cursorKey, JSON.stringify(result.cursor));
-      }
-      res.json({
-        ok: true,
-        platform,
-        total: result.total,
-        fetched: result.problems.length,
-        inserted: imported[0]?.inserted ?? 0,
-        updated: imported[0]?.updated ?? 0,
-        // 标签桥计数只在真的开了桥时下发（未开时不产出这些键，避免前端把 undefined 当 0 展示）
-        ...(result.tagScanned === undefined
-          ? {}
-          : {
-              tagScanned: result.tagScanned,
-              tagMatched: result.tagMatched,
-              tagWithTags: result.tagWithTags,
-              tagSkipped: result.tagSkipped,
-            }),
-      });
-    } catch (e) {
-      // 引擎/DB 细节只进日志；上游 HTTP 状态码（403/429 等）保留给前端做可操作提示
-      sendRouteError(res, 502, e, `题库拉取失败`);
-    }
-  }));
+    }),
+  );
 
   // GET /api/problems/duplicates → 「平台 + 标题 + 归一化题号完全相同」的重复题分组预览
   // 供「合并与过滤」确认弹窗展示将要删除的组（与 clean-tags 的去重共用 findDuplicateGroups 的
@@ -655,145 +697,159 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
   //   只按「平台 + 标题」判重会误删跨轮次撞名的不同题（实测 403 组 / 621 道），故加题号归一化。
   // 注：新写入路径已「写入即净化」（见 import/problemWritePolicy.ts purifyTags），
   // 新入库的题再跑本接口结果不变（幂等）；保留它只为修复引入净化前遗留的历史数据。
-  r.post('/clean-tags', asyncHandler(async (_req, res) => {
-    const rows = db.prepare('SELECT id, tags FROM problems').all() as Array<{ id: number; tags: string }>;
-    const update = db.prepare('UPDATE problems SET tags = ? WHERE id = ?');
-    let problemsCleaned = 0;
-    let tagsRemoved = 0;
-    db.exec('BEGIN');
-    try {
-      for (const row of rows) {
-        const raw = safeTags(row.tags);
-        const next = [...new Set(filterNoiseTags(raw).map((t) => canonicalTag(t)))];
-        if (JSON.stringify(next) !== JSON.stringify(raw)) {
-          tagsRemoved += raw.length - next.length;
-          update.run(JSON.stringify(next), row.id);
-          problemsCleaned += 1;
+  r.post(
+    '/clean-tags',
+    asyncHandler(async (_req, res) => {
+      const rows = db.prepare('SELECT id, tags FROM problems').all() as Array<{ id: number; tags: string }>;
+      const update = db.prepare('UPDATE problems SET tags = ? WHERE id = ?');
+      let problemsCleaned = 0;
+      let tagsRemoved = 0;
+      db.exec('BEGIN');
+      try {
+        for (const row of rows) {
+          const raw = safeTags(row.tags);
+          const next = [...new Set(filterNoiseTags(raw).map((t) => canonicalTag(t)))];
+          if (JSON.stringify(next) !== JSON.stringify(raw)) {
+            tagsRemoved += raw.length - next.length;
+            update.run(JSON.stringify(next), row.id);
+            problemsCleaned += 1;
+          }
         }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
       }
-      db.exec('COMMIT');
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
 
-    // 标签清洗后跑去重：每组「平台 + 标题 + 归一化题号完全相同」只留一条，引用并入保留行
-    const duplicateGroups = findDuplicateGroups(db);
-    let duplicatesRemoved = 0;
-    const tombstones: Array<{ platform: string; problemKey: string }> = [];
-    const markDeleted = db.prepare(
-      `INSERT OR REPLACE INTO deleted_problems
+      // 标签清洗后跑去重：每组「平台 + 标题 + 归一化题号完全相同」只留一条，引用并入保留行
+      const duplicateGroups = findDuplicateGroups(db);
+      let duplicatesRemoved = 0;
+      const tombstones: Array<{ platform: string; problemKey: string }> = [];
+      const markDeleted = db.prepare(
+        `INSERT OR REPLACE INTO deleted_problems
          (platform, problem_key, normalized_key, title, difficulty, url, tags,
           difficulty_source, native_difficulty, difficulty_scale)
        VALUES (?, ?, LOWER(REPLACE(?, ' ', '')), ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    const problemById = db.prepare(
-      `SELECT platform, problem_key, title, difficulty, url, tags,
+      );
+      const problemById = db.prepare(
+        `SELECT platform, problem_key, title, difficulty, url, tags,
               difficulty_source, native_difficulty, difficulty_scale
          FROM problems WHERE id = ?`,
-    );
-    // 去重循环内用到的全部固定语句在循环外预编译（与 mergeSlashedCfKeys / problemMerge 同款），
-    // 避免每组重复行都重新 prepare 十余条 SQL。
-    const updSubmissions = db.prepare('UPDATE submissions SET problem_id = ? WHERE problem_id = ?');
-    const updIntents = db.prepare('UPDATE submission_intents SET problem_id = ? WHERE problem_id = ?');
-    const updPlanTasks = db.prepare('UPDATE plan_tasks SET problem_id = ? WHERE problem_id = ?');
-    const updRecos = db.prepare(
-      `UPDATE today_recommendations SET problem_id = ? WHERE problem_id = ?
+      );
+      // 去重循环内用到的全部固定语句在循环外预编译（与 mergeSlashedCfKeys / problemMerge 同款），
+      // 避免每组重复行都重新 prepare 十余条 SQL。
+      const updSubmissions = db.prepare('UPDATE submissions SET problem_id = ? WHERE problem_id = ?');
+      const updIntents = db.prepare('UPDATE submission_intents SET problem_id = ? WHERE problem_id = ?');
+      const updPlanTasks = db.prepare('UPDATE plan_tasks SET problem_id = ? WHERE problem_id = ?');
+      const updRecos = db.prepare(
+        `UPDATE today_recommendations SET problem_id = ? WHERE problem_id = ?
          AND NOT EXISTS (SELECT 1 FROM today_recommendations t WHERE t.user_id = today_recommendations.user_id AND t.problem_id = ?)`,
-    );
-    const delRecos = db.prepare('DELETE FROM today_recommendations WHERE problem_id = ?');
-    const updReviews = db.prepare(
-      `UPDATE review_items SET problem_id = ? WHERE problem_id = ?
+      );
+      const delRecos = db.prepare('DELETE FROM today_recommendations WHERE problem_id = ?');
+      const updReviews = db.prepare(
+        `UPDATE review_items SET problem_id = ? WHERE problem_id = ?
          AND NOT EXISTS (SELECT 1 FROM review_items r WHERE r.user_id = review_items.user_id AND r.problem_id = ?)`,
-    );
-    const delReviews = db.prepare('DELETE FROM review_items WHERE problem_id = ?');
-    // review_events 两个外键都无级联（review_item_id / problem_id）：与 problemMerge 同款——
-    // 搬移条目的反馈历史对齐保留行、丢弃条目的反馈历史随之删除。漏了它们，含复习历史的
-    // 重复行会让整个去重事务因外键失败 500 回滚
-    const updReviewEvents = db.prepare(
-      `UPDATE review_events SET problem_id = ?
+      );
+      const delReviews = db.prepare('DELETE FROM review_items WHERE problem_id = ?');
+      // review_events 两个外键都无级联（review_item_id / problem_id）：与 problemMerge 同款——
+      // 搬移条目的反馈历史对齐保留行、丢弃条目的反馈历史随之删除。漏了它们，含复习历史的
+      // 重复行会让整个去重事务因外键失败 500 回滚
+      const updReviewEvents = db.prepare(
+        `UPDATE review_events SET problem_id = ?
         WHERE problem_id = ?
           AND review_item_id IN (SELECT id FROM review_items WHERE problem_id = ?)`,
-    );
-    const delReviewEvents = db.prepare('DELETE FROM review_events WHERE problem_id = ?');
-    const delKeypoints = db.prepare('DELETE FROM problem_keypoints WHERE platform = ? AND problem_key = ?');
-    const delKnowledgeQueue = db.prepare('DELETE FROM knowledge_queue WHERE platform = ? AND problem_key = ?');
-    const updListItems = db.prepare(
-      `UPDATE problem_list_items SET problem_key = ?, title = ?, url = ?
+      );
+      const delReviewEvents = db.prepare('DELETE FROM review_events WHERE problem_id = ?');
+      const delKeypoints = db.prepare('DELETE FROM problem_keypoints WHERE platform = ? AND problem_key = ?');
+      const delKnowledgeQueue = db.prepare(
+        'DELETE FROM knowledge_queue WHERE platform = ? AND problem_key = ?',
+      );
+      const updListItems = db.prepare(
+        `UPDATE problem_list_items SET problem_key = ?, title = ?, url = ?
         WHERE platform = ? AND problem_key = ?
           AND NOT EXISTS (
             SELECT 1 FROM problem_list_items i
              WHERE i.list_id = problem_list_items.list_id
                AND i.platform = problem_list_items.platform
                AND i.problem_key = ?)`,
-    );
-    const delListItems = db.prepare('DELETE FROM problem_list_items WHERE platform = ? AND problem_key = ?');
-    const delProblem = db.prepare('DELETE FROM problems WHERE id = ?');
-    db.exec('BEGIN');
-    try {
-      for (const g of duplicateGroups) {
-        for (const dup of g.remove) {
-          updSubmissions.run(g.keep.id, dup.id);
-          updIntents.run(g.keep.id, dup.id);
-          updPlanTasks.run(g.keep.id, dup.id);
-          // today_recommendations (user_id, problem_id) 唯一、外键无级联：与 problemMerge 同款——
-          // 保留行已有同一用户的推荐条目时丢弃重复行；漏了它整个去重事务会因外键失败 500
-          updRecos.run(g.keep.id, dup.id, g.keep.id);
-          delRecos.run(dup.id);
-          // 复习条目 (user_id, problem_id) 唯一：保留行已有同一用户的复习条目时丢弃重复行的
-          updReviews.run(g.keep.id, dup.id, g.keep.id);
-          updReviewEvents.run(g.keep.id, dup.id, g.keep.id);
-          delReviewEvents.run(dup.id);
-          delReviews.run(dup.id);
-          delKeypoints.run(g.platform, dup.problemKey);
-          delKnowledgeQueue.run(g.platform, dup.problemKey);
-          // 题单条目按 (platform, problem_key) 存**串**而不是行 id：不一起改键，条目就永久指向
-          // 已删除的题号 —— 题单页的难度/标签/已 AC 全靠 LEFT JOIN problems ON key 匹配
-          //（见 routes/lists.ts），同一道题刚 AC 过也会永远显示「未做/难度未知」，且无自愈路径。
-          // 与 problemMerge.ts 同一处理（那里早就做了，这里是漏做）
-          const keepRow = problemById.get(g.keep.id) as NonNullable<ReturnType<typeof problemById.get>>;
-          updListItems.run(keepRow.problem_key, keepRow.title, keepRow.url, g.platform, dup.problemKey, keepRow.problem_key);
-          delListItems.run(g.platform, dup.problemKey);
-          const dupRow = problemById.get(dup.id) as NonNullable<ReturnType<typeof problemById.get>>;
-          delProblem.run(dup.id);
-          // 重复行多来自题库（如带空格的脏题号），不记墓碑则下次拉题库/播种原样复活；
-          // 墓碑带快照，回收站可原样找回
-          markDeleted.run(
-            g.platform,
-            dup.problemKey,
-            dup.problemKey,
-            dupRow.title,
-            dupRow.difficulty,
-            dupRow.url,
-            dupRow.tags,
-            dupRow.difficulty_source,
-            dupRow.native_difficulty,
-            dupRow.difficulty_scale,
-          );
-          tombstones.push({ platform: g.platform, problemKey: dup.problemKey });
-          duplicatesRemoved += 1;
+      );
+      const delListItems = db.prepare(
+        'DELETE FROM problem_list_items WHERE platform = ? AND problem_key = ?',
+      );
+      const delProblem = db.prepare('DELETE FROM problems WHERE id = ?');
+      db.exec('BEGIN');
+      try {
+        for (const g of duplicateGroups) {
+          for (const dup of g.remove) {
+            updSubmissions.run(g.keep.id, dup.id);
+            updIntents.run(g.keep.id, dup.id);
+            updPlanTasks.run(g.keep.id, dup.id);
+            // today_recommendations (user_id, problem_id) 唯一、外键无级联：与 problemMerge 同款——
+            // 保留行已有同一用户的推荐条目时丢弃重复行；漏了它整个去重事务会因外键失败 500
+            updRecos.run(g.keep.id, dup.id, g.keep.id);
+            delRecos.run(dup.id);
+            // 复习条目 (user_id, problem_id) 唯一：保留行已有同一用户的复习条目时丢弃重复行的
+            updReviews.run(g.keep.id, dup.id, g.keep.id);
+            updReviewEvents.run(g.keep.id, dup.id, g.keep.id);
+            delReviewEvents.run(dup.id);
+            delReviews.run(dup.id);
+            delKeypoints.run(g.platform, dup.problemKey);
+            delKnowledgeQueue.run(g.platform, dup.problemKey);
+            // 题单条目按 (platform, problem_key) 存**串**而不是行 id：不一起改键，条目就永久指向
+            // 已删除的题号 —— 题单页的难度/标签/已 AC 全靠 LEFT JOIN problems ON key 匹配
+            //（见 routes/lists.ts），同一道题刚 AC 过也会永远显示「未做/难度未知」，且无自愈路径。
+            // 与 problemMerge.ts 同一处理（那里早就做了，这里是漏做）
+            const keepRow = problemById.get(g.keep.id) as NonNullable<ReturnType<typeof problemById.get>>;
+            updListItems.run(
+              keepRow.problem_key,
+              keepRow.title,
+              keepRow.url,
+              g.platform,
+              dup.problemKey,
+              keepRow.problem_key,
+            );
+            delListItems.run(g.platform, dup.problemKey);
+            const dupRow = problemById.get(dup.id) as NonNullable<ReturnType<typeof problemById.get>>;
+            delProblem.run(dup.id);
+            // 重复行多来自题库（如带空格的脏题号），不记墓碑则下次拉题库/播种原样复活；
+            // 墓碑带快照，回收站可原样找回
+            markDeleted.run(
+              g.platform,
+              dup.problemKey,
+              dup.problemKey,
+              dupRow.title,
+              dupRow.difficulty,
+              dupRow.url,
+              dupRow.tags,
+              dupRow.difficulty_source,
+              dupRow.native_difficulty,
+              dupRow.difficulty_scale,
+            );
+            tombstones.push({ platform: g.platform, problemKey: dup.problemKey });
+            duplicatesRemoved += 1;
+          }
         }
+        // JSONL 墓碑在事务 COMMIT 前追加（与 DELETE /:id 同款时序），防止重启重放复活被删行的标注
+        const dataDir = effectiveDataDir();
+        if (dataDir && tombstones.length > 0) {
+          appendAnnotations(
+            dataDir,
+            tombstones.flatMap((t) => [
+              tombstoneLine(t.platform, t.problemKey, 'rule'),
+              tombstoneLine(t.platform, t.problemKey, 'tag'),
+              tombstoneLine(t.platform, t.problemKey, 'ai'),
+              tombstoneLine(t.platform, t.problemKey, 'manual'),
+            ]),
+          );
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
       }
-      // JSONL 墓碑在事务 COMMIT 前追加（与 DELETE /:id 同款时序），防止重启重放复活被删行的标注
-      const dataDir = effectiveDataDir();
-      if (dataDir && tombstones.length > 0) {
-        appendAnnotations(
-          dataDir,
-          tombstones.flatMap((t) => [
-            tombstoneLine(t.platform, t.problemKey, 'rule'),
-            tombstoneLine(t.platform, t.problemKey, 'tag'),
-            tombstoneLine(t.platform, t.problemKey, 'ai'),
-            tombstoneLine(t.platform, t.problemKey, 'manual'),
-          ]),
-        );
-      }
-      db.exec('COMMIT');
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
-    res.json({ ok: true, total: rows.length, problemsCleaned, tagsRemoved, duplicatesRemoved });
-  }));
+      res.json({ ok: true, total: rows.length, problemsCleaned, tagsRemoved, duplicatesRemoved });
+    }),
+  );
 
   // POST /api/problems/backfill-difficulty
   // 对库内未知难度/未知原生难度/无标签的题回填公开接口给出的难度（匿名可访问）：
@@ -827,46 +883,49 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
   // body { clistFallback: false } = 本轮**不用**第三方备选（默认开启；issue #57）
   // 备选源只在「主来源确实没给难度」时追问一次（见 difficultyBackfill 的 clistLookup），
   // 且每轮有硬上限（clist.by 免费额度 10 次/分钟）。未配置 Key 时一次请求都不会发。
-  r.post('/backfill-difficulty', asyncHandler(async (req, res) => {
-    const includeNativeOnly = req.body?.includeNativeOnly === true;
-    // 默认开启：是否真的会发请求还取决于设置页有没有配 Key（见 readClistCredentials）
-    const clistFallback = req.body?.clistFallback !== false;
-    const clistConfigured = readClistCredentials(db) !== null;
-    // 互斥：并发跑两轮会同时打同一批上游、抢写同一批行，除了更快触发风控没有任何好处
-    const signal = beginBackfillRun();
-    if (signal === null) {
-      res.status(409).json({ error: '难度回填正在进行中，请先停止或等它跑完', run: currentBackfillRun() });
-      return;
-    }
-    try {
-      const results = await backfillDifficulties(db, fetchFn, {
-        includeNativeOnly,
-        clistFallback,
-        signal,
-        onProgress: setBackfillProgress,
-      });
-      const unknownLeft = (
-        db.prepare('SELECT COUNT(*) AS c FROM problems WHERE difficulty IS NULL').get() as { c: number }
-      ).c;
-      res.json({
-        ok: true,
-        stopped: signal.aborted,
-        results,
-        unknownLeft,
-        clist: {
-          configured: clistConfigured,
-          queried: results.reduce((n, x) => n + x.clistQueried, 0),
-          filled: results.reduce((n, x) => n + x.clistFilled, 0),
-        },
-      });
-    } catch (e) {
-      // 回填链路含上游抓取与本地批处理：引擎/DB 细节只进日志，上游状态码保留
-      sendRouteError(res, 502, e, `难度回填失败`);
-    } finally {
-      // 必须走到：否则后续点击会一直撞 409
-      finishBackfillRun();
-    }
-  }));
+  r.post(
+    '/backfill-difficulty',
+    asyncHandler(async (req, res) => {
+      const includeNativeOnly = req.body?.includeNativeOnly === true;
+      // 默认开启：是否真的会发请求还取决于设置页有没有配 Key（见 readClistCredentials）
+      const clistFallback = req.body?.clistFallback !== false;
+      const clistConfigured = readClistCredentials(db) !== null;
+      // 互斥：并发跑两轮会同时打同一批上游、抢写同一批行，除了更快触发风控没有任何好处
+      const signal = beginBackfillRun();
+      if (signal === null) {
+        res.status(409).json({ error: '难度回填正在进行中，请先停止或等它跑完', run: currentBackfillRun() });
+        return;
+      }
+      try {
+        const results = await backfillDifficulties(db, fetchFn, {
+          includeNativeOnly,
+          clistFallback,
+          signal,
+          onProgress: setBackfillProgress,
+        });
+        const unknownLeft = (
+          db.prepare('SELECT COUNT(*) AS c FROM problems WHERE difficulty IS NULL').get() as { c: number }
+        ).c;
+        res.json({
+          ok: true,
+          stopped: signal.aborted,
+          results,
+          unknownLeft,
+          clist: {
+            configured: clistConfigured,
+            queried: results.reduce((n, x) => n + x.clistQueried, 0),
+            filled: results.reduce((n, x) => n + x.clistFilled, 0),
+          },
+        });
+      } catch (e) {
+        // 回填链路含上游抓取与本地批处理：引擎/DB 细节只进日志，上游状态码保留
+        sendRouteError(res, 502, e, `难度回填失败`);
+      } finally {
+        // 必须走到：否则后续点击会一直撞 409
+        finishBackfillRun();
+      }
+    }),
+  );
 
   // POST /api/problems/backfill-difficulty/stop → 停止正在跑的回填（幂等：没在跑返回 stopped: false）
   // 停止是**服务端**动作：在途的上游请求被立即中断，已提交的批次保留在库里。
@@ -892,7 +951,14 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
   });
 
   /** 合法的卡点性质（与 client 的选项一一对应）。editorial/upsolved = 借助题解才做出（能力值模型据此降权） */
-  const INTENT_OUTCOMES = new Set(['cant_start', 'editorial', 'upsolved', 'wrong_approach', 'implementation', 'slight_bug']);
+  const INTENT_OUTCOMES = new Set([
+    'cant_start',
+    'editorial',
+    'upsolved',
+    'wrong_approach',
+    'implementation',
+    'slight_bug',
+  ]);
 
   /**
    * PATCH /api/problems/:platform/:key/difficulty
@@ -924,9 +990,10 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     }
     const platformId = platform as PlatformId;
     const raw = req.body?.difficulty;
-    if (raw !== null && (
-      typeof raw !== 'number' || !Number.isInteger(raw) || raw < CF_RATING_MIN || raw > CF_RATING_MAX
-    )) {
+    if (
+      raw !== null &&
+      (typeof raw !== 'number' || !Number.isInteger(raw) || raw < CF_RATING_MIN || raw > CF_RATING_MAX)
+    ) {
       return res.status(400).json({
         error: `difficulty 需为 ${CF_RATING_MIN}–${CF_RATING_MAX} 的整数，或 null（清除手动难度）`,
       });
@@ -970,7 +1037,12 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     }
     const outcome = req.body?.outcome;
     if (typeof outcome !== 'string' || !INTENT_OUTCOMES.has(outcome)) {
-      return res.status(400).json({ error: 'outcome 需为 cant_start / editorial / upsolved / wrong_approach / implementation / slight_bug' });
+      return res
+        .status(400)
+        .json({
+          error:
+            'outcome 需为 cant_start / editorial / upsolved / wrong_approach / implementation / slight_bug',
+        });
     }
     const rawCode = req.body?.code;
     if (rawCode !== undefined && rawCode !== null && rawCode !== '') {
@@ -1173,7 +1245,10 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       .get(platform, problemKey) as { id: number } | undefined;
     if (existing) {
       // 手动导入等路径已重建过题目：只清墓碑，不碰现有行（它携带更近期的数据）
-      db.prepare('DELETE FROM deleted_problems WHERE platform = ? AND problem_key = ?').run(platform, problemKey);
+      db.prepare('DELETE FROM deleted_problems WHERE platform = ? AND problem_key = ?').run(
+        platform,
+        problemKey,
+      );
       return res.json({ ok: true, recreated: false });
     }
     // 等价类查重（与 tombstones.ts 同口径：同平台、题号只差空格/大小写）：恢复去重墓碑时
@@ -1185,7 +1260,10 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       )
       .get(platform, problemKey) as { problem_key: string } | undefined;
     if (sibling) {
-      db.prepare('DELETE FROM deleted_problems WHERE platform = ? AND problem_key = ?').run(platform, problemKey);
+      db.prepare('DELETE FROM deleted_problems WHERE platform = ? AND problem_key = ?').run(
+        platform,
+        problemKey,
+      );
       return res.json({ ok: true, recreated: false, equivalentOf: sibling.problem_key });
     }
     db.exec('BEGIN');
@@ -1206,7 +1284,10 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
         tomb.native_difficulty ?? null,
         tomb.difficulty_scale ?? null,
       );
-      db.prepare('DELETE FROM deleted_problems WHERE platform = ? AND problem_key = ?').run(platform, problemKey);
+      db.prepare('DELETE FROM deleted_problems WHERE platform = ? AND problem_key = ?').run(
+        platform,
+        problemKey,
+      );
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
@@ -1284,7 +1365,18 @@ function findDuplicateGroups(db: Db): DuplicateGroup[] {
  * shared/src/difficulty.ts 一份，路由层不做任何本地换算）；原生难度未知 → label 也是 null
  * （**未知一律 null，不猜**：绝不退回用 CF rating 反推一个「档位名」）。
  */
-function toApiProblem(r: ProblemRow): Omit<ProblemRow, 'tags' | 'native_difficulty' | 'difficulty_scale' | 'difficulty_source' | 'review_item_id' | 'gap_state' | 'gap_checked_at' | 'intent_count' | 'worst_intent'> & {
+function toApiProblem(r: ProblemRow): Omit<
+  ProblemRow,
+  | 'tags'
+  | 'native_difficulty'
+  | 'difficulty_scale'
+  | 'difficulty_source'
+  | 'review_item_id'
+  | 'gap_state'
+  | 'gap_checked_at'
+  | 'intent_count'
+  | 'worst_intent'
+> & {
   tags: string[];
   nativeDifficulty: string | null;
   difficultyScale: string | null;
@@ -1299,7 +1391,15 @@ function toApiProblem(r: ProblemRow): Omit<ProblemRow, 'tags' | 'native_difficul
   intentCount: number;
   worstIntent: string | null;
 } {
-  const { native_difficulty, difficulty_scale, difficulty_source, review_item_id, gap_state, gap_checked_at, ...rest } = r;
+  const {
+    native_difficulty,
+    difficulty_scale,
+    difficulty_source,
+    review_item_id,
+    gap_state,
+    gap_checked_at,
+    ...rest
+  } = r;
   return {
     ...rest,
     reviewItemId: review_item_id ?? null,
@@ -1309,8 +1409,7 @@ function toApiProblem(r: ProblemRow): Omit<ProblemRow, 'tags' | 'native_difficul
     nativeDifficulty: native_difficulty,
     difficultyScale: difficulty_scale,
     difficultySource: difficulty_source,
-    difficultyLabel:
-      native_difficulty === null ? null : nativeDifficultyLabel(r.platform, native_difficulty),
+    difficultyLabel: native_difficulty === null ? null : nativeDifficultyLabel(r.platform, native_difficulty),
     difficultyGap: hasFreshDifficultyGap(gap_state, gap_checked_at, r.difficulty),
     status: r.ac_count > 0 ? 'ac' : r.attempts > 0 ? 'tried' : 'none',
   };

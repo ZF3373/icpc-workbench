@@ -1,10 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PlatformId } from '../../../shared/src/index.ts';
-import { CF_RATING_MAX, CF_RATING_MIN, difficultyFields, type DifficultyScale } from '../../../shared/src/difficulty.ts';
+import {
+  CF_RATING_MAX,
+  CF_RATING_MIN,
+  difficultyFields,
+  type DifficultyScale,
+} from '../../../shared/src/difficulty.ts';
 import type { Db } from '../db/index.ts';
 import { safeTags } from './stats.ts';
-import { atcoderContestPrefix, atcoderProblemIdCandidates, isPlausibleProblemKey } from '../adapters/problemKey.ts';
+import {
+  atcoderContestPrefix,
+  atcoderProblemIdCandidates,
+  isPlausibleProblemKey,
+} from '../adapters/problemKey.ts';
 import { fetchWithChallenge } from '../adapters/luogu.ts';
 import { parseJisuankeProblemTags } from '../adapters/jisuanke.ts';
 import {
@@ -29,16 +38,14 @@ import {
   type ClistLookup,
   type ClistTarget,
 } from './clistDifficulty.ts';
-import {
-  DEFAULT_HOST_MIN_INTERVAL_MS,
-  intervalForHost,
-  liveHostIntervalTable,
-} from '../net/hostThrottle.ts';
+import { DEFAULT_HOST_MIN_INTERVAL_MS, intervalForHost, liveHostIntervalTable } from '../net/hostThrottle.ts';
 import { getPlatform } from '../platform/index.ts';
 import { qojTransportFetch } from '../net/qojTransport.ts';
 import type { BackfillProgress } from './backfillRun.ts';
 import { purifyTags } from '../import/problemWritePolicy.ts';
 import { effectiveDataDir } from '../knowledge/store.ts';
+import { decryptSettingValue } from '../secretStore.ts';
+import { loadConfig } from '../config.ts';
 import {
   createIcpcRuntime,
   MAX_BOARDS_PER_RUN,
@@ -267,7 +274,11 @@ export interface PlatformBackfillResult {
    */
   stopped?: boolean;
   /** 每题明细（problemKey → 说明） */
-  details: Array<{ problemKey: string; action: 'filled' | 'repaired' | 'missing' | 'failed' | 'skipped'; note?: string }>;
+  details: Array<{
+    problemKey: string;
+    action: 'filled' | 'repaired' | 'missing' | 'failed' | 'skipped';
+    note?: string;
+  }>;
 }
 
 const NOWCODER_API = 'https://ac.nowcoder.com';
@@ -296,14 +307,30 @@ const JISUANKE_BANK_PAGE = 20;
  * - 引用常量而不是写死数字：改下限时这里自动跟随，不会两边漂移。
  */
 const FLOOR_MS = {
-  get luogu() { return floorMsOf('www.luogu.com.cn'); },
-  get nowcoder() { return floorMsOf('ac.nowcoder.com'); },
-  get daimayuan() { return floorMsOf('bs.daimayuan.top'); },
-  get dashoj() { return floorMsOf('dashoj.com'); },
-  get shumeng() { return floorMsOf('oj.shumeng.tech'); },
-  get leetcode() { return floorMsOf('leetcode.cn'); },
-  get jisuanke() { return floorMsOf('www.jisuanke.com'); },
-  get atcoder() { return floorMsOf('kenkoooo.com'); },
+  get luogu() {
+    return floorMsOf('www.luogu.com.cn');
+  },
+  get nowcoder() {
+    return floorMsOf('ac.nowcoder.com');
+  },
+  get daimayuan() {
+    return floorMsOf('bs.daimayuan.top');
+  },
+  get dashoj() {
+    return floorMsOf('dashoj.com');
+  },
+  get shumeng() {
+    return floorMsOf('oj.shumeng.tech');
+  },
+  get leetcode() {
+    return floorMsOf('leetcode.cn');
+  },
+  get jisuanke() {
+    return floorMsOf('www.jisuanke.com');
+  },
+  get atcoder() {
+    return floorMsOf('kenkoooo.com');
+  },
 } as const;
 
 /**
@@ -332,40 +359,41 @@ function floorMsOf(host: string): number {
  *   整表型平台不发逐题请求，上限只限制本次写库量；牛客/代码源一轮的目标数约 1.0k/0.5k，
  *   故取 20000 让它们在**一轮**内全部收敛（整表已拉、分批只会让下一轮重下整表）。
  */
-const PLATFORM_LIMITS: Record<PlatformId, { delayMs: number; failLimit: number | null; maxPerRun: number }> = {
-  // VJudge 是转发站，本身不提供难度（要回原站查）；有对应平台的题在同步时已映射回原 OJ，
-  // 真正需要回填的是那些原 OJ 的行。仍留在 vjudge 名下的是**本应用没有的 OJ**
-  //（SPOJ / HDU / Toph / CSES …，见 adapters/vjudgeIdentity.ts）——它们没有题库、没有难度源，
-  // 交给 hasDifficultySource 记终态，不进主链路。
-  vjudge: { delayMs: 0, failLimit: null, maxPerRun: 0 },
-  // 牛客：整表分页扫描（见 fetchNowcoderTable）→ 默认不逐题请求；
-  // 目标数少时改走逐题 keyword 搜索，那一档的间隔见 perProblemDelayMs
-  nowcoder: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
-  // 洛谷：唯一的逐题平台。delayMs 取主机安全下限（4s/题）—— 线上与全局节流取较大者，不额外变慢，
-  // 但保证不走节流层时也不会用 0.3s/题 的频率连发（那正是会招风控的节奏）。
-  // 一轮最坏耗时 = maxPerRun × delayMs ≈ 400 × 4s ≈ 27 分钟（可用设置页倍率整体调慢）。
-  // 用 getter：站点下限由插件在启动时登记，模块初始化那一刻表里还没有这些域名。
-  get luogu() {
-    return { delayMs: FLOOR_MS.luogu, failLimit: 8, maxPerRun: 400 };
-  },
-  // 代码源：整表 JSON 分页扫描（见 fetchDaimayuanTable）→ 不再逐题请求
-  daimayuan: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
-  // DashOJ：同为 Hydro 整表 JSON 分页扫描（见 fetchDashojTable）→ 不逐题请求
-  dashoj: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
-  // 曙梦 OJ：Hydro 整表 JSON 分页扫描（见 fetchShumengTable，实测 9 页 / 450 题）→ 不逐题请求
-  shumeng: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
-  // 整表平台：一次请求就拿到全库元数据，逐题循环只是查内存 → 上限只限制「本次写库量」，
-  // 放宽到 20000 让「仅缺原生值」的历史行在一轮内收敛（此前 2000 要连点数次，每点一次都重下整表）
-  leetcode: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
-  jisuanke: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
-  atcoder: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
-  codeforces: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
-  // QOJ 不逐题发请求：目录/索引/榜单各拉一次（榜单下载量受 MAX_BOARDS_PER_RUN 约束，
-  // 比赛页读取受 MAX_QOJ_PAGES_PER_RUN 约束）
-  qoj: { delayMs: 0, failLimit: null, maxPerRun: 2000 },
-  // PTA：公开题集的 difficulty 实测恒为 0（见 NO_DIFFICULTY_SOURCE），不发请求、本轮不处理
-  pta: { delayMs: 0, failLimit: null, maxPerRun: 0 },
-};
+const PLATFORM_LIMITS: Record<PlatformId, { delayMs: number; failLimit: number | null; maxPerRun: number }> =
+  {
+    // VJudge 是转发站，本身不提供难度（要回原站查）；有对应平台的题在同步时已映射回原 OJ，
+    // 真正需要回填的是那些原 OJ 的行。仍留在 vjudge 名下的是**本应用没有的 OJ**
+    //（SPOJ / HDU / Toph / CSES …，见 adapters/vjudgeIdentity.ts）——它们没有题库、没有难度源，
+    // 交给 hasDifficultySource 记终态，不进主链路。
+    vjudge: { delayMs: 0, failLimit: null, maxPerRun: 0 },
+    // 牛客：整表分页扫描（见 fetchNowcoderTable）→ 默认不逐题请求；
+    // 目标数少时改走逐题 keyword 搜索，那一档的间隔见 perProblemDelayMs
+    nowcoder: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
+    // 洛谷：唯一的逐题平台。delayMs 取主机安全下限（4s/题）—— 线上与全局节流取较大者，不额外变慢，
+    // 但保证不走节流层时也不会用 0.3s/题 的频率连发（那正是会招风控的节奏）。
+    // 一轮最坏耗时 = maxPerRun × delayMs ≈ 400 × 4s ≈ 27 分钟（可用设置页倍率整体调慢）。
+    // 用 getter：站点下限由插件在启动时登记，模块初始化那一刻表里还没有这些域名。
+    get luogu() {
+      return { delayMs: FLOOR_MS.luogu, failLimit: 8, maxPerRun: 400 };
+    },
+    // 代码源：整表 JSON 分页扫描（见 fetchDaimayuanTable）→ 不再逐题请求
+    daimayuan: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
+    // DashOJ：同为 Hydro 整表 JSON 分页扫描（见 fetchDashojTable）→ 不逐题请求
+    dashoj: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
+    // 曙梦 OJ：Hydro 整表 JSON 分页扫描（见 fetchShumengTable，实测 9 页 / 450 题）→ 不逐题请求
+    shumeng: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
+    // 整表平台：一次请求就拿到全库元数据，逐题循环只是查内存 → 上限只限制「本次写库量」，
+    // 放宽到 20000 让「仅缺原生值」的历史行在一轮内收敛（此前 2000 要连点数次，每点一次都重下整表）
+    leetcode: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
+    jisuanke: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
+    atcoder: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
+    codeforces: { delayMs: 0, failLimit: null, maxPerRun: 20000 },
+    // QOJ 不逐题发请求：目录/索引/榜单各拉一次（榜单下载量受 MAX_BOARDS_PER_RUN 约束，
+    // 比赛页读取受 MAX_QOJ_PAGES_PER_RUN 约束）
+    qoj: { delayMs: 0, failLimit: null, maxPerRun: 2000 },
+    // PTA：公开题集的 difficulty 实测恒为 0（见 NO_DIFFICULTY_SOURCE），不发请求、本轮不处理
+    pta: { delayMs: 0, failLimit: null, maxPerRun: 0 },
+  };
 
 /**
  * 「仅缺原生难度」在**逐题查询**平台上默认跳过（计入 deferred），因为这类题的 CF 难度已经有了，
@@ -405,9 +433,15 @@ const DEFAULT_PLATFORM_LIMITS = { delayMs: 0, failLimit: null, maxPerRun: 0 } as
  * 但不走节流层时也不会用「作品站最低要求」的频率连发。
  */
 const SCAN_DELAY_MS = {
-  get leetcode() { return FLOOR_MS.leetcode; },
-  get jisuanke() { return FLOOR_MS.jisuanke; },
-  get atcoder() { return FLOOR_MS.atcoder; },
+  get leetcode() {
+    return FLOOR_MS.leetcode;
+  },
+  get jisuanke() {
+    return FLOOR_MS.jisuanke;
+  },
+  get atcoder() {
+    return FLOOR_MS.atcoder;
+  },
 } as const;
 
 /** 一次回填运行的上下文：整表平台只拉一次，逐题平台用共享的 tag 字典 */
@@ -483,7 +517,11 @@ type ClistAttempt =
  * 是不是这一道」钉死的是 URL；没有链接就没有身份证据，写进去只可能是别人的难度。
  * 这种情况返回带 note 的 queried:false，明细里会告诉用户为什么这道题没享受第三方兜底。
  */
-async function clistLookup(platform: PlatformId, target: ClistTarget, ctx: BackfillCtx): Promise<ClistAttempt> {
+async function clistLookup(
+  platform: PlatformId,
+  target: ClistTarget,
+  ctx: BackfillCtx,
+): Promise<ClistAttempt> {
   const state = ctx.clist;
   if (state === null || state.disabledReason !== null || state.remaining <= 0) return { queried: false };
   if (!clistSupportsPlatform(platform)) return { queried: false };
@@ -494,7 +532,9 @@ async function clistLookup(platform: PlatformId, target: ClistTarget, ctx: Backf
   state.remaining -= 1;
   const res = await fetchClistRating(ctx.fetchFn, state.creds, platform, target);
   if (res.status === 'unauthorized' || res.status === 'rate_limited') state.disabledReason = res.status;
-  return res.status === 'hit' ? { queried: true, status: res.status, rating: res.rating } : { queried: true, status: res.status };
+  return res.status === 'hit'
+    ? { queried: true, status: res.status, rating: res.rating }
+    : { queried: true, status: res.status };
 }
 
 // ---------- 回填目标选择 ----------
@@ -516,10 +556,7 @@ async function clistLookup(platform: PlatformId, target: ClistTarget, ctx: Backf
  * 连带让整表扫描的 wantKeys 早停无法触发（本机实测牛客因此每次都要翻满 200 页）。
  * `ignoreGapCache` 是运维强查口子（路由上复用 `includeNativeOnly`）。
  */
-export function pickBackfillTargets(
-  db: Db,
-  opts: { ignoreGapCache?: boolean } = {},
-): BackfillTarget[] {
+export function pickBackfillTargets(db: Db, opts: { ignoreGapCache?: boolean } = {}): BackfillTarget[] {
   return selectGapRows(db)
     .filter((r) => opts.ignoreGapCache === true || !isGapCached(r))
     .map(toBackfillTarget);
@@ -629,7 +666,9 @@ export function identityNative(platform: PlatformId, difficulty: number | null):
 }
 
 /** 可本地推导原生值的平台（见 identityNative 注释：只限 identity 标度 + 逐题查询） */
-const IDENTITY_DERIVE_PLATFORMS: ReadonlyArray<[PlatformId, DifficultyScale]> = [['nowcoder', 'nowcoder-score']];
+const IDENTITY_DERIVE_PLATFORMS: ReadonlyArray<[PlatformId, DifficultyScale]> = [
+  ['nowcoder', 'nowcoder-score'],
+];
 
 /** 本地补齐可推导的原生难度/标度，返回补齐行数（纯 SQL，无网络） */
 export function deriveIdentityNative(db: Db): number {
@@ -856,14 +895,24 @@ function metaFromFields(
 
 /** Codeforces：`problemset.problems` 单次返回全量题库（约 1 万题，自带 rating 与标签） */
 async function fetchCodeforcesTable(ctx: BackfillCtx): Promise<Map<string, ProblemMeta>> {
-  const res = await asHttpClient(ctx.fetchFn).fetch(`${CODEFORCES_API}/problemset.problems`, {
-    headers: { 'User-Agent': UA, Accept: 'application/json' },
-  }, { timeoutMs: 30000 });
+  const res = await asHttpClient(ctx.fetchFn).fetch(
+    `${CODEFORCES_API}/problemset.problems`,
+    {
+      headers: { 'User-Agent': UA, Accept: 'application/json' },
+    },
+    { timeoutMs: 30000 },
+  );
   if (!res.ok) throw new Error(`Codeforces 题库接口 HTTP ${res.status}`);
   const data = (await res.json()) as {
     status?: string;
     result?: {
-      problems?: Array<{ contestId?: number; index?: string; name?: string; rating?: number; tags?: string[] }>;
+      problems?: Array<{
+        contestId?: number;
+        index?: string;
+        name?: string;
+        rating?: number;
+        tags?: string[];
+      }>;
     };
   };
   const list = data.result?.problems;
@@ -894,9 +943,17 @@ async function fetchCodeforcesTable(ctx: BackfillCtx): Promise<Map<string, Probl
  * 由 gap_state 记负缓存、TTL 到期再试。本机实测 10 道新题补上 9 道。
  */
 async function fetchAtcoderTable(ctx: BackfillCtx): Promise<Map<string, ProblemMeta>> {
-  const probData = await loadCachedJson(ctx.fetchFn, `${KENKOOOO_API}/resources/problems.json`, 'atcoder-problems');
+  const probData = await loadCachedJson(
+    ctx.fetchFn,
+    `${KENKOOOO_API}/resources/problems.json`,
+    'atcoder-problems',
+  );
   await sleep(SCAN_DELAY_MS.atcoder); // kenkoooo 要求请求间隔 >= 1s
-  const modelData = await loadCachedJson(ctx.fetchFn, `${KENKOOOO_API}/resources/problem-models.json`, 'atcoder-problem-models');
+  const modelData = await loadCachedJson(
+    ctx.fetchFn,
+    `${KENKOOOO_API}/resources/problem-models.json`,
+    'atcoder-problem-models',
+  );
   const problems = probData as Array<{ id?: string; title?: string; name?: string }>;
   const models = modelData as Record<string, { difficulty?: number | null }>;
   if (!Array.isArray(problems)) throw new Error('AtCoder 题库资源结构异常');
@@ -971,7 +1028,14 @@ async function perProblemLuoguAtTags(
     try {
       const info = await fetchLgProblemInfo(ctx.fetchFn, `AT_${id}`, tagDict);
       // info 为 null = 洛谷没有这道镜像题 / 风控页；denied = 镜像题私有 → 都是「拿不到」，保持 null
-      if (info === null || info.denied === true || info.tagsUnavailable === true || !info.tags || info.tags.length === 0) continue;
+      if (
+        info === null ||
+        info.denied === true ||
+        info.tagsUnavailable === true ||
+        !info.tags ||
+        info.tags.length === 0
+      )
+        continue;
       map.set(id, info.tags);
     } catch {
       // 单题失败不影响其它题
@@ -1003,15 +1067,17 @@ async function scanLuoguAtList(
     const text = await res.text();
     if (!text.trim().startsWith('{')) break;
     const list =
-      (JSON.parse(text) as { data?: { problems?: { result?: Array<{ pid?: string; tags?: number[] }> } } }).data?.problems
-        ?.result ?? [];
+      (JSON.parse(text) as { data?: { problems?: { result?: Array<{ pid?: string; tags?: number[] }> } } })
+        .data?.problems?.result ?? [];
     if (list.length === 0) break;
     for (const p of list) {
       const pid = typeof p.pid === 'string' ? p.pid : '';
       if (!pid.startsWith('AT_')) continue; // 洛谷自定义比赛号：无法映射为 AtCoder 题号
       const atcoderId = pid.slice(3).toLowerCase();
       if (!remain.has(atcoderId)) continue;
-      const tags = (p.tags ?? []).map((id) => tagDict.get(id)).filter((t): t is string => typeof t === 'string');
+      const tags = (p.tags ?? [])
+        .map((id) => tagDict.get(id))
+        .filter((t): t is string => typeof t === 'string');
       if (tags.length === 0) continue; // 镜像题存在但洛谷没打标签：保持 null，不占用「已命中」
       map.set(atcoderId, tags);
       remain.delete(atcoderId);
@@ -1033,9 +1099,13 @@ async function loadCachedJson(fetchFn: typeof fetch, url: string, cacheKey: stri
     const age = Date.now() - fs.statSync(cachePath).mtimeMs;
     if (age < RESOURCES_TTL_MS) return JSON.parse(fs.readFileSync(cachePath, 'utf8')) as unknown;
   }
-  const res = await asHttpClient(fetchFn).fetch(url, {
-    headers: { 'User-Agent': UA, Accept: 'application/json' },
-  }, { timeoutMs: 30000 });
+  const res = await asHttpClient(fetchFn).fetch(
+    url,
+    {
+      headers: { 'User-Agent': UA, Accept: 'application/json' },
+    },
+    { timeoutMs: 30000 },
+  );
   if (!res.ok) throw new Error(`AtCoder 资源接口 HTTP ${res.status}`);
   const data: unknown = await res.json();
   if (cachePath) {
@@ -1063,15 +1133,19 @@ async function fetchLeetcodeTable(ctx: BackfillCtx): Promise<Map<string, Problem
   const table = new Map<string, ProblemMeta>();
   const wanted = ctx.wanted.get('leetcode');
   for (let skip = 0; skip < 20000; skip += LEETCODE_BANK_PAGE) {
-    const res = await asHttpClient(ctx.fetchFn).fetch(LEETCODE_GRAPHQL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Referer: 'https://leetcode.cn/problemset/',
-        'User-Agent': UA,
+    const res = await asHttpClient(ctx.fetchFn).fetch(
+      LEETCODE_GRAPHQL,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Referer: 'https://leetcode.cn/problemset/',
+          'User-Agent': UA,
+        },
+        body: JSON.stringify({ query: LEETCODE_BANK_QUERY, variables: { limit: LEETCODE_BANK_PAGE, skip } }),
       },
-      body: JSON.stringify({ query: LEETCODE_BANK_QUERY, variables: { limit: LEETCODE_BANK_PAGE, skip } }),
-    }, { timeoutMs: 30000 });
+      { timeoutMs: 30000 },
+    );
     if (!res.ok) throw new Error(`力扣题库接口 HTTP ${res.status}`);
     const body = (await res.json()) as {
       data?: { problemsetQuestionList?: { total?: number; questions?: LcQuestion[] } };
@@ -1079,7 +1153,9 @@ async function fetchLeetcodeTable(ctx: BackfillCtx): Promise<Map<string, Problem
     };
     const list = body.data?.problemsetQuestionList;
     if (body.errors?.length || !Array.isArray(list?.questions)) {
-      throw new Error(`力扣题库接口响应异常${body.errors?.[0]?.message ? `：${body.errors[0].message}` : ''}`);
+      throw new Error(
+        `力扣题库接口响应异常${body.errors?.[0]?.message ? `：${body.errors[0].message}` : ''}`,
+      );
     }
     if (list.questions.length === 0) break;
     for (const q of list.questions) {
@@ -1100,7 +1176,11 @@ async function fetchLeetcodeTable(ctx: BackfillCtx): Promise<Map<string, Problem
     // 用 for...of 早停而非 [...wanted].every：wanted 可达上千，每页都摊平整个 Set 到数组是纯浪费。
     if (wanted && wanted.size > 0) {
       let allFound = true;
-      for (const k of wanted) if (!table.has(k.toLowerCase())) { allFound = false; break; }
+      for (const k of wanted)
+        if (!table.has(k.toLowerCase())) {
+          allFound = false;
+          break;
+        }
       if (allFound) break; // 目标题已齐 → 提前结束
     }
     if (list.questions.length < LEETCODE_BANK_PAGE) break;
@@ -1126,13 +1206,18 @@ async function fetchJisuankeTable(ctx: BackfillCtx): Promise<Map<string, Problem
   const table = new Map<string, ProblemMeta>();
   const wanted = ctx.wanted.get('jisuanke');
   for (let page = 1; page <= 300; page += 1) {
-    const res = await asHttpClient(ctx.fetchFn).fetch(`${JISUANKE_BASE}/api/problems?page=${page}`, {
-      headers: { 'User-Agent': UA, Accept: 'application/json', Referer: `${JISUANKE_BASE}/problems` },
-    }, { timeoutMs: 20000 });
+    const res = await asHttpClient(ctx.fetchFn).fetch(
+      `${JISUANKE_BASE}/api/problems?page=${page}`,
+      {
+        headers: { 'User-Agent': UA, Accept: 'application/json', Referer: `${JISUANKE_BASE}/problems` },
+      },
+      { timeoutMs: 20000 },
+    );
     if (!res.ok) throw new Error(`计蒜客题库接口 HTTP ${res.status}`);
-    const body = (await res.json().catch(() => null)) as
-      | { total?: number; problems?: JisuankeBankRow[] }
-      | null;
+    const body = (await res.json().catch(() => null)) as {
+      total?: number;
+      problems?: JisuankeBankRow[];
+    } | null;
     if (body === null) throw new Error('计蒜客题库接口返回非 JSON（接口变化）');
     const rows = Array.isArray(body.problems) ? body.problems : [];
     if (rows.length === 0) break;
@@ -1150,7 +1235,11 @@ async function fetchJisuankeTable(ctx: BackfillCtx): Promise<Map<string, Problem
     }
     if (wanted && wanted.size > 0) {
       let allFound = true;
-      for (const k of wanted) if (!table.has(k)) { allFound = false; break; }
+      for (const k of wanted)
+        if (!table.has(k)) {
+          allFound = false;
+          break;
+        }
       if (allFound) break;
     }
     if (typeof body.total === 'number' && page * JISUANKE_BANK_PAGE >= body.total) break;
@@ -1225,7 +1314,7 @@ async function fetchNowcoderTable(ctx: BackfillCtx): Promise<Map<string, Problem
     wantKeys:
       ncWanted === undefined
         ? undefined
-        : new Set([...ncWanted].map((k) => ncProblemIdFromKey(k)).filter(k => /^\d+$/.test(k))),
+        : new Set([...ncWanted].map((k) => ncProblemIdFromKey(k)).filter((k) => /^\d+$/.test(k))),
     // 页间兜底间隔 = 主机安全下限（见 FLOOR_MS）：不走全局节流层时也不会 0.5s/页 连发
     pageDelayMs: FLOOR_MS.nowcoder,
     max: 20000,
@@ -1282,9 +1371,7 @@ function platformTable(platform: PlatformId, ctx: BackfillCtx): Promise<Map<stri
   const cached = ctx.tables.get(platform);
   if (cached) return cached;
   const fetcher = TABLE_FETCHERS[platform];
-  const p = fetcher
-    ? fetcher(ctx)
-    : Promise.reject(new Error(`平台 ${String(platform)} 无整表元数据来源`));
+  const p = fetcher ? fetcher(ctx) : Promise.reject(new Error(`平台 ${String(platform)} 无整表元数据来源`));
   ctx.tables.set(platform, p);
   return p;
 }
@@ -1306,7 +1393,11 @@ function platformTable(platform: PlatformId, ctx: BackfillCtx): Promise<Map<stri
  * 返回 false 时本轮**不写**负缓存（该行仍是下次运行的目标），并在 details 里注明原因。
  * 拿不到整表（拉取失败）时同样返回 false —— 宁可不写缓存，也不把题锁 30 天。
  */
-async function absenceIsDefinitive(platform: PlatformId, problemKey: string, ctx: BackfillCtx): Promise<boolean> {
+async function absenceIsDefinitive(
+  platform: PlatformId,
+  problemKey: string,
+  ctx: BackfillCtx,
+): Promise<boolean> {
   if (!ABSENCE_IS_DEFINITIVE.has(platform)) return false;
   // 静态形态必须先可信（异形键连整表都不必查）—— 见 adapters/problemKey.ts 的 isPlausibleProblemKey
   if (!isPlausibleProblemKey(platform, problemKey)) return false;
@@ -1396,7 +1487,14 @@ export async function fetchBuiltinProblemMeta(
       // 社区练习题的 UUID 不是 ACM 题库 id：本题在该平台结构上没有元数据来源（发请求也查不到）。
       // 返回 noSource 让回填器记终态，而不是每轮重扫、每轮计 failed。
       if (!/^\d+$/.test(id)) {
-        return { difficulty: null, nativeDifficulty: null, difficultyScale: null, tags: null, title: null, noSource: true };
+        return {
+          difficulty: null,
+          nativeDifficulty: null,
+          difficultyScale: null,
+          tags: null,
+          title: null,
+          noSource: true,
+        };
       }
       // 目标少 → 逐题 keyword 搜索：整表是几百页的白扫，且降序上限内到不了小题号（见阈值注释）
       if (ctx.ncSearch) {
@@ -1473,8 +1571,19 @@ function withAbortSignal(fn: typeof fetch, signal: AbortSignal): typeof fetch {
  */
 function readPlatformCredential(db: Db, platform: PlatformId): { cookie: string; ua: string } | null {
   const read = (key: string): string => {
-    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value?: string } | undefined;
-    return typeof row?.value === 'string' ? row.value.trim() : '';
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+      | { value?: string }
+      | undefined;
+    if (typeof row?.value !== 'string') return '';
+    // cookie.* 影子值已加密：解密后使用；解不开按未配置处理
+    if (row.value.startsWith('enc:v1.')) {
+      try {
+        return (decryptSettingValue(row.value, { dataDir: loadConfig().dataDir } as never) ?? '').trim();
+      } catch {
+        return '';
+      }
+    }
+    return row.value.trim();
   };
   const cookie = read(`cookie.${platform}`);
   const ua = read(`ua.${platform}`);
@@ -1490,7 +1599,10 @@ function ncTitlePolluted(title: string): boolean {
 
 /** 清洗被污染的牛客标题：仅保留第一段非空文本 */
 export function cleanNcTitle(title: string): string {
-  const first = title.split('\n').map((s) => s.trim()).find((s) => s.length > 0);
+  const first = title
+    .split('\n')
+    .map((s) => s.trim())
+    .find((s) => s.length > 0);
   return first ?? title.trim();
 }
 
@@ -1580,7 +1692,11 @@ export async function backfillDifficulties(
   const deferredByPlatform = new Map<PlatformId, number>();
   for (const t of targets) {
     // 逐题平台的「仅缺原生难度」：默认跳过（不打扰上游、不占并发额度）
-    if (t.gap === 'native' && PER_PROBLEM_NATIVE_DEFERRED.has(t.platform) && opts.includeNativeOnly !== true) {
+    if (
+      t.gap === 'native' &&
+      PER_PROBLEM_NATIVE_DEFERRED.has(t.platform) &&
+      opts.includeNativeOnly !== true
+    ) {
       deferredByPlatform.set(t.platform, (deferredByPlatform.get(t.platform) ?? 0) + 1);
       continue;
     }
@@ -1732,7 +1848,11 @@ function orderedPlatforms(platforms: PlatformId[]): PlatformId[] {
  * 取平台限额；未登记的平台串（配置/调用方传入的意外值）回落到保守默认值 ——
  * 不能因为查不到限额就让整轮回填抛错（其他平台的回填结果会一起丢掉）。
  */
-function platformLimits(platform: PlatformId): { delayMs: number; failLimit: number | null; maxPerRun: number } {
+function platformLimits(platform: PlatformId): {
+  delayMs: number;
+  failLimit: number | null;
+  maxPerRun: number;
+} {
   return PLATFORM_LIMITS[platform] ?? DEFAULT_PLATFORM_LIMITS;
 }
 
@@ -1882,7 +2002,8 @@ async function backfillPlatform(
       });
       // 标签维度也一并记为「无来源」：转发站/社区题同样没有标签源，
       // 不记的话这些行会因为 tags = '[]' 继续留在目标里，每轮重扫。
-      const state = g.state === null ? 'difficulty,tags' : g.state.includes('tags') ? g.state : g.state + ',tags';
+      const state =
+        g.state === null ? 'difficulty,tags' : g.state.includes('tags') ? g.state : g.state + ',tags';
       const checkedAt = g.checkedAt ?? ctx.gapCheckedAt;
       writeGap.run(state, checkedAt, t.platform, t.problemKey);
       batchedWrites += 1;
@@ -1923,7 +2044,11 @@ async function backfillPlatform(
       }
       if (limits.failLimit !== null && consecutiveFails >= limits.failLimit) {
         r.failed += 1;
-        r.details.push({ problemKey: t.problemKey, action: 'failed', note: '疑似触发风控，中止后续查询（可稍后重试）' });
+        r.details.push({
+          problemKey: t.problemKey,
+          action: 'failed',
+          note: '疑似触发风控，中止后续查询（可稍后重试）',
+        });
         continue;
       }
       let meta: ProblemMeta | null = null;

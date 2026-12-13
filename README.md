@@ -78,6 +78,7 @@
 icpc-workbench/
 ├── server/          # Node.js + Express + node:sqlite（内置 SQLite，零原生依赖）
 │   ├── adapters/    # 平台适配器（CF/AtCoder 自动；洛谷/牛客/代码源/LeetCode/计蒜客受限）+ 增量同步
+│   │                #   改适配器前必读 docs/adapters/（洛谷 Lentille/C3VK、难度标尺、计蒜客端点等踩坑情报）
 │   ├── analysis/    # 聚合统计 / 弱项画像 / 周趋势
 │   ├── ai/          # OpenAI 兼容 provider + plan-prompt.md / assistant-prompt.md 提示词模板 + function calling 工具注册（fetch-url / pdf-parse / 联网搜索）+ 文档转换器（Word/Excel/PPT/HTML/CSV/JSON/XML/EPub → Markdown）
 │   ├── contests/    # 五平台赛事聚合（CF/AtCoder/洛谷/牛客/计蒜客，单源失败降级）
@@ -209,7 +210,6 @@ node server/scripts/build-exe.mjs
 - **网络兜底**：检查与下载均为原生 fetch 优先，失败时 Windows 回退 PowerShell（系统证书库），企业网/安全软件 TLS 拦截环境下仍可用；断网等失败静默降级
 - 浏览器模式或非 Windows 环境自动回退「前往下载页」手动更新
 
-
 ## 配置
 
 - `server/config.json`（可选，参考 `server/config.example.json`）：端口、数据库路径、AI 默认值
@@ -244,17 +244,17 @@ node server/scripts/build-exe.mjs
 
 ## 各平台接入状态
 
-| 平台 | 自动同步 | 方式 | 难度标度（映射为 CF rating，800–3500） | 说明 |
-|------|---------|------|------|------|
-| Codeforces | ✅ | 官方公开 API `user.status` | `rating` 800–3500（参考标尺，原值直接用；Gym/Unrated 无值） | 无需登录；按新到旧分页，整页提交号已知即提前终止（增量） |
-| AtCoder | ✅ | 社区 API `kenkoooo.com` v3 | kenkoooo IRT `difficulty`（−10000…4383，社区模型非官方）→ 按实测锚点分段线性映射 | 支持增量（from_second）；题目资源 24h 磁盘缓存；官方要求页间 ≥1s；拉取题库页签内有「用洛谷镜像补标签」开关（默认关，覆盖有限，命中计数随结果回传） |
-| 洛谷 | ✅（需 Cookie） | `record/list` 非官方 API | `difficulty` **0–8 共 9 档**（0 = 暂无评定 → 未知）→ 800/1000/1500/1800/2200/2400/2600/3400 | 设置页填写 `_uid` / `__client_id` 两项 Cookie 后自动同步；标签经 `x-lentille-request` 头 + `/_lfe/tags` 字典获取 |
-| 牛客 | ✅ | 公开 HTML `acm/contest/profile/{uid}/practice-coding` | 「难度分」**200–4000 的整数**（与 CF 同量纲，原值钳到 800–3500 直接用；**不保证是 100 的倍数**——老题实测 1049/623/726/972；约 20% 题目为空 → 未知） | 无需登录/Cookie（牛客已下线 JSON API）；解析提交表格，支持增量与分页；题库页可解析算法标签 |
-| 代码源 | ✅（需 Cookie） | Hydro JSON API `/record?uidOrName=`（`Accept: application/json`） | 站内 1–10 档（管理员设定，否则按 Hydro `round(10 − 13·s·acRate)` 算法复算）→ 800/900/1000/1200/1400/1600/1800/2000/2200/2400 | 设置页填写 `sid` 一项会话 Cookie 后自动同步（每页 100 条，增量提前终止）；走 Hydro 原生 JSON 内容协商直接取 rdocs 数组，不依赖 HTML 模板解析，Hydro 升级改前端模板不会破坏适配器；状态按 Hydro STATUS 数字枚举映射统一 Verdict；仅含非比赛提交；题库页 `/p/{id}` 公开 |
-| LeetCode | ✅（需 Cookie） | leetcode.cn GraphQL `submissionList` | easy/medium/hard 三档 → 1000/1500/2100（面试导向，启发式） | 设置页填写 Cookie 后自动同步（每页 40 条，最多 250 页）；仅接入力扣中国（leetcode.cn），国际版接口结构不同暂未接入；题库匿名可访问，拉取带中文标签（`nameTranslated`） |
-| 计蒜客 | ✅（需 Cookie） | `/api/contests?hasParticipated=true` + 逐赛 `/api/contest/submissions`；另含练习（题库）提交 | `difficultyType` = level1…level8 共 8 档（入门/普及−/普及/普及+/提高−/提高/提高+/省选/国赛）→ 与洛谷同表 800/1000/1500/1800/2200/2400/2600/3400 | 设置页整段粘贴登录 Cookie 后自动同步（站点给未登录访客也发游客 `s` 会话，需确认已登录再从 Network 请求头复制）；无统一记录页，按「参加过的比赛」逐场拉取提交（每场至多 2 个请求，30 场/次分批）；以比赛序号为补全游标；**练习（自由练题/题库）提交默认同步**（预筛 `/api/problems` 的 `status=passed` / `status=attempted` 两轮过滤 + 逐题 `/api/problem/submissions`），可在设置页关闭，「仅同步最近 N 天」窗口模式不跑练习段 |
-| QOJ | ✅（需 Cookie） | UOJ 系接口（Cloudflare 挑战后，需登录会话 `__Host-UOJSESSID`（旧名 UOJSESSID，发送前自动改名）/ cf_clearance 两项 Cookie + 浏览器 UA；设置页按 Cookie 名分框填写，后端自动合并成 Cookie 头） | **平台自身无难度字段**（UOJ 数据模型）；难度由「一键回填」用 **ICPC/CCPC 公开榜单**推导金/银/铜/铁档（`icpc-tier`，见下）→ 近似 CF 1000/1500/2000/2600 | 提交可同步；**不支持拉取题库**（题目列表在 Cloudflare 挑战之后）；难度推导三来源：`xcpcrating` 评分目录 + 该数据集的题型键（1100 道）+ **QOJ 比赛页**（题号字母映射，走 HTTP/1.1 + 已配置凭据），比赛名属性匹配榜单；仍未匹配到的题保持「未知」且**不进入训练计划候选池** |
-| PTA（拼题A） | ✅ | 站点 Web API（无公开文档，2026-11 实测）：`/api/problem-sets/always-available` → 逐集 `/exam-problem-list` 取题；`/api/problem-sets/{ps}/users/{uid}/submissions?limit=&before=` 取提交 | `difficulty` 是 **0–5 六个序数的枚举**（站点前端包体：0=UNLIMITED 不限、1 入门、2 简单、3 中等、4 较难、5 困难）→ 1–5 按启发式锚点换算为 **800/1200/1600/2100/2600**，标度 `pta-level-5`；**0 = 教师未标注 → 未知**（不下发难度，与洛谷 0「暂无评定」同口径）。实测 23 套公开题集 1906 道题**全部为 0**，非 0 档位只在教师自建题集里出现；无权威对照表，5 档压缩 CF 的 28 个离散 rating → 精度 ±200–300，只作粗分档信号。回填仍登记为「无来源」不重扫（公开题集结构性拿不到 1–5） | **公开题集与公开用户的提交匿名可读**，不配 Cookie 也能同步 23 套公开题集（PAT 甲/乙/顶级练习集、天梯赛练习集、浙大版教材题集、ZOJ 等约 4700 题）；填 `PTASession` 才额外覆盖「我加入的题集」（课程作业、内部赛）。**handle 必须是数字 userId**（个人主页地址栏 `/user/` 后那串数字，昵称站点直接 400）——桌面版「在应用内登录」会在登录后**自动识别 userId 并绑定账号**，网页版账号卡片有「识别账号」按钮，都不必手抄；提交列表**只能按题集查**、分页是 `before` 游标（`page` 参数被忽略）；提交行不带题目标题，对确有新行的题集才补拉一次题目表；题号 = `{题集id}-{题集内题目id}`（与题库同键）；另接赛事日历 `/api/competitions/public`（XCPC 网络赛/省赛） |
+| 平台         | 自动同步        | 方式                                                                                                                                                                                         | 难度标度（映射为 CF rating，800–3500）                                                                                                                                                                                                                                                                                                                                                                                                                                            | 说明                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Codeforces   | ✅              | 官方公开 API `user.status`                                                                                                                                                                   | `rating` 800–3500（参考标尺，原值直接用；Gym/Unrated 无值）                                                                                                                                                                                                                                                                                                                                                                                                                       | 无需登录；按新到旧分页，整页提交号已知即提前终止（增量）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| AtCoder      | ✅              | 社区 API `kenkoooo.com` v3                                                                                                                                                                   | kenkoooo IRT `difficulty`（−10000…4383，社区模型非官方）→ 按实测锚点分段线性映射                                                                                                                                                                                                                                                                                                                                                                                                  | 支持增量（from_second）；题目资源 24h 磁盘缓存；官方要求页间 ≥1s；拉取题库页签内有「用洛谷镜像补标签」开关（默认关，覆盖有限，命中计数随结果回传）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 洛谷         | ✅（需 Cookie） | `record/list` 非官方 API                                                                                                                                                                     | `difficulty` **0–8 共 9 档**（0 = 暂无评定 → 未知）→ 800/1000/1500/1800/2200/2400/2600/3400                                                                                                                                                                                                                                                                                                                                                                                       | 设置页填写 `_uid` / `__client_id` 两项 Cookie 后自动同步；标签经 `x-lentille-request` 头 + `/_lfe/tags` 字典获取                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 牛客         | ✅              | 公开 HTML `acm/contest/profile/{uid}/practice-coding`                                                                                                                                        | 「难度分」**200–4000 的整数**（与 CF 同量纲，原值钳到 800–3500 直接用；**不保证是 100 的倍数**——老题实测 1049/623/726/972；约 20% 题目为空 → 未知）                                                                                                                                                                                                                                                                                                                               | 无需登录/Cookie（牛客已下线 JSON API）；解析提交表格，支持增量与分页；题库页可解析算法标签                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 代码源       | ✅（需 Cookie） | Hydro JSON API `/record?uidOrName=`（`Accept: application/json`）                                                                                                                            | 站内 1–10 档（管理员设定，否则按 Hydro `round(10 − 13·s·acRate)` 算法复算）→ 800/900/1000/1200/1400/1600/1800/2000/2200/2400                                                                                                                                                                                                                                                                                                                                                      | 设置页填写 `sid` 一项会话 Cookie 后自动同步（每页 100 条，增量提前终止）；走 Hydro 原生 JSON 内容协商直接取 rdocs 数组，不依赖 HTML 模板解析，Hydro 升级改前端模板不会破坏适配器；状态按 Hydro STATUS 数字枚举映射统一 Verdict；仅含非比赛提交；题库页 `/p/{id}` 公开                                                                                                                                                                                                                                                                                                                                                                                        |
+| LeetCode     | ✅（需 Cookie） | leetcode.cn GraphQL `submissionList`                                                                                                                                                         | easy/medium/hard 三档 → 1000/1500/2100（面试导向，启发式）                                                                                                                                                                                                                                                                                                                                                                                                                        | 设置页填写 Cookie 后自动同步（每页 40 条，最多 250 页）；仅接入力扣中国（leetcode.cn），国际版接口结构不同暂未接入；题库匿名可访问，拉取带中文标签（`nameTranslated`）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 计蒜客       | ✅（需 Cookie） | `/api/contests?hasParticipated=true` + 逐赛 `/api/contest/submissions`；另含练习（题库）提交                                                                                                 | `difficultyType` = level1…level8 共 8 档（入门/普及−/普及/普及+/提高−/提高/提高+/省选/国赛）→ 与洛谷同表 800/1000/1500/1800/2200/2400/2600/3400                                                                                                                                                                                                                                                                                                                                   | 设置页整段粘贴登录 Cookie 后自动同步（站点给未登录访客也发游客 `s` 会话，需确认已登录再从 Network 请求头复制）；无统一记录页，按「参加过的比赛」逐场拉取提交（每场至多 2 个请求，30 场/次分批）；以比赛序号为补全游标；**练习（自由练题/题库）提交默认同步**（预筛 `/api/problems` 的 `status=passed` / `status=attempted` 两轮过滤 + 逐题 `/api/problem/submissions`），可在设置页关闭，「仅同步最近 N 天」窗口模式不跑练习段                                                                                                                                                                                                                               |
+| QOJ          | ✅（需 Cookie） | UOJ 系接口（Cloudflare 挑战后，需登录会话 `__Host-UOJSESSID`（旧名 UOJSESSID，发送前自动改名）/ cf_clearance 两项 Cookie + 浏览器 UA；设置页按 Cookie 名分框填写，后端自动合并成 Cookie 头） | **平台自身无难度字段**（UOJ 数据模型）；难度由「一键回填」用 **ICPC/CCPC 公开榜单**推导金/银/铜/铁档（`icpc-tier`，见下）→ 近似 CF 1000/1500/2000/2600                                                                                                                                                                                                                                                                                                                            | 提交可同步；**不支持拉取题库**（题目列表在 Cloudflare 挑战之后）；难度推导三来源：`xcpcrating` 评分目录 + 该数据集的题型键（1100 道）+ **QOJ 比赛页**（题号字母映射，走 HTTP/1.1 + 已配置凭据），比赛名属性匹配榜单；仍未匹配到的题保持「未知」且**不进入训练计划候选池**                                                                                                                                                                                                                                                                                                                                                                                    |
+| PTA（拼题A） | ✅              | 站点 Web API（无公开文档，2026-11 实测）：`/api/problem-sets/always-available` → 逐集 `/exam-problem-list` 取题；`/api/problem-sets/{ps}/users/{uid}/submissions?limit=&before=` 取提交      | `difficulty` 是 **0–5 六个序数的枚举**（站点前端包体：0=UNLIMITED 不限、1 入门、2 简单、3 中等、4 较难、5 困难）→ 1–5 按启发式锚点换算为 **800/1200/1600/2100/2600**，标度 `pta-level-5`；**0 = 教师未标注 → 未知**（不下发难度，与洛谷 0「暂无评定」同口径）。实测 23 套公开题集 1906 道题**全部为 0**，非 0 档位只在教师自建题集里出现；无权威对照表，5 档压缩 CF 的 28 个离散 rating → 精度 ±200–300，只作粗分档信号。回填仍登记为「无来源」不重扫（公开题集结构性拿不到 1–5） | **公开题集与公开用户的提交匿名可读**，不配 Cookie 也能同步 23 套公开题集（PAT 甲/乙/顶级练习集、天梯赛练习集、浙大版教材题集、ZOJ 等约 4700 题）；填 `PTASession` 才额外覆盖「我加入的题集」（课程作业、内部赛）。**handle 必须是数字 userId**（个人主页地址栏 `/user/` 后那串数字，昵称站点直接 400）——桌面版「在应用内登录」会在登录后**自动识别 userId 并绑定账号**，网页版账号卡片有「识别账号」按钮，都不必手抄；提交列表**只能按题集查**、分页是 `before` 游标（`page` 参数被忽略）；提交行不带题目标题，对确有新行的题集才补拉一次题目表；题号 = `{题集id}-{题集内题目id}`（与题库同键）；另接赛事日历 `/api/competitions/public`（XCPC 网络赛/省赛） |
 
 > **难度统一标尺**：上表各平台的原生难度都映射到 Codeforces rating（800–3500），映射表**只有一份**，在 `shared/src/difficulty.ts`；原生值一并落库（`problems.native_difficulty` + `problems.difficulty_scale`），平台改档只需改这一个文件。映射为**近似值（±100–200）**，用于训练推荐与弱项分档，不作为精确评级。QOJ 的 `icpc-tier` 尤其粗（只有 4 档，±300–400）：档位由公开榜单的过题队伍占比判定（≤10% 金 / ≤30% 银 / ≤60% 铜 / 其余铁），原生档位与原始占比（如 `bronze:1019/2535`）一并落库，口径变化时可重算而无需重新抓取。
 
@@ -407,29 +407,30 @@ MCP 是通用协议，本软件不针对任何一家客户端做适配：端点�
 - **地址**：`http://127.0.0.1:3001/mcp`（与服务同进程、同端口）
 - **端口是否漂移，看运行形态**（这一点最容易配错）
 
-  | 形态 | 端口行为 | 端点 |
-  |---|---|---|
-  | 桌面版 / 单文件 exe（真 SEA） | 3001 被占则自动往后试，共 20 个（3001–3020）；实际端口写进数据目录的 `runtime.json`（`{"port": 3002, "pid": …, "startedAt": …, "dataDir": …}`），进程退出时删除 | 按 `runtime.json` 或启动横幅里的端口 |
-  | Docker（`node dist/sea.cjs`） | **不漂移**：端口冲突直接报错退出，由部署者决定改 `PORT` 还是释放端口（换端口会让 `-p 3080:3001` 指向没人监听的地方，比启动失败更难排查） | 按映射端口：`-p 127.0.0.1:3080:3001` → `http://127.0.0.1:3080/mcp` |
-  | 源码开发（`npm run dev`，`tsx src/index.ts`） | **不漂移**，端口冲突直接失败；也不写 `runtime.json` | `http://127.0.0.1:3001/mcp`（或 `PORT` 环境变量的值） |
+  | 形态                                          | 端口行为                                                                                                                                                        | 端点                                                               |
+  | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+  | 桌面版 / 单文件 exe（真 SEA）                 | 3001 被占则自动往后试，共 20 个（3001–3020）；实际端口写进数据目录的 `runtime.json`（`{"port": 3002, "pid": …, "startedAt": …, "dataDir": …}`），进程退出时删除 | 按 `runtime.json` 或启动横幅里的端口                               |
+  | Docker（`node dist/sea.cjs`）                 | **不漂移**：端口冲突直接报错退出，由部署者决定改 `PORT` 还是释放端口（换端口会让 `-p 3080:3001` 指向没人监听的地方，比启动失败更难排查）                        | 按映射端口：`-p 127.0.0.1:3080:3001` → `http://127.0.0.1:3080/mcp` |
+  | 源码开发（`npm run dev`，`tsx src/index.ts`） | **不漂移**，端口冲突直接失败；也不写 `runtime.json`                                                                                                             | `http://127.0.0.1:3001/mcp`（或 `PORT` 环境变量的值）              |
 
   所以「`runtime.json` 里是 3002」只可能出现在桌面版/exe 上；Docker 和开发模式都是固定单端口，配置写死即可
+
 - **前提**：工作台正在运行（MCP 端点与 REST API 同一个进程，服务停了端点也就没了）
 
 ### 传输与协议行为
 
 无状态 Streamable HTTP——每个 POST 独立处理，服务端不保存会话；客户端断线重连、多个客户端并发、服务重启都不需要保活或清理逻辑。
 
-| 项 | 行为 |
-|---|---|
-| 方法 | 只接受 `POST /mcp`。`GET` → `405`（按规范不提供 SSE 流），`DELETE` → `405`（无会话可终止） |
-| 请求头 | 必须带 `Content-Type: application/json`，且 `Accept` **同时**包含 `application/json` 与 `text/event-stream`；缺任一项回 `406` |
-| 回包 | 普通 JSON（`application/json`），不是 SSE 流——脚本里直接 `JSON.parse` 即可 |
-| 会话 | 不返回 `Mcp-Session-Id`。`initialize` → `notifications/initialized`（202）照常可用，但因为无状态，**跳过握手直接发 `tools/call` 也能成功** |
+| 项       | 行为                                                                                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 方法     | 只接受 `POST /mcp`。`GET` → `405`（按规范不提供 SSE 流），`DELETE` → `405`（无会话可终止）                                                           |
+| 请求头   | 必须带 `Content-Type: application/json`，且 `Accept` **同时**包含 `application/json` 与 `text/event-stream`；缺任一项回 `406`                        |
+| 回包     | 普通 JSON（`application/json`），不是 SSE 流——脚本里直接 `JSON.parse` 即可                                                                           |
+| 会话     | 不返回 `Mcp-Session-Id`。`initialize` → `notifications/initialized`（202）照常可用，但因为无状态，**跳过握手直接发 `tools/call` 也能成功**           |
 | 协议版本 | 服务端**回显**客户端请求的版本；客户端给一个不认识的版本（如 `9999-99-99`）时回服务端自身版本。`2024-11-05` / `2025-03-26` / `2025-06-18` 均实测可用 |
-| 能力声明 | 只声明 `tools`。`resources/list` 与 `prompts/list` 回 `-32601 Method not found`——本服务器没有资源和提示词，客户端不必去探测 |
-| 握手校验 | `initialize` 的 `clientInfo` 是必填项，缺了会回 `-32603` 并在 message 里指出缺失路径（错误文案是 zod 原样透出的英文 JSON） |
-| 其它方法 | JSON-RPC 版本写成 `1.0` → `400` + `-32700 Parse error`；请求体是数组（旧版批量语义）→ 正常按单条处理并回单个对象 |
+| 能力声明 | 只声明 `tools`。`resources/list` 与 `prompts/list` 回 `-32601 Method not found`——本服务器没有资源和提示词，客户端不必去探测                          |
+| 握手校验 | `initialize` 的 `clientInfo` 是必填项，缺了会回 `-32603` 并在 message 里指出缺失路径（错误文案是 zod 原样透出的英文 JSON）                           |
+| 其它方法 | JSON-RPC 版本写成 `1.0` → `400` + `-32700 Parse error`；请求体是数组（旧版批量语义）→ 正常按单条处理并回单个对象                                     |
 
 工具调用结果的形态：
 
@@ -510,31 +511,31 @@ curl -s -X POST http://127.0.0.1:3001/mcp \
 
 #### 系统与状态
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `get_app_status` | 版本号、数据目录、支持的平台清单。接入后第一个探活调用 | — |
-| `get_sync_status` | 各平台已绑定账号、凭据是否配置、上次同步成败与摘要、后台续拉状态 | — |
-| `sync_platform` | 触发刷题记录同步（拉最新提交入库） | `platform`（平台 id 或 `all`）、`handle`、`days`（1–365） |
-| `get_settings_overview` | 配置总览（密钥打码，不返回原文） | — |
+| 工具                    | 作用                                                             | 主要参数                                                  |
+| ----------------------- | ---------------------------------------------------------------- | --------------------------------------------------------- |
+| `get_app_status`        | 版本号、数据目录、支持的平台清单。接入后第一个探活调用           | —                                                         |
+| `get_sync_status`       | 各平台已绑定账号、凭据是否配置、上次同步成败与摘要、后台续拉状态 | —                                                         |
+| `sync_platform`         | 触发刷题记录同步（拉最新提交入库）                               | `platform`（平台 id 或 `all`）、`handle`、`days`（1–365） |
+| `get_settings_overview` | 配置总览（密钥打码，不返回原文）                                 | —                                                         |
 
 #### 统计与画像
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `get_stats_overview` | 总提交 / AC 量、去重解题数、平台与难度分布 | `from` `to` `platform` `account` |
-| `get_weakness_analysis` | 按知识点 / 标签的真实 AC 率与补强优先级 | `minAttempts`（默认 5）、`topN`（默认 10）+ 上列过滤 |
-| `get_mastery_map` | 知识点掌握度五档（未开始 → 熟练） | `minSolved` |
-| `get_practice_heatmap` | 逐日 AC 去重题数（与打卡同一本地日口径） | `days`（默认 365） |
-| `get_practice_summary` | 完整个人画像，一次拿全（体积较大） | — |
+| 工具                    | 作用                                       | 主要参数                                             |
+| ----------------------- | ------------------------------------------ | ---------------------------------------------------- |
+| `get_stats_overview`    | 总提交 / AC 量、去重解题数、平台与难度分布 | `from` `to` `platform` `account`                     |
+| `get_weakness_analysis` | 按知识点 / 标签的真实 AC 率与补强优先级    | `minAttempts`（默认 5）、`topN`（默认 10）+ 上列过滤 |
+| `get_mastery_map`       | 知识点掌握度五档（未开始 → 熟练）          | `minSolved`                                          |
+| `get_practice_heatmap`  | 逐日 AC 去重题数（与打卡同一本地日口径）   | `days`（默认 365）                                   |
+| `get_practice_summary`  | 完整个人画像，一次拿全（体积较大）         | —                                                    |
 
 #### 题目与提交
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `search_problems` | 搜题（离线内置题库 + 已入库题目），给 agent 找题的主入口 | `q` `platform` `difficulty` `diffMin` `diffMax` `tag` `status` `page` `pageSize` `sort` `order` |
-| `list_submission_history` | 写题历史：按题去重视图或逐条提交流 | `view` `result` `q` `from` `to` `contestKey` `phase` `account` `page` `pageSize` |
-| `get_submission_source` | 取某次提交的源码（首次访问 OJ 详情页抓取并缓存） | `submissionId` `refresh` |
-| `fetch_problem_bank` | 从平台拉公开题库入库（已有题去重更新） | `platform` `max` `luoguMinDifficulty` `full` |
+| 工具                      | 作用                                                     | 主要参数                                                                                        |
+| ------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `search_problems`         | 搜题（离线内置题库 + 已入库题目），给 agent 找题的主入口 | `q` `platform` `difficulty` `diffMin` `diffMax` `tag` `status` `page` `pageSize` `sort` `order` |
+| `list_submission_history` | 写题历史：按题去重视图或逐条提交流                       | `view` `result` `q` `from` `to` `contestKey` `phase` `account` `page` `pageSize`                |
+| `get_submission_source`   | 取某次提交的源码（首次访问 OJ 详情页抓取并缓存）         | `submissionId` `refresh`                                                                        |
+| `fetch_problem_bank`      | 从平台拉公开题库入库（已有题去重更新）                   | `platform` `max` `luoguMinDifficulty` `full`                                                    |
 
 其中两个参数专为复盘设计：`list_submission_history` 的 `contestKey`（如 `codeforces:1877`）按比赛筛选、`phase` 取 `during`（赛时，含虚拟赛）或 `after`（赛后补题），于是「同一道题的赛时 WA」与「赛后 AC」可以分别取出，再各调一次 `get_submission_source` 拿到两份源码做对比。
 
@@ -542,81 +543,81 @@ curl -s -X POST http://127.0.0.1:3001/mcp \
 
 笔记是独立于复习队列的：移出复习队列，笔记依然在。题目按「题目身份」定位，洛谷的 CF / AtCoder 镜像与原站视为同一道题。
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `get_problem_notes` | 读某道题的笔记；没写过时 `text` 是空串（不是错误） | `platform` `problemKey` |
+| 工具                 | 作用                                                              | 主要参数                       |
+| -------------------- | ----------------------------------------------------------------- | ------------------------------ |
+| `get_problem_notes`  | 读某道题的笔记；没写过时 `text` 是空串（不是错误）                | `platform` `problemKey`        |
 | `save_problem_notes` | 新建或覆盖题目笔记（Markdown，≤20000 字符；`text` 传空串 = 删除） | `platform` `problemKey` `text` |
-| `get_contest_notes` | 读整场比赛的笔记 | `contestKey` |
-| `save_contest_notes` | 新建或覆盖比赛笔记（空串 = 删除） | `contestKey` `text` |
+| `get_contest_notes`  | 读整场比赛的笔记                                                  | `contestKey`                   |
+| `save_contest_notes` | 新建或覆盖比赛笔记（空串 = 删除）                                 | `contestKey` `text`            |
 
 #### 今日训练与计划
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `get_today_training` | 三档推荐题（巩固 / 核心 / 挑战）、到期复习、当日计划与进度。**有写副作用**：推荐题写入冷却记录供次日轮换 | `consolidation` `core` `challenge` `rotate` |
-| `list_plans` | 计划列表（含任务数与打卡进度） | — |
-| `get_plan` | 计划详情：全部任务（日期 / 标题 / 类型 / 链接 / 打卡状态） | `id` |
-| `import_ai_plan` | 导入计划 JSON 文本（自动清洗代码围栏与解释文字；缺链接时按题库回退补链） | `raw` `startDate` `days` |
-| `export_plan_package` | 导出计划数据包：完整画像 + 提示词 | `days` `startDate` `dailyTasks` |
-| `shift_plan` | 未完成的练习 / 专题任务整体顺延（已完成、比赛、复习保持原日期） | `id` `days` `skipWeekends` `dailyLimit` |
-| `update_plan_task` | 改单条任务（日期 / 标题 / 类型 / 链接 / 备注，至少给一个字段） | `taskId` + 要改的字段 |
-| `delete_plan_task` | 删除单条任务（不可恢复） | `taskId` |
-| `delete_plan` | 删除整个计划（含全部任务，级联不可恢复） | `id` |
+| 工具                  | 作用                                                                                                     | 主要参数                                    |
+| --------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `get_today_training`  | 三档推荐题（巩固 / 核心 / 挑战）、到期复习、当日计划与进度。**有写副作用**：推荐题写入冷却记录供次日轮换 | `consolidation` `core` `challenge` `rotate` |
+| `list_plans`          | 计划列表（含任务数与打卡进度）                                                                           | —                                           |
+| `get_plan`            | 计划详情：全部任务（日期 / 标题 / 类型 / 链接 / 打卡状态）                                               | `id`                                        |
+| `import_ai_plan`      | 导入计划 JSON 文本（自动清洗代码围栏与解释文字；缺链接时按题库回退补链）                                 | `raw` `startDate` `days`                    |
+| `export_plan_package` | 导出计划数据包：完整画像 + 提示词                                                                        | `days` `startDate` `dailyTasks`             |
+| `shift_plan`          | 未完成的练习 / 专题任务整体顺延（已完成、比赛、复习保持原日期）                                          | `id` `days` `skipWeekends` `dailyLimit`     |
+| `update_plan_task`    | 改单条任务（日期 / 标题 / 类型 / 链接 / 备注，至少给一个字段）                                           | `taskId` + 要改的字段                       |
+| `delete_plan_task`    | 删除单条任务（不可恢复）                                                                                 | `taskId`                                    |
+| `delete_plan`         | 删除整个计划（含全部任务，级联不可恢复）                                                                 | `id`                                        |
 
 `export_plan_package` → 外部编排 → `import_ai_plan` 构成一个闭环：数据包里有完整画像与提示词，把编排结果原样喂回来即可入库，不需要外部 agent 猜表结构。
 
 #### 题单
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `list_problem_lists` | 题单列表（题数 / 分类数 / 完成数） | — |
-| `get_problem_list` | 题单详情：条目、分类、完成状态、AI 建议缓存 | `id` |
-| `import_problem_list` | 新建题单（粘贴原文，每行一题；识别不了的会明确列出） | `title` `raw` `sourceUrl` |
-| `add_problems_to_list` | 向已有题单追加题目（重复与无法识别的分别列出） | `id` `raw` |
-| `classify_problem_list` | 按本地规则分类（不调 AI，幂等可重跑） | `id` |
+| 工具                    | 作用                                                 | 主要参数                  |
+| ----------------------- | ---------------------------------------------------- | ------------------------- |
+| `list_problem_lists`    | 题单列表（题数 / 分类数 / 完成数）                   | —                         |
+| `get_problem_list`      | 题单详情：条目、分类、完成状态、AI 建议缓存          | `id`                      |
+| `import_problem_list`   | 新建题单（粘贴原文，每行一题；识别不了的会明确列出） | `title` `raw` `sourceUrl` |
+| `add_problems_to_list`  | 向已有题单追加题目（重复与无法识别的分别列出）       | `id` `raw`                |
+| `classify_problem_list` | 按本地规则分类（不调 AI，幂等可重跑）                | `id`                      |
 
 #### 打卡
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `get_checkin_calendar` | 某月每日任务量与打卡数 + 连续 / 最长 / 累计天数（两次回环合并成一个结果） | `month`（默认本月） |
-| `checkin_task` | 给某条当日计划任务打卡 | `taskId` |
-| `cancel_checkin` | 取消打卡（幂等） | `taskId` |
-| `auto_checkin_today` | 自动打卡今天已 AC 的计划练习任务。不传 `taskIds` = 只预览；传入预览结果 = 确认写库 | `taskIds` |
+| 工具                   | 作用                                                                               | 主要参数            |
+| ---------------------- | ---------------------------------------------------------------------------------- | ------------------- |
+| `get_checkin_calendar` | 某月每日任务量与打卡数 + 连续 / 最长 / 累计天数（两次回环合并成一个结果）          | `month`（默认本月） |
+| `checkin_task`         | 给某条当日计划任务打卡                                                             | `taskId`            |
+| `cancel_checkin`       | 取消打卡（幂等）                                                                   | `taskId`            |
+| `auto_checkin_today`   | 自动打卡今天已 AC 的计划练习任务。不传 `taskIds` = 只预览；传入预览结果 = 确认写库 | `taskIds`           |
 
 `auto_checkin_today` 刻意做成两段式（先预览再确认）：旧 AC、回顾和模拟赛不会被自动打卡，写库前 agent 也能把清单念给用户确认。
 
 #### 复习队列
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `list_review_queue` | 复习队列全量；`due=true` 只看到期，`date` 看某天到期 | `due` `date` |
-| `add_to_review_queue` | 加入复习队列（已在队列则幂等返回当前到期日） | `platform` `problemKey` |
-| `review_feedback` | 提交复习反馈并重排下次到期（阶梯：`hard` 退两档 / `ok` 进一档 / `easy` 进两档；FSRS：记为 Again/Good/Easy，按记忆稳定度反解间隔） | `id` `feedback` |
-| `remove_from_review_queue` | 移出复习队列（连带复习事件记录） | `id` |
-| `get_review_scheduler` | 读取复习排期算法（ladder / fsrs）与目标保留率、最长间隔（issue #76） | — |
-| `set_review_scheduler` | 切换排期算法 / 调保留率 / 调最长间隔（不改写已有到期日） | `scheduler` `retention` `maxInterval` |
+| 工具                       | 作用                                                                                                                              | 主要参数                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `list_review_queue`        | 复习队列全量；`due=true` 只看到期，`date` 看某天到期                                                                              | `due` `date`                          |
+| `add_to_review_queue`      | 加入复习队列（已在队列则幂等返回当前到期日）                                                                                      | `platform` `problemKey`               |
+| `review_feedback`          | 提交复习反馈并重排下次到期（阶梯：`hard` 退两档 / `ok` 进一档 / `easy` 进两档；FSRS：记为 Again/Good/Easy，按记忆稳定度反解间隔） | `id` `feedback`                       |
+| `remove_from_review_queue` | 移出复习队列（连带复习事件记录）                                                                                                  | `id`                                  |
+| `get_review_scheduler`     | 读取复习排期算法（ladder / fsrs）与目标保留率、最长间隔（issue #76）                                                              | —                                     |
+| `set_review_scheduler`     | 切换排期算法 / 调保留率 / 调最长间隔（不改写已有到期日）                                                                          | `scheduler` `retention` `maxInterval` |
 
 #### 比赛
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `list_contests` | 赛事日历（多平台聚合，单源失败自动降级） | `type`（`upcoming` 默认 / `running` / `finished`）`platform` `q` `limit` `offset` |
-| `list_participated_contests` | 我参加过的比赛（本地提交推导 + 平台参赛记录，含排名与 Rating 变化；首次查询触发后台增量刷新） | — |
+| 工具                         | 作用                                                                                          | 主要参数                                                                          |
+| ---------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `list_contests`              | 赛事日历（多平台聚合，单源失败自动降级）                                                      | `type`（`upcoming` 默认 / `running` / `finished`）`platform` `q` `limit` `offset` |
+| `list_participated_contests` | 我参加过的比赛（本地提交推导 + 平台参赛记录，含排名与 Rating 变化；首次查询触发后台增量刷新） | —                                                                                 |
 
 #### 模板课程
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `list_templates` | 模板课程库全量：内置与自建、学习状态、例题完成情况与进度 | — |
+| 工具             | 作用                                                     | 主要参数 |
+| ---------------- | -------------------------------------------------------- | -------- |
+| `list_templates` | 模板课程库全量：内置与自建、学习状态、例题完成情况与进度 | —        |
 
 #### 备份与导入导出
 
-| 工具 | 作用 | 主要参数 |
-|---|---|---|
-| `create_backup` | 手动创建数据库恢复点（`VACUUM INTO` 一致快照） | — |
-| `export_summary_markdown` | 导出完整练习数据汇总 Markdown | — |
-| `import_submissions` | 手动导入提交行（无需平台凭据）；≥20 行自动先建备份 | `platform` `rows` |
+| 工具                      | 作用                                               | 主要参数          |
+| ------------------------- | -------------------------------------------------- | ----------------- |
+| `create_backup`           | 手动创建数据库恢复点（`VACUUM INTO` 一致快照）     | —                 |
+| `export_summary_markdown` | 导出完整练习数据汇总 Markdown                      | —                 |
+| `import_submissions`      | 手动导入提交行（无需平台凭据）；≥20 行自动先建备份 | `platform` `rows` |
 
 ### 接入建议
 
@@ -650,18 +651,18 @@ curl -s -X POST http://127.0.0.1:3001/mcp \
 
 ### 排障
 
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| `406 Not Acceptable: Client must accept both application/json and text/event-stream` | `Accept` 头只写了一种类型 | 补成 `application/json, text/event-stream`（自己写脚本时最容易漏） |
-| `GET` 或 `DELETE` 回 `405` | 无状态端点只收 POST | 改 POST；本端点不提供 SSE 流，也没有会话可终止 |
-| `503` + `Retry-After: 2` | 同时在飞的工具调用超过 2 个 | 串行调用，或等重试 |
-| 连接被拒 / `ECONNREFUSED` | 工作台没在运行，或端口漂移了 | 确认服务在跑；按 `runtime.json` 里的真实端口改配置 |
-| `工具执行失败：未知工具 …` | 客户端缓存了旧的工具清单 | 重新拉一次 `tools/list`（通常重连或重启该客户端会话即可） |
-| `-32601 Method not found`（如 `resources/list`、`prompts/list`） | 本服务器只实现 tools，没有 resources / prompts | 不要探测这两类能力，只用 `tools/list` 与 `tools/call` |
-| `-32603` + 一段 zod 英文 JSON | `initialize` 缺 `clientInfo`（或其他必填握手字段） | 按提示补上 `clientInfo: { name, version }`；这是客户端实现问题，不是服务端拒绝 |
-| `工具执行失败：上游接口返回 HTTP 404` | 参数指向的对象不存在（如题不在题库、计划已删） | 先用 `search_problems` / `list_plans` 确认 id |
-| `工具执行失败：上游接口返回 HTTP 429` | 取提交源码（`get_submission_source`）按平台有最小请求间隔，连着调同一平台就打满了 | 逐个取，按响应里的 `Retry-After` 等几秒重试（间隔 0.8–2 秒，CF / QOJ 为 2 秒） |
-| 工具调用很慢甚至超时 | 同步 / 拉题库受平台限速，或大库上的统计查询 | 用 `days` / `page` / `pageSize` 缩小范围；长任务给足超时 |
+| 现象                                                                                 | 原因                                                                              | 处理                                                                           |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `406 Not Acceptable: Client must accept both application/json and text/event-stream` | `Accept` 头只写了一种类型                                                         | 补成 `application/json, text/event-stream`（自己写脚本时最容易漏）             |
+| `GET` 或 `DELETE` 回 `405`                                                           | 无状态端点只收 POST                                                               | 改 POST；本端点不提供 SSE 流，也没有会话可终止                                 |
+| `503` + `Retry-After: 2`                                                             | 同时在飞的工具调用超过 2 个                                                       | 串行调用，或等重试                                                             |
+| 连接被拒 / `ECONNREFUSED`                                                            | 工作台没在运行，或端口漂移了                                                      | 确认服务在跑；按 `runtime.json` 里的真实端口改配置                             |
+| `工具执行失败：未知工具 …`                                                           | 客户端缓存了旧的工具清单                                                          | 重新拉一次 `tools/list`（通常重连或重启该客户端会话即可）                      |
+| `-32601 Method not found`（如 `resources/list`、`prompts/list`）                     | 本服务器只实现 tools，没有 resources / prompts                                    | 不要探测这两类能力，只用 `tools/list` 与 `tools/call`                          |
+| `-32603` + 一段 zod 英文 JSON                                                        | `initialize` 缺 `clientInfo`（或其他必填握手字段）                                | 按提示补上 `clientInfo: { name, version }`；这是客户端实现问题，不是服务端拒绝 |
+| `工具执行失败：上游接口返回 HTTP 404`                                                | 参数指向的对象不存在（如题不在题库、计划已删）                                    | 先用 `search_problems` / `list_plans` 确认 id                                  |
+| `工具执行失败：上游接口返回 HTTP 429`                                                | 取提交源码（`get_submission_source`）按平台有最小请求间隔，连着调同一平台就打满了 | 逐个取，按响应里的 `Retry-After` 等几秒重试（间隔 0.8–2 秒，CF / QOJ 为 2 秒） |
+| 工具调用很慢甚至超时                                                                 | 同步 / 拉题库受平台限速，或大库上的统计查询                                       | 用 `days` / `page` / `pageSize` 缩小范围；长任务给足超时                       |
 
 ## 测试
 

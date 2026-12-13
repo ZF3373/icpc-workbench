@@ -9,6 +9,8 @@ import { throttledFetch } from '../net/hostThrottle.ts';
 import { calendarIndex, contestUrl } from './participated.ts';
 import { fetchLuoguPage } from './problemStatements.ts';
 import { storeContestProblemSet } from './problemSetCache.ts';
+import { decryptSettingValue } from '../secretStore.ts';
+import { loadConfig } from '../config.ts';
 
 /**
  * 「参加过的比赛」权威数据源：从平台侧拉取用户的参赛记录，落库持久化 +
@@ -139,7 +141,8 @@ function windowFromCalendar(
   const entry = cal.get(`${platform}:${contestId}`);
   if (!entry?.startTimeIso) return null;
   const start = Date.parse(entry.startTimeIso);
-  if (!Number.isFinite(start) || !Number.isFinite(entry.durationMinutes) || entry.durationMinutes <= 0) return null;
+  if (!Number.isFinite(start) || !Number.isFinite(entry.durationMinutes) || entry.durationMinutes <= 0)
+    return null;
   return { startTimeMs: start, endTimeMs: start + entry.durationMinutes * 60_000 };
 }
 
@@ -219,9 +222,10 @@ export async function fetchAtcoderParticipation(
   const out: AuthoritativeContest[] = [];
   for (const r of body) {
     // ContestScreenName 形如 abc459.contest.atcoder.jp（部分旧场次无后缀），剥成纯 slug
-    const slug = typeof r.ContestScreenName === 'string'
-      ? r.ContestScreenName.replace(/\.contest\.atcoder\.jp$/, '')
-      : null;
+    const slug =
+      typeof r.ContestScreenName === 'string'
+        ? r.ContestScreenName.replace(/\.contest\.atcoder\.jp$/, '')
+        : null;
     if (!slug) continue;
     const endMs = atcoderEndMs(r);
     // 日历命中即取官方赛名：history 的 ContestName 偶有脏值（实测 ARC219 为
@@ -241,8 +245,7 @@ export async function fetchAtcoderParticipation(
       endTimeMs: win?.endTimeMs ?? (Number.isFinite(endMs) ? endMs : null),
       rank: typeof r.Place === 'number' ? r.Place : null,
       rating: isRated ? newRating : null,
-      ratingChange:
-        isRated && newRating !== null && oldRating !== null ? newRating - oldRating : null,
+      ratingChange: isRated && newRating !== null && oldRating !== null ? newRating - oldRating : null,
       problemCount: null,
       acceptedCount: null,
     });
@@ -345,8 +348,7 @@ export async function fetchNowcoderJoinedContests(
         endTimeMs: endMs,
         rank: typeof c.rank === 'number' ? c.rank : null,
         rating: ratingFinal && typeof c.rating === 'number' ? c.rating : null,
-        ratingChange:
-          ratingFinal && typeof c.changeValue === 'number' ? c.changeValue : null,
+        ratingChange: ratingFinal && typeof c.changeValue === 'number' ? c.changeValue : null,
         problemCount: typeof c.problemCount === 'number' ? c.problemCount : null,
         acceptedCount: typeof c.acceptedCount === 'number' ? c.acceptedCount : null,
       });
@@ -388,37 +390,52 @@ async function fetchAtcoderProblemSet(
     const titleById = new Map<string, string>();
     const indexById = new Map<string, string>();
     const order: string[] = [];
-    const links = /<a\b[^>]*href="\/contests\/([^"/]+)\/tasks\/([a-z0-9_]+)(?:\?[^"]*)?"[^>]*>([\s\S]*?)<\/a>/gi;
-    const text = (value: string) => value.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const links =
+      /<a\b[^>]*href="\/contests\/([^"/]+)\/tasks\/([a-z0-9_]+)(?:\?[^"]*)?"[^>]*>([\s\S]*?)<\/a>/gi;
+    const text = (value: string) =>
+      value
+        .replace(/<[^>]+>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
     const add = (id: string, index: string, title?: string) => {
-      if (!indexById.has(id)) { indexById.set(id, index); order.push(id); }
+      if (!indexById.has(id)) {
+        indexById.set(id, index);
+        order.push(id);
+      }
       if (title) titleById.set(id, title);
     };
     // 共用题以当前 tasks 页的行与题号为准，如 ABC042 的 C/D 是 arc058_a/b。
     for (const row of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
-      const cells = [...row[1]!.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(m => m[1]!);
-      const first = cells[0] ? [...cells[0].matchAll(links)].find(m => m[1] === slug) : undefined;
+      const cells = [...row[1]!.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => m[1]!);
+      const first = cells[0] ? [...cells[0].matchAll(links)].find((m) => m[1] === slug) : undefined;
       if (!first) continue;
       const index = text(first[3]!);
       if (!/^[a-z0-9]{1,4}$/i.test(index)) continue;
-      const title = cells[1] ? [...cells[1].matchAll(links)].find(m => m[1] === slug && m[2] === first[2]) : undefined;
+      const title = cells[1]
+        ? [...cells[1].matchAll(links)].find((m) => m[1] === slug && m[2] === first[2])
+        : undefined;
       add(first[2]!, index, title ? text(title[3]!) : undefined);
     }
     // 兼容简化页面；仅在没有任务表格行时按本场题目后缀回退。
-    if (order.length === 0) for (const m of html.matchAll(links)) {
-      const id = m[2]!;
-      if (m[1] !== slug || !id.startsWith(`${slug}_`)) continue;
-      const suffix = id.slice(slug.length + 1);
-      if (!/^[a-z0-9]+$/.test(suffix)) continue;
-      const title = text(m[3]!);
-      const prev = titleById.get(id);
-      add(id, suffix.toUpperCase(), !prev || title.length > prev.length ? title : prev);
-    }
+    if (order.length === 0)
+      for (const m of html.matchAll(links)) {
+        const id = m[2]!;
+        if (m[1] !== slug || !id.startsWith(`${slug}_`)) continue;
+        const suffix = id.slice(slug.length + 1);
+        if (!/^[a-z0-9]+$/.test(suffix)) continue;
+        const title = text(m[3]!);
+        const prev = titleById.get(id);
+        add(id, suffix.toUpperCase(), !prev || title.length > prev.length ? title : prev);
+      }
     const refs = order.map((id) => ({
       id,
       contestId: slug,
       index: indexById.get(id),
-      title: titleById.get(id)?.replace(/^[A-Za-z0-9]{1,2}\s*[-–]\s*/, '').trim() || undefined,
+      title:
+        titleById
+          .get(id)
+          ?.replace(/^[A-Za-z0-9]{1,2}\s*[-–]\s*/, '')
+          .trim() || undefined,
     }));
     return refs.length > 0 ? refs : null;
   } catch {
@@ -543,9 +560,7 @@ export async function fetchLuoguContestProblems(
 }
 
 /** 计蒜客：复用适配器的「已参加比赛」列表（补赛名/开始时间；Cookie 失效时计入 failures） */
-export async function fetchJisuankeParticipation(
-  cookie: string,
-): Promise<AuthoritativeContest[]> {
+export async function fetchJisuankeParticipation(cookie: string): Promise<AuthoritativeContest[]> {
   if (!cookie) throw new Error('未配置计蒜客 Cookie');
   const rows = await fetchParticipatedContests(throttledFetch, cookie);
   return rows.map((c) => {
@@ -613,7 +628,9 @@ function readStoredContests(db: Db, platform: PlatformId, account?: string): Aut
               problem_count, accepted_count, problem_ids, problem_set_state, account, official_window
        FROM participated_contests WHERE user_id = ? AND platform = ?${account !== undefined ? ' AND account = ?' : ''}`,
     )
-    .all(...(account !== undefined ? [DEFAULT_USER_ID, platform, account] : [DEFAULT_USER_ID, platform])) as Array<{
+    .all(
+      ...(account !== undefined ? [DEFAULT_USER_ID, platform, account] : [DEFAULT_USER_ID, platform]),
+    ) as Array<{
     contest_id: string;
     name: string | null;
     url: string | null;
@@ -646,7 +663,8 @@ function readStoredContests(db: Db, platform: PlatformId, account?: string): Aut
         name: r.name ?? `${platform} 比赛 ${r.contest_id}`,
         url: r.url ?? contestUrl(platform, r.contest_id),
         // 旧 CF/AtCoder 开始时间可能由结算时间倒推；保留原始存储，只在读时拒绝用作赛程。
-        startTimeMs: (platform === 'codeforces' || platform === 'atcoder') && !r.official_window ? null : r.start_ms,
+        startTimeMs:
+          (platform === 'codeforces' || platform === 'atcoder') && !r.official_window ? null : r.start_ms,
         endTimeMs: platform === 'codeforces' && !r.official_window ? null : r.end_ms,
         rank: r.contest_rank,
         rating: r.rating,
@@ -656,7 +674,10 @@ function readStoredContests(db: Db, platform: PlatformId, account?: string): Aut
         problems,
         // 有题目集即 ok；状态为 empty 即 empty；其余 unknown
         // 注意：problems 已被归属校验过 —— 串台数据在这里变成 null，状态随之退回 unknown
-        problemSetState: (state === 'unknown' && problems !== null ? 'ok' : state) as 'ok' | 'empty' | 'unknown',
+        problemSetState: (state === 'unknown' && problems !== null ? 'ok' : state) as
+          | 'ok'
+          | 'empty'
+          | 'unknown',
       };
     })
     .sort((a, b) => (b.startTimeMs ?? 0) - (a.startTimeMs ?? 0));
@@ -723,7 +744,13 @@ function upsertContests(
       item.acceptedCount,
       item.problems ? JSON.stringify(item.problems) : null,
       now,
-      Number(Number.isFinite(item.startTimeMs) && Number.isFinite(item.endTimeMs) && item.startTimeMs !== null && item.endTimeMs !== null && item.endTimeMs > item.startTimeMs),
+      Number(
+        Number.isFinite(item.startTimeMs) &&
+          Number.isFinite(item.endTimeMs) &&
+          item.startTimeMs !== null &&
+          item.endTimeMs !== null &&
+          item.endTimeMs > item.startTimeMs,
+      ),
     );
     if (item.startTimeMs !== null && (oldestMs === null || item.startTimeMs < oldestMs)) {
       oldestMs = item.startTimeMs;
@@ -803,7 +830,16 @@ function readSetting(db: Db, key: string): string {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
     | { value: string }
     | undefined;
-  return row?.value ?? '';
+  if (!row?.value) return '';
+  // cookie.* 影子值已加密：解密后返回；解不开按未配置处理
+  if (row.value.startsWith('enc:v1.')) {
+    try {
+      return decryptSettingValue(row.value, { dataDir: loadConfig().dataDir } as never) ?? '';
+    } catch {
+      return '';
+    }
+  }
+  return row.value;
 }
 
 // ---------- 聚合入口 ----------
@@ -991,7 +1027,11 @@ export async function loadParticipationSources(
   for (const handle of luoguAccounts) {
     const cookie = effectiveCredentials(db, 'luogu', handle).cookie;
     if (!cookie) continue;
-    tasks.push({ platform: 'luogu', account: handle, fetcher: (o) => fetchLuoguJoinedContests(cookie, o, fetchFn) });
+    tasks.push({
+      platform: 'luogu',
+      account: handle,
+      fetcher: (o) => fetchLuoguJoinedContests(cookie, o, fetchFn),
+    });
   }
   if (luoguCookie && !luoguAccounts.some((h) => effectiveCredentials(db, 'luogu', h).cookie)) {
     tasks.push({
@@ -1201,7 +1241,10 @@ export async function fetchContestProblemSet(
 ): Promise<ProblemSetResult> {
   const cacheKey = `${platform}:${contestId}`;
   let problemSetBackoff = problemSetBackoffs.get(db);
-  if (!problemSetBackoff) { problemSetBackoff = new Map(); problemSetBackoffs.set(db, problemSetBackoff); }
+  if (!problemSetBackoff) {
+    problemSetBackoff = new Map();
+    problemSetBackoffs.set(db, problemSetBackoff);
+  }
   if (Date.now() - (problemSetBackoff.get(cacheKey) ?? 0) < PROBLEM_SET_BACKOFF_MS) {
     return { status: 'unavailable' };
   }
@@ -1281,13 +1324,7 @@ export async function fetchContestProblemSet(
     db.prepare(
       `UPDATE participated_contests SET problem_ids = ?, problem_set_state = ?
        WHERE user_id = ? AND platform = ? AND contest_id = ?`,
-    ).run(
-      refs.length > 0 ? JSON.stringify(refs) : null,
-      state,
-      DEFAULT_USER_ID,
-      platform,
-      contestId,
-    );
+    ).run(refs.length > 0 ? JSON.stringify(refs) : null, state, DEFAULT_USER_ID, platform, contestId);
     return refs.length > 0 ? { status: 'ok', refs } : { status: 'empty' };
   }
   return { status: 'unavailable' };

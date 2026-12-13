@@ -1,8 +1,4 @@
-import type {
-  PlatformId,
-  SyncResult,
-  Verdict,
-} from '../../../shared/src/index.ts';
+import type { PlatformId, SyncResult, Verdict } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import { isPlatformEnabled } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
@@ -14,9 +10,12 @@ import { effectiveCredentials } from './accountCreds.ts';
 import { ManualImportRequiredError, SyncError, type FetchOptions, type SyncErrorCode } from './types.ts';
 import { cancelAutoContinue, scheduleAutoContinue } from './syncScheduler.ts';
 import { beginSync, endSync, jobSiteRequests, setSyncPhase } from './syncProgress.ts';
+import type { AppConfig } from '../config.ts';
 
 export interface SyncOptions {
   userId?: number;
+  /** 应用配置（解密账号 Cookie 用；缺省时账号级 Cookie 无法解密，按未配置处理） */
+  appConfig?: AppConfig;
   /** 仅同步最近 N 天（补充拉取窗口）：不改 platform_accounts 状态，插入仍按唯一键去重 */
   days?: number;
   /** 同步触发来源（写入 sync_runs.triggered_by，供同步中心展示）；auto = 后台分批续拉 */
@@ -53,7 +52,8 @@ export function classifySyncError(e: unknown): SyncErrorCode {
   if (/HTTP 429|HTTP 503|限流|Too Many Requests/i.test(msg)) return 'rate_limited';
   if (/HTTP 40[13]|Cookie|登录|auth/i.test(msg)) return 'auth_expired';
   if (/结构|解析失败|页面异常|parse/i.test(msg)) return 'schema_changed';
-  if (/fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|abort|网络/i.test(msg)) return 'network';
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|abort|网络/i.test(msg))
+    return 'network';
   return 'unknown';
 }
 
@@ -119,9 +119,9 @@ function loadKnownSubmissions(
 
 /** 读取单次同步上限设置（sync.maxSubmissions），越界回退默认值 */
 export function readMaxSubmissions(db: Db): number {
-  const row = db
-    .prepare('SELECT value FROM settings WHERE key = ?')
-    .get('sync.maxSubmissions') as { value: string } | undefined;
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('sync.maxSubmissions') as
+    | { value: string }
+    | undefined;
   const n = Number(row?.value);
   if (!Number.isInteger(n) || n < MIN_SYNC_MAX_SUBMISSIONS || n > MAX_SYNC_MAX_SUBMISSIONS) {
     return DEFAULT_SYNC_MAX_SUBMISSIONS;
@@ -331,7 +331,14 @@ async function runSyncPlatform(
     result.errors.push(`未注册适配器: ${platform}`);
     return result;
   }
-  if (!isPlatformEnabled((key) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value, platform)) {
+  if (
+    !isPlatformEnabled(
+      (key) =>
+        (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)
+          ?.value,
+      platform,
+    )
+  ) {
     result.errors.push(`平台 ${platform} 已禁用（可在设置中开启）`);
     return result;
   }
@@ -346,23 +353,26 @@ async function runSyncPlatform(
   const daysWindow = opts.days && opts.days > 0 ? opts.days : 0;
 
   const account = db
-    .prepare('SELECT handle, last_sync_at, sync_truncated, backfill_page FROM platform_accounts WHERE user_id = ? AND platform = ? AND handle = ?')
-    .get(userId, platform, handle) as { handle: string; last_sync_at: string | null; sync_truncated: number; backfill_page: number | null } | undefined;
+    .prepare(
+      'SELECT handle, last_sync_at, sync_truncated, backfill_page FROM platform_accounts WHERE user_id = ? AND platform = ? AND handle = ?',
+    )
+    .get(userId, platform, handle) as
+    | { handle: string; last_sync_at: string | null; sync_truncated: number; backfill_page: number | null }
+    | undefined;
   // 全量判定：该账号从未成功同步过（last_sync_at 为空，如新绑定/删除后重绑）。
   // 多账号（v0.8）后同步按账号隔离：新增/删除账号**不再清空任何提交**——各账号数据以
   // submissions.account 隔离共存，重复数据由 (user_id, platform, account, external_id) 唯一键去重兜底，
   // 因此不再有「换账号先清库」的破坏性路径，重置前的备份也随之不需要。
   // days 窗口模式是补充拉取，不触发全量。
-  const fullMode =
-    !daysWindow &&
-    (account === undefined || account.last_sync_at === null);
+  const fullMode = !daysWindow && (account === undefined || account.last_sync_at === null);
 
   try {
     // 全量重拉（不沿用可能属于其他账号/过期的增量起点）：last_sync_at 为空时 since 置空
-    const rawSince =
-      daysWindow
-        ? new Date(Date.now() - daysWindow * 86_400_000).toISOString()
-        : !fullMode && account?.last_sync_at ? account.last_sync_at : undefined;
+    const rawSince = daysWindow
+      ? new Date(Date.now() - daysWindow * 86_400_000).toISOString()
+      : !fullMode && account?.last_sync_at
+        ? account.last_sync_at
+        : undefined;
     // 声明支持已知提交号过滤的适配器（CF/洛谷/牛客/AtCoder）：注入库中该账号已有提交号。
     // - 降序平台（CF/洛谷/牛客，拉取按新到旧排序）：适配器整页已知即提前终止分页，实现真实增量。
     //   days 窗口模式不注入（否则整页已知会提前终止，覆盖不到窗口内漏拉的历史），
@@ -395,14 +405,13 @@ async function runSyncPlatform(
         | undefined;
       return row?.value;
     };
-    const { cookie, csrf } = effectiveCredentials(db, platform, handle);
+    const { cookie, csrf } = effectiveCredentials(db, platform, handle, undefined, opts.appConfig);
     // 复刻浏览器 UA（QOJ 等 cf_clearance 绑定 UA 的平台需要；缺省由适配器用内置 UA）
     const ua = readSetting(`ua.${platform}`);
     const maxSubmissions = readMaxSubmissions(db);
     // 计蒜客练习（题库）提交开关：缺省开启，仅字面量 'false' 关闭
-    const practiceSync = platform === 'jisuanke'
-      ? readSetting('jisuanke.practiceSync') !== 'false'
-      : undefined;
+    const practiceSync =
+      platform === 'jisuanke' ? readSetting('jisuanke.practiceSync') !== 'false' : undefined;
     // 补全模式：上次同步被截断（仍有更早历史待拉），且非全量重拉
     const backfill = !daysWindow && !fullMode && account?.sync_truncated === 1;
     mode = daysWindow ? 'days' : fullMode ? 'full' : backfill ? 'backfill' : 'incremental';
@@ -416,7 +425,14 @@ async function runSyncPlatform(
       ...(cookie ? { cookie } : {}),
       ...(csrf ? { csrf } : {}),
       ...(ua ? { ua } : {}),
-      ...(knownSubs ? { knownExternalIds: knownSubs.ids, knownVerdicts: knownSubs.verdicts, knownProblemKeys: knownSubs.problemKeys, knownMissingContext: knownSubs.missingContext } : {}),
+      ...(knownSubs
+        ? {
+            knownExternalIds: knownSubs.ids,
+            knownVerdicts: knownSubs.verdicts,
+            knownProblemKeys: knownSubs.problemKeys,
+            knownMissingContext: knownSubs.missingContext,
+          }
+        : {}),
       maxSubmissions,
       ...(practiceSync !== undefined ? { practiceSync } : {}),
       ...(backfill ? { backfill: true } : {}),
@@ -465,7 +481,8 @@ async function runSyncPlatform(
       if (fetchOpts.mirrorNote) parts.push(fetchOpts.mirrorNote);
       if (fetchOpts.directScanNote) parts.push(fetchOpts.directScanNote);
       if (fetchOpts.metaNote) parts.push(fetchOpts.metaNote);
-      if (parts.length > 0) result.note = result.note ? `${result.note}（${parts.join('；')}）` : parts.join('；');
+      if (parts.length > 0)
+        result.note = result.note ? `${result.note}（${parts.join('；')}）` : parts.join('；');
     };
 
     // days 窗口模式为补充拉取：不改 platform_accounts 状态（last_sync_at / 补全游标保持原样）；
@@ -483,8 +500,14 @@ async function runSyncPlatform(
       }
       applyDirectScanNote(result);
       recordSyncRun(db, userId, platform, handle, startedAt, startedTick, {
-        mode, status: 'ok', imported: r.imported, skipped: r.skipped, truncated, waitedMs,
-        triggeredBy: opts.triggeredBy ?? 'days', nextSuggestedSyncAt: null,
+        mode,
+        status: 'ok',
+        imported: r.imported,
+        skipped: r.skipped,
+        truncated,
+        waitedMs,
+        triggeredBy: opts.triggeredBy ?? 'days',
+        nextSuggestedSyncAt: null,
       });
       return result;
     }
@@ -541,9 +564,16 @@ async function runSyncPlatform(
       }
     }
     recordSyncRun(db, userId, platform, handle, startedAt, startedTick, {
-      mode, status: 'ok', imported: r.imported, skipped: r.skipped, truncated, waitedMs,
+      mode,
+      status: 'ok',
+      imported: r.imported,
+      skipped: r.skipped,
+      truncated,
+      waitedMs,
       triggeredBy: opts.triggeredBy ?? 'manual',
-      nextSuggestedSyncAt: new Date(Date.now() + (SUGGESTED_SYNC_INTERVAL_MS[platform] ?? DEFAULT_SYNC_INTERVAL_MS)).toISOString(),
+      nextSuggestedSyncAt: new Date(
+        Date.now() + (SUGGESTED_SYNC_INTERVAL_MS[platform] ?? DEFAULT_SYNC_INTERVAL_MS),
+      ).toISOString(),
     });
   } catch (e) {
     const code = classifySyncError(e);
@@ -553,9 +583,16 @@ async function runSyncPlatform(
       result.errors.push((e as Error).message);
     }
     recordSyncRun(db, userId, platform, handle, startedAt, startedTick, {
-      mode, status: 'failed', imported: 0, skipped: 0, truncated: false, waitedMs,
-      triggeredBy: opts.triggeredBy ?? 'manual', nextSuggestedSyncAt: null,
-      errorCode: code, errorMessage: (e as Error).message,
+      mode,
+      status: 'failed',
+      imported: 0,
+      skipped: 0,
+      truncated: false,
+      waitedMs,
+      triggeredBy: opts.triggeredBy ?? 'manual',
+      nextSuggestedSyncAt: null,
+      errorCode: code,
+      errorMessage: (e as Error).message,
     });
   }
   return result;
@@ -588,8 +625,21 @@ function recordSyncRun(
        triggered_by, next_suggested_sync_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    userId, platform, handle, startedAt, new Date().toISOString(), Date.now() - startedTick,
-    data.imported, data.skipped, data.truncated ? 1 : 0, data.waitedMs, data.mode, data.status,
-    data.errorCode ?? null, data.errorMessage ?? null, data.triggeredBy, data.nextSuggestedSyncAt,
+    userId,
+    platform,
+    handle,
+    startedAt,
+    new Date().toISOString(),
+    Date.now() - startedTick,
+    data.imported,
+    data.skipped,
+    data.truncated ? 1 : 0,
+    data.waitedMs,
+    data.mode,
+    data.status,
+    data.errorCode ?? null,
+    data.errorMessage ?? null,
+    data.triggeredBy,
+    data.nextSuggestedSyncAt,
   );
 }

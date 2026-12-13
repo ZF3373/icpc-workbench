@@ -95,7 +95,8 @@ export function setChatgptAuthDepsForTest(deps: ChatgptAuthDeps | null): void {
  * 代理，OpenAI 又按出口 IP 封锁不支持地区——不显式装配代理，登录/刷新在受控网络必被拒）。
  * 测试注入的 fetchFn 优先（桩不走真实代理）。
  */
-const authFetch = (proxyUrl?: string): typeof fetch => proxyFetch(resolveProxyUrl(proxyUrl), authDeps.fetchFn);
+const authFetch = (proxyUrl?: string): typeof fetch =>
+  proxyFetch(resolveProxyUrl(proxyUrl), authDeps.fetchFn);
 const issuerOrigin = (): string => authDeps.issuerOrigin ?? DEFAULT_ISSUER;
 const resource = (): string => authDeps.resource ?? CHATGPT_RESOURCE;
 
@@ -111,10 +112,12 @@ function netErrText(e: unknown): string {
 
 /** OpenAI 地区封锁（unsupported_country_region_territory）的可操作提示 */
 export function chatgptRegionBlockedHint(): string {
-  return 'OpenAI 拒绝了当前网络出口所在的地区（unsupported_country_region_territory）。请在'
-    + '「设置 → AI 配置」该提供商的「网络代理」里填写代理地址（如 http://127.0.0.1:7890，'
-    + '出口需位于 OpenAI 支持的地区），或将代理软件切到全局/TUN 模式后重试；浏览器打开'
-    + '授权页同样需要能访问 OpenAI。';
+  return (
+    'OpenAI 拒绝了当前网络出口所在的地区（unsupported_country_region_territory）。请在' +
+    '「设置 → AI 配置」该提供商的「网络代理」里填写代理地址（如 http://127.0.0.1:7890，' +
+    '出口需位于 OpenAI 支持的地区），或将代理软件切到全局/TUN 模式后重试；浏览器打开' +
+    '授权页同样需要能访问 OpenAI。'
+  );
 }
 
 // ---------- 凭据加解密（AES-256-GCM，密钥文件在 dataDir，不进 DB/备份） ----------
@@ -167,7 +170,9 @@ function decryptJson<T>(payload: string, key: Buffer): T | null {
 // ---------- 凭据存取（settings 表，密文落库） ----------
 
 function settingsGet(db: Db, key: string): string | undefined {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
   return row?.value;
 }
 
@@ -186,7 +191,11 @@ function settingsDelete(db: Db, key: string): void {
  * `read` 为请求内 settings 快照时直接复用（GET /settings 有「整表一次查询」的
  * 性能不变量，逐 key prepare 会被 settings-snapshot 测试拦下）。
  */
-export function readChatgptCredential(db: Db, cfg: AppConfig, read?: SettingLookup): ChatgptCredential | null {
+export function readChatgptCredential(
+  db: Db,
+  cfg: AppConfig,
+  read?: SettingLookup,
+): ChatgptCredential | null {
   const raw = read ? read(AUTH_SETTINGS_KEY) : settingsGet(db, AUTH_SETTINGS_KEY);
   if (!raw) return null;
   try {
@@ -204,8 +213,8 @@ export function saveChatgptCredential(db: Db, cfg: AppConfig, cred: ChatgptCrede
   settingsUpsert(db, AUTH_SETTINGS_KEY, JSON.stringify({ v: 1, enc }));
 }
 
-/** 清除凭据（登出/刷新 terminal 失效时） */
-export function clearChatgptCredential(db: Db, cfg: AppConfig): void {
+/** 清除凭据（登出/刷新 terminal 失效时）。cfg 仅为与 save/read 对称的调用签名保留。 */
+export function clearChatgptCredential(db: Db, _cfg: AppConfig): void {
   settingsDelete(db, AUTH_SETTINGS_KEY);
 }
 
@@ -251,7 +260,11 @@ export class ChatgptAuthError extends Error {
   }
 }
 
-async function requestToken(form: URLSearchParams, signal?: AbortSignal, proxyUrl?: string): Promise<TokenRequestResult> {
+async function requestToken(
+  form: URLSearchParams,
+  signal?: AbortSignal,
+  proxyUrl?: string,
+): Promise<TokenRequestResult> {
   const res = await authFetch(proxyUrl)(`${issuerOrigin()}/api/accounts/oauth/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -283,10 +296,15 @@ async function requestToken(form: URLSearchParams, signal?: AbortSignal, proxyUr
   }
   const data = (await res.json()) as TokenResponse;
   if (
-    typeof data.access_token !== 'string' || data.access_token === '' ||
-    typeof data.refresh_token !== 'string' || data.refresh_token === '' ||
-    typeof data.expires_in !== 'number' || !Number.isFinite(data.expires_in) || data.expires_in <= 0 ||
-    typeof data.scope !== 'string' || !data.scope.split(/\s+/).includes(PLAN_SCOPE)
+    typeof data.access_token !== 'string' ||
+    data.access_token === '' ||
+    typeof data.refresh_token !== 'string' ||
+    data.refresh_token === '' ||
+    typeof data.expires_in !== 'number' ||
+    !Number.isFinite(data.expires_in) ||
+    data.expires_in <= 0 ||
+    typeof data.scope !== 'string' ||
+    !data.scope.split(/\s+/).includes(PLAN_SCOPE)
   ) {
     // scope 缺 plan 权限 = 用户未授予套餐使用（或官方契约变化），明确报错而不是存一份废凭据
     const gotPlan = typeof data.scope === 'string' && data.scope.split(/\s+/).includes(PLAN_SCOPE);
@@ -332,7 +350,7 @@ let discoveryCache: { origin: string; value: Discovery } | null = null;
 async function fetchDiscovery(signal?: AbortSignal, proxyUrl?: string): Promise<Discovery> {
   const origin = issuerOrigin();
   if (discoveryCache?.origin === origin) return discoveryCache.value;
-  const res = await authFetch(proxyUrl)(  `${origin}/.well-known/openid-configuration`, { signal });
+  const res = await authFetch(proxyUrl)(`${origin}/.well-known/openid-configuration`, { signal });
   if (!res.ok) throw new Error(`获取 ChatGPT 认证元数据失败（HTTP ${res.status}）`);
   const data = (await res.json()) as { issuer?: string; jwks_uri?: string; revocation_endpoint?: string };
   if (data.issuer !== origin) throw new Error('ChatGPT 认证元数据签发者不匹配');
@@ -363,7 +381,10 @@ interface TokenVerifyOptions {
 async function verifyIdToken(idToken: string, opts: TokenVerifyOptions): Promise<IdTokenClaims> {
   const parts = idToken.split('.');
   if (parts.length !== 3) throw new Error('ChatGPT 身份令牌格式不合法');
-  const header = JSON.parse(b64urlDecodeToBuffer(parts[0]!).toString('utf8')) as { alg?: string; kid?: string };
+  const header = JSON.parse(b64urlDecodeToBuffer(parts[0]!).toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
   const claims = JSON.parse(b64urlDecodeToBuffer(parts[1]!).toString('utf8')) as Record<string, unknown>;
   if (header.alg !== 'RS256') throw new Error('ChatGPT 身份令牌签名算法异常');
   if (claims.iss !== issuerOrigin()) throw new Error('ChatGPT 身份令牌签发者不匹配');
@@ -371,7 +392,8 @@ async function verifyIdToken(idToken: string, opts: TokenVerifyOptions): Promise
   if (aud !== opts.audience && !(Array.isArray(aud) && (aud as string[]).includes(opts.audience))) {
     throw new Error('ChatGPT 身份令牌受众不匹配');
   }
-  if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) throw new Error('ChatGPT 身份令牌已过期');
+  if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now())
+    throw new Error('ChatGPT 身份令牌已过期');
   if (typeof claims.sub !== 'string' || claims.sub === '') throw new Error('ChatGPT 身份令牌缺少账号标识');
   if (opts.nonce !== undefined && claims.nonce !== opts.nonce) {
     throw new Error('ChatGPT 身份令牌 nonce 不匹配（可能的授权重放）');
@@ -384,7 +406,12 @@ async function verifyIdToken(idToken: string, opts: TokenVerifyOptions): Promise
   const jwk = jwksBody.keys?.find((k) => k.kid === header.kid || (!header.kid && k.kty === 'RSA'));
   if (!jwk) throw new Error('ChatGPT 公钥集合中没有匹配的密钥');
   const publicKey = createPublicKey({ key: jwk as never, format: 'jwk' });
-  const ok = cryptoVerify('sha256', Buffer.from(`${parts[0]}.${parts[1]}`), publicKey, b64urlDecodeToBuffer(parts[2]!));
+  const ok = cryptoVerify(
+    'sha256',
+    Buffer.from(`${parts[0]}.${parts[1]}`),
+    publicKey,
+    b64urlDecodeToBuffer(parts[2]!),
+  );
   if (!ok) throw new Error('ChatGPT 身份令牌签名验证失败');
   return {
     sub: claims.sub,
@@ -438,8 +465,8 @@ async function preflightChatgptAuthorize(authorizeUrl: URL, proxyUrl: string | u
     res = await authFetch(proxyUrl)(authorizeUrl, { signal: AbortSignal.timeout(15_000) });
   } catch (e) {
     throw new Error(
-      `无法连接 OpenAI 授权服务（${netErrText(e)}）。若本机需要代理才能访问 OpenAI，`
-        + '请先在该提供商的「网络代理」里填写代理地址（如 http://127.0.0.1:7890）后重试。',
+      `无法连接 OpenAI 授权服务（${netErrText(e)}）。若本机需要代理才能访问 OpenAI，` +
+        '请先在该提供商的「网络代理」里填写代理地址（如 http://127.0.0.1:7890）后重试。',
     );
   }
   const text = await res.text().catch(() => '');
@@ -452,7 +479,9 @@ async function preflightChatgptAuthorize(authorizeUrl: URL, proxyUrl: string | u
  * 发起一次登录：起回环回调服务器（临时端口）→ 返回授权 URL（前端用系统浏览器打开）。
  * 用 pollChatgptLogin(loginId) 轮询结果；成功前凭据不落库。
  */
-export async function startChatgptLogin(opts: StartChatgptLoginOptions): Promise<{ loginId: string; authorizeUrl: string }> {
+export async function startChatgptLogin(
+  opts: StartChatgptLoginOptions,
+): Promise<{ loginId: string; authorizeUrl: string }> {
   pruneLoginSessions();
   // state 归属校验、nonce 防重放、verifier 只留在内存参与 code 交换
   const state = randomBytes(32).toString('base64url');
@@ -474,6 +503,8 @@ export async function startChatgptLogin(opts: StartChatgptLoginOptions): Promise
     const timeout = setTimeout(() => {
       if (!accepted) reject(new Error('登录超时（5 分钟内未完成浏览器授权）'));
     }, LOGIN_TIMEOUT_MS);
+    // 不阻止进程退出（测试进程尤其依赖这点）：预检失败路径不会 clearTimeout
+    timeout.unref();
     const finish = (res: ServerResponse, status: number, body: string): void => {
       res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
       res.end(body);
@@ -489,11 +520,13 @@ export async function startChatgptLogin(opts: StartChatgptLoginOptions): Promise
       const errParam = url.searchParams.get('error');
       if (errParam) {
         finish(res, 200, '登录已取消或失败，可关闭本窗口并回到工作台查看结果。');
-        reject(new Error(
-          errParam === 'access_denied'
-            ? '已取消 ChatGPT 授权'
-            : `授权失败：${url.searchParams.get('error_description') ?? errParam}`,
-        ));
+        reject(
+          new Error(
+            errParam === 'access_denied'
+              ? '已取消 ChatGPT 授权'
+              : `授权失败：${url.searchParams.get('error_description') ?? errParam}`,
+          ),
+        );
         return;
       }
       const code = url.searchParams.get('code');
@@ -510,10 +543,12 @@ export async function startChatgptLogin(opts: StartChatgptLoginOptions): Promise
     server.on('request', onRequest);
   });
   // 生命周期（同理必须在 callbackPromise 创建之后挂，见上方 TDZ 注释）
-  callbackPromise.catch(() => {}).finally(() => {
-    server.close();
-    server.closeAllConnections();
-  });
+  callbackPromise
+    .catch(() => {})
+    .finally(() => {
+      server.close();
+      server.closeAllConnections();
+    });
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -649,7 +684,10 @@ export async function ensureFreshChatgptCredential(
 }
 
 /** 刷新凭据（网络 + 官方契约）；terminal 失败抛 ChatgptAuthError（terminal=true） */
-export async function refreshChatgptCredential(cred: ChatgptCredential, proxyUrl?: string): Promise<ChatgptCredential> {
+export async function refreshChatgptCredential(
+  cred: ChatgptCredential,
+  proxyUrl?: string,
+): Promise<ChatgptCredential> {
   const { cred: fields, idToken } = await requestToken(
     new URLSearchParams({
       grant_type: 'refresh_token',
@@ -682,7 +720,11 @@ export async function revokeChatgptCredential(cred: ChatgptCredential, proxyUrl?
 // ---------- 套餐模型目录 ----------
 
 /** GET /v1/models（Bearer）：ChatGPT 套餐可用模型（visibility==='list' 的 slug） */
-export async function listChatgptPlanModels(accessToken: string, signal?: AbortSignal, proxyUrl?: string): Promise<string[]> {
+export async function listChatgptPlanModels(
+  accessToken: string,
+  signal?: AbortSignal,
+  proxyUrl?: string,
+): Promise<string[]> {
   const res = await authFetch(proxyUrl)(`${resource()}/models`, {
     headers: { authorization: `Bearer ${accessToken}` },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
@@ -720,7 +762,8 @@ export function signTestJwt(
   header: Record<string, unknown>,
   payload: Record<string, unknown>,
 ): string {
-  const enc = (o: Record<string, unknown>): string => Buffer.from(JSON.stringify(o), 'utf8').toString('base64url');
+  const enc = (o: Record<string, unknown>): string =>
+    Buffer.from(JSON.stringify(o), 'utf8').toString('base64url');
   const data = `${enc(header)}.${enc(payload)}`;
   const sig = cryptoSign('sha256', Buffer.from(data), privateKey);
   return `${data}.${sig.toString('base64url')}`;

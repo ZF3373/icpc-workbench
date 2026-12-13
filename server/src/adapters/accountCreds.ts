@@ -18,6 +18,8 @@ import type { PlatformId } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import { runtimePlatformRows, type SettingLookup } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
+import { decryptSettingValue, encryptSettingUpsert } from '../secretStore.ts';
+import type { AppConfig } from '../config.ts';
 
 /**
  * 单 key 即时读取器（预编译复用）：本模块三处共用的口径。调用方已持有请求内快照时
@@ -37,17 +39,26 @@ function accountCredsKey(platform: PlatformId): string {
   return `accountCreds.${platform}`;
 }
 
-/** 读取某平台全部账号凭据槽位（键缺失 / JSON 损坏一律回退空表，不抛错） */
+/** 读取某平台全部账号凭据槽位（键缺失 / JSON 损坏 / 解密失败一律回退空表，不抛错） */
 export function readAccountCreds(
   db: Db,
   platform: PlatformId,
   read?: SettingLookup,
+  cfg?: AppConfig,
 ): Record<string, AccountCredSlot> {
   const key = accountCredsKey(platform);
   const raw = (read ?? dbSettingLookup(db))(key);
   if (!raw) return {};
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    // 值可能是密文（enc:v1.…）。有 cfg 就解密；调用方没传 cfg（历史调用点/测试）
+    // 且值是密文时按「未配置」处理——不能把密文当 Cookie 用。
+    let json = raw;
+    if (raw.startsWith('enc:v1.')) {
+      if (!cfg) return {};
+      json = decryptSettingValue(raw, cfg) ?? '';
+      if (!json) return {};
+    }
+    const parsed = JSON.parse(json) as unknown;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
     const out: Record<string, AccountCredSlot> = {};
     for (const [handle, slot] of Object.entries(parsed as Record<string, unknown>)) {
@@ -61,25 +72,37 @@ export function readAccountCreds(
   }
 }
 
-/** 写回某平台全部账号凭据槽位（空表时删除设置键，避免残留空 JSON） */
-export function writeAccountCreds(db: Db, platform: PlatformId, slots: Record<string, AccountCredSlot>): void {
+/** 写回某平台全部账号凭据槽位（空表时删除设置键，避免残留空 JSON）。Cookie 整体加密落库。 */
+export function writeAccountCreds(
+  db: Db,
+  platform: PlatformId,
+  slots: Record<string, AccountCredSlot>,
+  cfg?: AppConfig,
+): void {
   const key = accountCredsKey(platform);
-  const entries = Object.entries(slots).filter(([, s]) => typeof s.cookie === 'string' && s.cookie.trim() !== '');
+  const entries = Object.entries(slots).filter(
+    ([, s]) => typeof s.cookie === 'string' && s.cookie.trim() !== '',
+  );
   if (entries.length === 0) {
     db.prepare('DELETE FROM settings WHERE key = ?').run(key);
     return;
   }
+  const json = JSON.stringify(Object.fromEntries(entries));
+  if (cfg) {
+    encryptSettingUpsert(db, key, json, cfg);
+    return;
+  }
   db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-  ).run(key, JSON.stringify(Object.fromEntries(entries)));
+  ).run(key, json);
 }
 
 /** 删除单个账号的凭据槽位（删号时联动调用；槽位不存在为幂等 no-op） */
-export function removeAccountCreds(db: Db, platform: PlatformId, handle: string): void {
-  const slots = readAccountCreds(db, platform);
+export function removeAccountCreds(db: Db, platform: PlatformId, handle: string, cfg?: AppConfig): void {
+  const slots = readAccountCreds(db, platform, undefined, cfg);
   if (!(handle in slots)) return;
   delete slots[handle];
-  writeAccountCreds(db, platform, slots);
+  writeAccountCreds(db, platform, slots, cfg);
 }
 
 export interface EffectiveCredentials {
@@ -98,9 +121,10 @@ export function effectiveCredentials(
   platform: PlatformId,
   handle: string,
   read?: SettingLookup,
+  cfg?: AppConfig,
 ): EffectiveCredentials {
   const readSetting = read ?? dbSettingLookup(db);
-  const slot = readAccountCreds(db, platform, readSetting)[handle];
+  const slot = readAccountCreds(db, platform, readSetting, cfg)[handle];
   const cookie = slot?.cookie ?? '';
   const ua = readSetting(`ua.${platform}`);
   const csrf = readSetting(`csrf.${platform}`);
@@ -144,9 +168,10 @@ export function markPlatformCookieMigrated(db: Db, platform: string): void {
  * 台账与播种同事务：写槽位失败则台账一并回滚，下次启动重试，不会留下「记了没做」的残局。
  * @returns 是否发生了实际迁移（用于启动日志）
  */
-export function migratePlatformCookieToAccounts(db: Db): boolean {
+export function migratePlatformCookieToAccounts(db: Db, cfg?: AppConfig): boolean {
   const readSetting = dbSettingLookup(db);
-  const setFlag = (key: string): void => markPlatformCookieMigrated(db, key.slice('accountCreds.migrated.'.length));
+  const setFlag = (key: string): void =>
+    markPlatformCookieMigrated(db, key.slice('accountCreds.migrated.'.length));
   let migratedAny = false;
   // 平台清单来自**运行时注册表与库本身**（主程序不再内置任何 OJ）：已装插件的平台 ∪
   // platforms 表里的历史平台 ∪ 绑定过账号的平台 ∪ 存过平台级影子值（cookie.<id>）的平台。
@@ -161,20 +186,26 @@ export function migratePlatformCookieToAccounts(db: Db): boolean {
     .all(DEFAULT_USER_ID) as Array<{ platform: string }>) {
     if (row.platform) platforms.add(row.platform);
   }
-  for (const row of db.prepare("SELECT key FROM settings WHERE key LIKE 'cookie.%'").all() as Array<{ key: string }>) {
+  for (const row of db.prepare("SELECT key FROM settings WHERE key LIKE 'cookie.%'").all() as Array<{
+    key: string;
+  }>) {
     const id = row.key.slice('cookie.'.length);
     if (id) platforms.add(id);
   }
   for (const platform of platforms) {
     const markerKey = `accountCreds.migrated.${platform}`;
     if (readSetting(markerKey)) continue;
-    const legacy = readSetting(`cookie.${platform}`)?.trim();
+    const legacy =
+      (cfg
+        ? decryptSettingValue(readSetting(`cookie.${platform}`), cfg)
+        : readSetting(`cookie.${platform}`)
+      )?.trim() ?? '';
     const accounts = legacy
       ? (db
           .prepare('SELECT handle FROM platform_accounts WHERE user_id = ? AND platform = ?')
           .all(DEFAULT_USER_ID, platform) as Array<{ handle: string }>)
       : [];
-    const slots = legacy ? readAccountCreds(db, platform) : {};
+    const slots = legacy ? readAccountCreds(db, platform, undefined, cfg) : {};
     let changed = false;
     if (legacy) {
       for (const { handle } of accounts) {
@@ -190,7 +221,7 @@ export function migratePlatformCookieToAccounts(db: Db): boolean {
     db.exec('BEGIN');
     try {
       setFlag(markerKey);
-      if (changed) writeAccountCreds(db, platform, slots);
+      if (changed) writeAccountCreds(db, platform, slots, cfg);
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');

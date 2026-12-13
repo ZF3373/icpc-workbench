@@ -118,9 +118,12 @@ export function csrfGuard(): RequestHandler {
       try {
         if (origin === 'null' || !req.headers.host) return reject();
         const forwardedHost = req.headers['x-forwarded-host'];
-        const requestHost = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost)?.split(',')[0].trim() || req.headers.host;
+        const requestHost =
+          (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost)?.split(',')[0].trim() ||
+          req.headers.host;
         const forwarded = req.headers['x-forwarded-proto'];
-        const protocol = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0].trim() || req.protocol;
+        const protocol =
+          (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0].trim() || req.protocol;
         const expected = new URL(`${protocol}://${requestHost}`);
         const actual = new URL(origin);
         if (actual.protocol !== `${protocol}:` || actual.host !== expected.host) return reject();
@@ -130,9 +133,32 @@ export function csrfGuard(): RequestHandler {
       return next();
     }
 
-    const contentType = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    const contentType = String(req.headers['content-type'] ?? '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
     if (contentType === 'application/json' || contentType.endsWith('+json')) return next();
     return reject();
+  };
+}
+
+/**
+ * 轻量请求日志：一方法 + 路径 + 状态码 + 耗时，只留一行，不记 UA/查询串/请求体
+ * （本应用凭据都在 Cookie 与 settings 里，全量 access log 等于把密文之外的明文再抄一份）。
+ *
+ * 默认关闭（本地开发控制台噪音大于收益）；`ICPC_REQUEST_LOG=1` 开启——排障「接口慢 /
+ * 某请求没回来」时不用改代码重启打包版。挂载点在 hostGuard 之前，被 Host 校验挡掉的
+ * 请求也能看到一条 403。
+ */
+export function requestLogger(): RequestHandler {
+  if (process.env.ICPC_REQUEST_LOG !== '1') return (_req, _res, next) => next();
+  return (req, res, next) => {
+    const startedAt = process.hrtime.bigint();
+    res.on('finish', () => {
+      const ms = Number(process.hrtime.bigint() - startedAt) / 1e6;
+      console.log(`[http] ${req.method} ${req.originalUrl} ${res.statusCode} ${ms.toFixed(1)}ms`);
+    });
+    next();
   };
 }
 

@@ -5,58 +5,83 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 /**
- * 双入口 API 装配一致性守卫。
+ * 单一装配源守卫（原「双入口一致性」）。
  *
- * 服务器装配代码存在两份平行入口：`src/index.ts`（tsx 开发运行）与 `src/sea.ts`
- * （SEA 打包，桌面版 icpc-core.exe 的真实入口）。两者各自 import 路由并 app.use
- * 挂载——历史缺陷：新增路由只改了 index.ts，dev 下一切正常，打包出的桌面版却
- * 404（2026-10 的 shell-auth 凭据桥即中招：设置页按钮依赖的桥接口在桌面版上
- * Cannot GET，且壳心跳每分钟报「状态回报失败」）。本测试解析两个入口的挂载清单，
- * 强制 `/api/*` 与 /widget 完全一致——新增路由只改一处时会在这里红。
+ * 历史：服务器装配代码曾有两份平行入口——`src/index.ts`（tsx 开发）与 `src/sea.ts`
+ * （SEA 打包 / Docker）各挂载一遍路由。历史缺陷：新增路由只改了 index.ts，dev 下
+ * 一切正常，打包出的桌面版却 404（2026-10 的 shell-auth 凭据桥即中招）。
+ *
+ * 现在两个入口都只调 `buildApp()`（src/app.ts），挂载清单只有一份。本测试退化为
+ * 结构守卫：
+ * 1. app.ts 里确实存在全部 /api 挂载与 /api/health（装配源没被搬空）；
+ * 2. index.ts / sea.ts **不再**出现 `app.use('/api/...')` 字面量挂载——有人把路由
+ *    挂回入口文件即红（那正是当年漂移的形态）；
+ * 3. 安全中间件（hostGuard / csrfGuard / securityHeaders / compression）只装配在
+ *    app.ts，且顺序正确、早于第一个 /api 路由。
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
+const srcDir = join(here, '..', 'src');
 
-/** 从入口源码提取 app.use('xxx') 的挂载路径（非 API 的 express.static 等无字面量参数，天然不参与） */
-function mountsOf(file: string): string[] {
-  const src = readFileSync(join(here, '..', 'src', file), 'utf-8');
+function srcOf(file: string): string {
+  return readFileSync(join(srcDir, file), 'utf-8');
+}
+
+/** 从源码提取 app.use('xxx') 的挂载路径 */
+function mountsOf(src: string): string[] {
   return [...src.matchAll(/app\.use\(\s*'([^']+)'/g)].map((m) => m[1]).sort();
 }
 
-test('双入口一致：index.ts 与 sea.ts 的 app.use 挂载清单完全相同', () => {
-  const dev = mountsOf('index.ts');
-  const sea = mountsOf('sea.ts');
-  assert.ok(dev.length > 0, 'index.ts 未解析到任何挂载（解析器与源码形态脱节？）');
-  assert.deepEqual(sea, dev);
+test('app.ts 是唯一装配源：挂载了 /api 路由、/widget 与 /api/health', () => {
+  const src = srcOf('app.ts');
+  const mounts = mountsOf(src);
+  assert.ok(mounts.length >= 20, `app.ts 挂载数量异常（${mounts.length}），装配源可能被搬空`);
+  assert.ok(mounts.includes('/api/import'), 'app.ts 缺 /api/import');
+  assert.ok(mounts.includes('/api/settings'), 'app.ts 缺 /api/settings');
+  assert.ok(mounts.includes('/api/settings/shell-auth'), 'app.ts 缺桌面壳凭据桥 /api/settings/shell-auth');
+  assert.ok(mounts.includes('/api/plugins'), 'app.ts 缺 /api/plugins');
+  assert.ok(mounts.includes('/mcp'), 'app.ts 缺 /mcp');
+  assert.ok(mounts.includes('/widget'), 'app.ts 缺 /widget');
+  assert.match(src, /app\.get\(\s*'\/api\/health'/, 'app.ts 缺少 /api/health（探活/发现依赖）');
 });
 
-test('双入口一致：/api/health 在两个入口都存在（探活/发现依赖）', () => {
+test('index.ts 与 sea.ts 不得再自行挂载 /api 路由（防止装配再次分叉）', () => {
   for (const file of ['index.ts', 'sea.ts']) {
-    const src = readFileSync(join(here, '..', 'src', file), 'utf-8');
-    assert.match(src, /app\.get\(\s*'\/api\/health'/, `${file} 缺少 /api/health`);
+    const src = srcOf(file);
+    const apiMounts = mountsOf(src).filter((m) => m.startsWith('/api') || m === '/mcp' || m === '/widget');
+    assert.deepEqual(
+      apiMounts,
+      [],
+      `${file} 出现了路由挂载 ${JSON.stringify(apiMounts)}——路由只能挂在 src/app.ts，否则两份入口会再次漂移`,
+    );
+  }
+});
+
+test('index.ts 与 sea.ts 都调用 buildApp / bootData / loadPluginsBeforeServe / rebuildKnowledgeIndex', () => {
+  for (const file of ['index.ts', 'sea.ts']) {
+    const src = srcOf(file);
+    for (const call of ['buildApp(', 'bootData(', 'loadPluginsBeforeServe(', 'rebuildKnowledgeIndex(']) {
+      assert.ok(src.includes(call), `${file} 未调用 ${call}`);
+    }
   }
 });
 
 /**
- * 安全中间件装配一致性。
+ * 安全中间件装配契约（原双入口版沿用）。
  *
- * 上面的 mountsOf 只解析带字符串字面量的挂载（`app.use('/api/xxx', ...)`），对
- * `app.use(hostGuard(host))` 这类**无字面量参数**的中间件完全不可见。2026-10 的
- * Host 头校验（防 DNS rebinding）正因此漏装到 sea.ts：tsx 开发入口有这道防线，
- * 而打包版 icpc-core.exe（sea.ts 是 build-exe.mjs 的唯一 entryPoints）与 Docker
- * 的非 SEA 分支没有——攻击者可用 DNS rebinding 以「同源」身份读走全部配置、
- * 调用全部写接口（含把已存 API Key 的 baseURL 改到攻击者主机），而上面那条守卫
- * 仍报「双入口一致」。
- *
- * 这里只锁定**安全相关**的装配契约，不与 `express.static`（sea.ts 要服务 SPA 而
- * index.ts 不服务，是有意差异）之类做全量比对——那种比对会在正当改动上误报。
- * 新增安全中间件时把标识符补进 SECURITY_MIDDLEWARES。
+ * `app.use(hostGuard(host))` 这类无字面量参数的中间件对 mountsOf 不可见。2026-10
+ * 的 Host 头校验正因此漏装到 sea.ts。现在只装配在 app.ts 一处，这里锁定它的存在
+ * 与先后顺序。
  */
+const SECURITY_MIDDLEWARES = [
+  'requestLogger',
+  'hostGuard',
+  'csrfGuard',
+  'compressionMiddleware',
+  'securityHeaders',
+];
 
-/** 两个入口都必须装配的安全中间件，按必需的先后顺序。 */
-const SECURITY_MIDDLEWARES = ['hostGuard', 'csrfGuard', 'securityHeaders'];
-
-/** 取出一次 `app.use(...)` 的完整参数文本（按括号配平扫描，避免嵌套括号截断）。 */
+/** 取出一次 `app.use(...)` 的完整参数文本（按括号配平扫描）。 */
 function argsOfAppUse(src: string, openParenAt: number): string {
   let depth = 0;
   for (let i = openParenAt; i < src.length; i += 1) {
@@ -70,15 +95,8 @@ function argsOfAppUse(src: string, openParenAt: number): string {
   throw new Error('app.use( 括号未闭合——解析器与源码形态脱节？');
 }
 
-/**
- * 提取中间件装配清单（按出现顺序）。
- *
- * 判据：`app.use` 的参数**不以** `'` / `"` / 正则 `/` 起头，即为中间件而非路由挂载；
- * 清单元素取「首个标识符」（`hostGuard(host)` → `hostGuard`，`express.json({...})`
- * → `express.json`），这样表达式内部换个变量名不会误报。
- */
-function middlewaresOf(file: string): string[] {
-  const src = readFileSync(join(here, '..', 'src', file), 'utf-8');
+/** 提取中间件装配清单（参数不以引号/正则起头者），元素取首个标识符。 */
+function middlewaresOf(src: string): string[] {
   const found: string[] = [];
   for (const m of src.matchAll(/app\.use\(/g)) {
     const arg = argsOfAppUse(src, m.index + 'app.use('.length - 1);
@@ -89,58 +107,38 @@ function middlewaresOf(file: string): string[] {
   return found;
 }
 
-test('双入口一致：安全中间件在两个入口都装配，且先后顺序一致', () => {
-  for (const file of ['index.ts', 'sea.ts']) {
-    const installed = middlewaresOf(file);
-    const positions = SECURITY_MIDDLEWARES.map((name) => installed.indexOf(name));
-    for (const [i, name] of SECURITY_MIDDLEWARES.entries()) {
-      assert.ok(
-        positions[i]! >= 0,
-        `${file} 未装配 ${name}——打包版 icpc-core.exe / Docker 部署会静默失去这道防线`,
-      );
-    }
-    for (let i = 1; i < positions.length; i += 1) {
-      assert.ok(
-        positions[i]! > positions[i - 1]!,
-        `${file}: 安全中间件顺序错位——${SECURITY_MIDDLEWARES[i - 1]} 必须早于 ${SECURITY_MIDDLEWARES[i]}`,
-      );
-    }
+test('app.ts 装配安全中间件，顺序正确且早于第一个 /api 路由', () => {
+  const src = srcOf('app.ts');
+  const installed = middlewaresOf(src);
+  const positions = SECURITY_MIDDLEWARES.map((name) => installed.indexOf(name));
+  for (const [i, name] of SECURITY_MIDDLEWARES.entries()) {
+    assert.ok(positions[i]! >= 0, `app.ts 未装配 ${name}`);
   }
-});
-
-test('双入口一致：Host 与 CSRF 守卫装在路由之前', () => {
-  for (const file of ['index.ts', 'sea.ts']) {
-    const src = readFileSync(join(here, '..', 'src', file), 'utf-8');
-    const hostGuardAt = src.indexOf('app.use(hostGuard(');
-    const csrfGuardAt = src.indexOf('app.use(csrfGuard(');
-    const firstRouteAt = src.search(/app\.use\(\s*'\/api\//);
-    assert.ok(hostGuardAt >= 0, `${file} 未装配 hostGuard`);
-    assert.ok(csrfGuardAt > hostGuardAt, `${file} 未在 hostGuard 后装配 csrfGuard`);
+  for (let i = 1; i < positions.length; i += 1) {
     assert.ok(
-      firstRouteAt >= 0 && csrfGuardAt < firstRouteAt,
-      `${file}: csrfGuard 必须早于第一个 /api 路由挂载`,
+      positions[i]! > positions[i - 1]!,
+      `app.ts: 安全中间件顺序错位——${SECURITY_MIDDLEWARES[i - 1]} 必须早于 ${SECURITY_MIDDLEWARES[i]}`,
     );
   }
-});
-
-test('双入口一致：compression 装在路由之前，且 SSE 排除清单存在', () => {
-  // compression 通过 on-headers 在响应头写出时决定是否压缩，挂到路由之后就只对之后
-  // 注册的中间件生效——「装了但没生效」在开发模式下极难察觉（页面照样能开，只是不压缩）。
-  for (const file of ['index.ts', 'sea.ts']) {
-    const src = readFileSync(join(here, '..', 'src', file), 'utf-8');
-    const compressionAt = src.indexOf('app.use(compressionMiddleware())');
-    const firstRouteAt = src.search(/app\.use\(\s*'\/api\//);
-    assert.ok(compressionAt >= 0, `${file} 未装配 compressionMiddleware——远程访问首屏全量传输`);
-    assert.ok(
-      firstRouteAt >= 0 && compressionAt < firstRouteAt,
-      `${file}: compressionMiddleware 必须早于第一个 /api 路由挂载（当前 compressionAt=${compressionAt}, firstRouteAt=${firstRouteAt}）`,
-    );
-  }
+  const firstRouteAt = src.search(/app\.use\(\s*'\/api\//);
+  const securityAt = Math.min(...positions);
+  assert.ok(
+    firstRouteAt >= 0 && securityAt < firstRouteAt,
+    `app.ts: 安全中间件必须早于第一个 /api 路由挂载（securityAt=${securityAt}, firstRouteAt=${firstRouteAt}）`,
+  );
   // SSE 不能被压缩是硬约束（text/event-stream 在 compressible 里是可压缩的，默认 filter 挡不住）
-  const middlewareSrc = readFileSync(join(here, '..', 'src', 'middleware.ts'), 'utf-8');
+  const middlewareSrc = srcOf('middleware.ts');
   assert.match(
     middlewareSrc,
     /SSE_PATHS[\s\S]*'\/api\/ai\/chat'/,
     'middleware.ts 的 SSE_PATHS 必须包含 /api/ai/chat——漏了它流式回答会被 gzip 攒块',
   );
+});
+
+test('入口文件不得绕过 app.ts 自行装配 hostGuard / csrfGuard', () => {
+  for (const file of ['index.ts', 'sea.ts']) {
+    const src = srcOf(file);
+    assert.ok(!src.includes('app.use(hostGuard'), `${file} 自行装配了 hostGuard——中间件只能挂在 app.ts`);
+    assert.ok(!src.includes('app.use(csrfGuard'), `${file} 自行装配了 csrfGuard——中间件只能挂在 app.ts`);
+  }
 });

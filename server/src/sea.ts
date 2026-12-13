@@ -1,12 +1,15 @@
 /**
  * SEA（Single Executable Application）打包入口适配层。
  *
- * 常规 tsx 开发运行：直接执行本文件，行为与原 index.ts 一致
- * （schema / 提示词 / widget 走磁盘文件，前端由 Vite dev server 提供）。
+ * 也是 Docker 镜像的运行入口（build-server-bundle.mjs 以本文件 bundle 成 sea.cjs）。
  *
- * SEA 打包：scripts/build-exe.mjs 以本文件为入口 esbuild bundle 成单 JS，
- * schema.sql / plan-prompt.md / widget.html / 前端 dist 全部作为 SEA assets 内嵌，
- * 运行时从 exe 自身读取（sea.getAsset），SQLite 数据库落在 exe 旁的 data/ 目录。
+ * 应用装配与启动副作用在 app.ts / boot.ts；本文件只负责 SEA / Docker 的差异：
+ * - SEA 资源注入（schema / 提示词 / 前端 dist / widget / 官方插件包）
+ * - 数据目录解析与旧版迁移
+ * - 双击体验（重复实例检测、端口漂移、自动开浏览器、桌面挂件）
+ * - 进程级兜底与优雅退出
+ *
+ * tsx 开发走 index.ts。新增路由只改 app.ts，不要在本文件挂载。
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -15,57 +18,24 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import type { Server } from 'node:http';
 import { isSea, getAsset } from 'node:sea';
-import express, { type Express } from 'express';
+import type { Express } from 'express';
 import { SERVER_ROOT } from './server-root.ts';
 import { looksLikeOurInstance, looksLikeSameInstall } from './instance-health.ts';
 import { resolveDataDir, migrateLegacyDataDir } from './data-dir.ts';
-import { aiConfigFromDb, loadConfig, DEFAULT_CONFIG, type AppConfig } from './config.ts';
+import { loadConfig, DEFAULT_CONFIG, type AppConfig } from './config.ts';
 import { tryLaunchWidget } from './widget-launcher.ts';
-import { createDb, seedRuntimePlatforms, type Db } from './db/index.ts';
-import { applyPendingRestore, createBackup, maybeDailyBackup } from './backup.ts';
-import { configureSyncScheduler } from './adapters/syncScheduler.ts';
-import { migratePlatformCookieToAccounts } from './adapters/accountCreds.ts';
-import { setRequestIntervalScale } from './net/hostThrottle.ts';
-import { backupsRoutes } from './routes/backups.ts';
-import { webDavSyncRoutes } from './routes/webdavSync.ts';
-import { WebDavSync } from './data-sync/service.ts';
-import { loadAllPlugins, seedBundledPlugins, setBundledPluginsDir } from './plugins/index.ts';
-import { pluginsRoutes } from './routes/plugins.ts';
-import { compressionMiddleware, csrfGuard, errorHandler, hostGuard, securityHeaders } from './middleware.ts';
-import { spaStaticRoutes } from './spa-static.ts';
-import { checkinsRoutes } from './routes/checkins.ts';
-import { contestsRoutes } from './routes/contests.ts';
-import { exportRoutes } from './routes/export.ts';
-import { historyRoutes } from './routes/history.ts';
-import { importRoutes } from './routes/import.ts';
-import { knowledgeRoutes } from './routes/knowledge.ts';
-import { listsRoutes } from './routes/lists.ts';
-import { plansRoutes } from './routes/plans.ts';
-import { problemsRoutes } from './routes/problems.ts';
-import { reviewsRoutes } from './routes/reviews.ts';
-import { settingsRoutes } from './routes/settings.ts';
-import { shellAuthRoutes } from './routes/shellAuth.ts';
-import { qojAgentRoutes } from './routes/qojAgent.ts';
-import { statsRoutes } from './routes/stats.ts';
-import { syncRoutes } from './routes/sync.ts';
-import { templatesRoutes } from './routes/templates.ts';
-import { todayRoutes } from './routes/today.ts';
-import { updateRoutes, APP_VERSION } from './routes/update.ts';
-import { uploadsRoutes } from './routes/uploads.ts';
-import { appearanceRoutes } from './routes/appearance.ts';
-import { widgetRoutes, setWidgetPublicDir } from './routes/widget.ts';
-import { mcpRoutes } from './routes/mcp.ts';
-import { notesRoutes } from './routes/notes.ts';
-import { submissionRoutes } from './routes/submissions.ts';
+import type { Db } from './db/index.ts';
 import { setSchemaSql } from './db/index.ts';
-import { setBuiltinBankJson, seedBuiltinBank } from './db/builtinBank.ts';
+import { setBuiltinBankJson } from './db/builtinBank.ts';
 import { setPromptTemplate } from './plans/planService.ts';
-import { aiRoutes, setAssistantPromptTemplate, setTitlePromptTemplate } from './routes/ai.ts';
-import { listPlatformIds } from './platform/index.ts';
+import { setAssistantPromptTemplate, setTitlePromptTemplate } from './routes/ai.ts';
 import { setTaxonomyJson } from './knowledge/taxonomy.ts';
 import { setRulesJson } from './knowledge/ruleEngine.ts';
-import { initKnowledgeStore, loadAnnotationsIntoDb, purgeAiAnnotations } from './knowledge/store.ts';
 import { setBundledTypstBinary } from './templates/typst.ts';
+import { setBundledPluginsDir } from './plugins/index.ts';
+import { bootData, loadPluginsBeforeServe, rebuildKnowledgeIndex } from './boot.ts';
+import { buildApp } from './app.ts';
+import { APP_VERSION } from './routes/update.ts';
 
 const CLIENT_DIST_PREFIX = 'client-dist/';
 const WIDGET_FILES = ['widget.html'];
@@ -81,16 +51,13 @@ export interface StartedServer {
   port: number;
   config: AppConfig;
   db: Db;
+  webDavSync: import('./data-sync/service.ts').WebDavSync;
 }
 
-export function startServer(
-  boundHost: string = process.env.HOST ?? '127.0.0.1',
-): StartedServer {
+export function startServer(boundHost: string = process.env.HOST ?? '127.0.0.1'): StartedServer {
   const config = loadConfigForRuntime();
   if (isSea()) {
-    setBundledTypstBinary(
-      assetToBuffer(getAsset('vendor/typst') as ArrayBuffer | Buffer),
-    );
+    setBundledTypstBinary(assetToBuffer(getAsset('vendor/typst') as ArrayBuffer | Buffer));
     // 随应用附带的官方插件包（安装包里就带着，首启自动装）：解到临时目录待安装
     resolveBundledPluginsDir();
   }
@@ -106,149 +73,21 @@ export function startServer(
   setTaxonomyJson(readTextAsset('src/knowledge/taxonomy.json'));
   setRulesJson(readTextAsset('src/knowledge/rules.json'));
 
-  // 恢复点回滚：必须在 createDb 之前应用（覆盖数据库文件）——与 index.ts 同序，
-  // 漏了它 SEA 版「设置 → 备份 → 恢复」的重启生效永远不发生，且 pending 标记残留导致该备份无法删除
-  const restored = applyPendingRestore(config.dbPath, config.dataDir);
-  const db = createDb(config.dbPath);
-  const webDavSync = new WebDavSync(db, config.dataDir);
-  if (restored) webDavSync.resetBaseline();
-  seedBuiltinBank(db); // 内置题库播种：版本变化时 upsert 一次，日常启动零开销
-  // 账号级凭据迁移（幂等）：与 index.ts 同序——漏了它，pre-0.9 升级的打包版/Docker 用户
-  // 的平台级旧 Cookie 永远不会播种到账号槽位，所有账号同步报「未配置 Cookie」
-  try {
-    if (migratePlatformCookieToAccounts(db)) {
-      console.log('[accountCreds] 已将平台级 Cookie 迁移到各绑定账号');
-    }
-  } catch (e) {
-    console.error(`[accountCreds] 平台级 Cookie 迁移失败（不影响启动）: ${(e as Error).message}`);
-  }
-  // 后台分批续拉调度器：截断的同步按平台节奏自动续拉下一批。SEA 与 Docker（非 SEA 分支）
-  // 都走本入口，漏装配会让「已截断、待续拉」的同步永远停在第一轮
-  configureSyncScheduler({ db });
-  // 拉取速度全局倍率：从设置恢复（缺失/越界 → 收敛为默认 1× = 安全下限）。
-  // 节流层每次请求实时读取该值，此处一次下发即对整个进程生效
-  const intervalScaleRow = db
-    .prepare('SELECT value FROM settings WHERE key = ?')
-    .get('sync.requestIntervalScale') as { value: string } | undefined;
-  setRequestIntervalScale(Number(intervalScaleRow?.value));
-  // 知识点管线：JSONL 源真相 → SQLite 索引幂等重建（无 JSONL 时零开销）
-  initKnowledgeStore(config.dataDir);
-  // 每日首次启动自动备份（settings 键幂等）；失败不阻塞启动——与 index.ts 同口径，
-  // 漏了它 SEA 版永远没有每日备份
-  try {
-    const daily = maybeDailyBackup(db);
-    if (daily.created) console.log(`[backup] 已创建每日备份 ${daily.file}`);
-  } catch (e) {
-    console.error(`[backup] 每日备份失败（不影响启动）: ${(e as Error).message}`);
-  }
-  if (webDavSync.recoverAnnotations()) {
-    try {
-      const purged = purgeAiAnnotations(db, { dataDir: config.dataDir });
-      if (purged.deleted > 0 || purged.tombstones > 0) {
-        console.log(`[knowledge] 已清理 AI 标注: 删除 ${purged.deleted} 条，写入 ${purged.tombstones} 个 tombstone`);
-      }
-    } catch (e) {
-      console.error(`[knowledge] AI 标注清理失败（不影响启动）: ${(e as Error).message}`);
-    }
-    try {
-      const loaded = loadAnnotationsIntoDb(db, config.dataDir);
-      if (loaded.lines > 0) {
-        console.log(`[knowledge] 已从 JSONL 重建索引: ${loaded.inserted} 条标注 / ${loaded.problems} 题`);
-      }
-    } catch (e) {
-      console.error(`[knowledge] JSONL 索引重建失败（不影响启动）: ${(e as Error).message}`);
-    }
-  }
+  // 数据库与启动期副作用（恢复点回滚、播种、迁移、调度器、每日备份）统一走 boot.ts
+  const { db, webDavSync } = bootData(config);
 
-  const app = express();
-  // Host 头校验（防 DNS rebinding）：与 index.ts 同口径，且必须早于所有路由——本应用全站
-  // 零鉴权，安全边界全靠「默认只绑回环」；浏览器里的恶意页面可用 DNS rebinding 绕过它，
-  // 以「同源」身份读走全部配置、调用全部写接口（例如把已存提供商的 baseURL 改到攻击者
-  // 主机，此后用户自己的 AI 对话就会把真 Key 送出去）。
-  //
-  // ⚠ 本文件是 build-exe.mjs 的唯一 entryPoints，即**桌面版 icpc-core.exe 的真实入口**，
-  // 其非 SEA 分支同时是 Docker 镜像的运行入口。此前只装了 index.ts（tsx 开发），打包版
-  // 与 Docker 部署完全没有这道防线；守卫见 test/dual-entry-api-parity.test.ts。
-  //
-  // 判定与 index.ts 一致：仅绑定回环时启用；显式绑 0.0.0.0（Docker 的 HOST）时不校验——
-  // 那是操作者主动选择的暴露，Host 会是任意域名，校验只会误伤。
-  app.use(hostGuard(boundHost));
-app.use(csrfGuard());
-  // gzip/br 压缩：必须在所有路由与 express.static 之前——compression 在响应头写出时才
-  // 决定是否压缩，挂到静态资源后面就只对之后注册的中间件生效。远程访问时前端产物
-  // （约 6 MB JS/CSS）与 JSON 响应都能小一个数量级。SSE（/api/ai/chat）由 filter 显式排除，
-  // 见 middleware.compressionMiddleware。
-  app.use(compressionMiddleware());
-  // 12 MiB：与 index.ts 对齐——/api/ai/chat 允许每条消息带 8 个附件、单个 textContent 上限
-  // 1 MiB，加整封对话历史上行；2mb 会让这类合法请求在进入路由前就被 body-parser 拒掉。
-  // （sea.ts 的非 SEA 分支也是 Docker 镜像的运行入口，Docker 部署走同一条限制）
-  app.use(express.json({ limit: '12mb' }));
-  app.use(securityHeaders);
-
-  app.use('/api/import', importRoutes(db));
-  app.use('/api/sync', syncRoutes(db));
-  app.use('/api/stats', statsRoutes(db));
-  app.use('/api/plans', plansRoutes(db, () => aiConfigFromDb(db, config)));
-  app.use('/api/ai', aiRoutes(db, () => aiConfigFromDb(db, config)));
-  app.use('/api/lists', listsRoutes(db, () => aiConfigFromDb(db, config)));
-  app.use('/api/knowledge', knowledgeRoutes(db));
-  app.use('/api/export', exportRoutes(db));
-  app.use('/api/problems', problemsRoutes(db));
-  app.use('/api/history', historyRoutes(db));
-  app.use('/api/notes', notesRoutes(db));
-  app.use('/api/submissions', submissionRoutes(db));
-  app.use('/api/reviews', reviewsRoutes(db));
-  app.use('/api/uploads', uploadsRoutes({ uploadsDir: path.join(config.dataDir, 'uploads') }));
-  app.use('/api/appearance', appearanceRoutes(config.dataDir));
-  app.use('/api/today', todayRoutes(db));
-  app.use('/api/templates', templatesRoutes(db, { dataDir: config.dataDir }));
-  app.use('/api/contests', contestsRoutes(db));
-  app.use('/api/checkins', checkinsRoutes(db));
-  app.use('/api/settings', settingsRoutes(db, config));
-  // 外置插件管理（与 index.ts 同口径，双入口必须同步——见 test/dual-entry-api-parity.test.ts）
-  app.use('/api/plugins', pluginsRoutes(db, { dataDir: config.dataDir }));
-  // 桌面壳凭据桥：登录窗口抓取 Cookie / QOJ 保活的中转。⚠ 服务器装配代码在 index.ts（dev）
-  // 与本文件（SEA 打包）各有一份，新增路由必须两处同步——守卫见 test/dual-entry-api-parity.test.ts
-  app.use('/api/settings/shell-auth', shellAuthRoutes(db));
-  // QOJ WebView 同源代理：壳注入到 qoj.ac 页面的守护脚本经此领任务/回传 HTML（与 index.ts 同口径）
-  app.use('/api/qoj-agent', qojAgentRoutes());
-  app.use('/api/backups', backupsRoutes(db));
-  app.use('/api/webdav-sync', webDavSyncRoutes(webDavSync));
-  webDavSync.start();
-  app.use('/api/update', updateRoutes(config, () => createBackup(db, 'pre-upgrade')));
-  // MCP 端点：外部 agent 经 http://127.0.0.1:<port>/mcp 操控本软件（工具层 = /api/* 回环代理，
-  // 见 src/mcp/）。⚠ 与 index.ts（tsx dev）双入口同步——漏装则桌面版/Docker 上外部 agent 连不上
-  app.use('/mcp', mcpRoutes());
   // widget 静态目录必须先注入再创建 router（express.static 创建时捕获目录值）
-  setWidgetPublicDir(resolveWidgetDir());
-  app.use('/widget', widgetRoutes());
-
-  // 前端 SPA：静态资源 + BrowserRouter 刷新兜底。缓存头按「文件名是否带内容哈希」分流，
-  // 见 spa-static.ts——assets/ 下 immutable 一年，index.html 必须 no-cache（升级后要拿到新入口）
-  const distDir = resolveClientDist();
-  if (distDir) {
-    app.use(spaStaticRoutes(distDir));
-  }
-
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      ok: true,
-      time: new Date().toISOString(),
-      // 运行时平台清单（含外置插件带来的平台）
-      platforms: listPlatformIds(),
-      // 只回数据目录（About 页迁移/备份指引用），不回完整 db 文件路径：本端点无鉴权，
-      // 绝对路径里的用户名/安装位置属于不必要的暴露面（优化计划 #78）
-      dataDir: path.dirname(config.dbPath),
-      version: APP_VERSION,
-      sea: isSea(),
-    });
+  const app = buildApp({
+    db,
+    config,
+    webDavSync,
+    host: boundHost,
+    widgetDir: resolveWidgetDir(),
+    clientDistDir: resolveClientDist(),
   });
 
-  // 全局错误中间件：必须放在所有路由之后
-  app.use(errorHandler);
-
   const port = Number(process.env.PORT ?? config.port);
-  return { app, port, config, db };
+  return { app, port, config, db, webDavSync };
 }
 
 // ---------- 资源解析 ----------
@@ -334,10 +173,7 @@ function resolveWidgetDir(): string {
   }
   const dir = fs.mkdtempSync(path.join(tmpdir(), 'icpc-widget-'));
   for (const name of WIDGET_FILES) {
-    fs.writeFileSync(
-      path.join(dir, name),
-      assetToBuffer(getAsset(`public/${name}`) as ArrayBuffer | Buffer),
-    );
+    fs.writeFileSync(path.join(dir, name), assetToBuffer(getAsset(`public/${name}`) as ArrayBuffer | Buffer));
   }
   widgetDirCache = dir;
   return dir;
@@ -354,9 +190,9 @@ function resolveBundledPluginsDir(): void {
   if (bundledPluginsTempDir) return;
   let index: { plugins?: Array<{ file?: unknown }> };
   try {
-    index = JSON.parse(
-      assetToString(getAsset('bundled-plugins/index.json') as ArrayBuffer | string),
-    ) as { plugins?: Array<{ file?: unknown }> };
+    index = JSON.parse(assetToString(getAsset('bundled-plugins/index.json') as ArrayBuffer | string)) as {
+      plugins?: Array<{ file?: unknown }>;
+    };
   } catch {
     return;
   }
@@ -391,7 +227,12 @@ function cleanupSeaTempDirs(): void {
   for (const dir of [clientDistDir, widgetDirCache, bundledPluginsTempDir]) {
     if (!dir) continue;
     const base = path.basename(dir);
-    if (!base.startsWith('icpc-web-') && !base.startsWith('icpc-widget-') && !base.startsWith('icpc-plugins-')) continue;
+    if (
+      !base.startsWith('icpc-web-') &&
+      !base.startsWith('icpc-widget-') &&
+      !base.startsWith('icpc-plugins-')
+    )
+      continue;
     try {
       fs.rmSync(dir, { recursive: true, force: true });
     } catch {
@@ -457,9 +298,9 @@ if (isSea()) {
   process.on('exit', cleanupSeaTempDirs);
   try {
     // SEA 分支只绑回环（listenOn 硬编码），显式传入以免校验口径与实际绑定地址脱节
-    const { app, config, db } = startServer('127.0.0.1');
-    const desiredPort = Number(process.env.PORT ?? config.port);
-    bootSea(app, config, db, desiredPort).catch((e: unknown) => {
+    const started = startServer('127.0.0.1');
+    const desiredPort = Number(process.env.PORT ?? started.config.port);
+    bootSea(started, desiredPort).catch((e: unknown) => {
       void fatal(errMessage(e));
     });
   } catch (e) {
@@ -470,43 +311,8 @@ if (isSea()) {
   // HOST 供容器部署显式覆盖（Docker 里必须绑 0.0.0.0，端口映射才对外可达）
   const host = process.env.HOST ?? '127.0.0.1';
   // 校验口径必须与实际绑定地址一致（绑 0.0.0.0 时不校验，见 hostGuard）
-  const { app, port, db } = startServer(host);
-  void bootServer(app, db, port, host);
-}
-
-/**
- * 监听前加载外置插件（幂等：已加载的插件不会重复注册）。
- *
- * **绝不抛出**：插件坏了只记错误（installed_plugins.last_error），不阻断应用启动 ——
- * 这是「官方列表/下载失败、单个插件损坏都不能影响应用可用」这条要求的落地位置。
- */
-async function loadPluginsBeforeServe(db: Db, config: AppConfig): Promise<void> {
-  // 随应用附带的官方插件：首次启动自动装好（已装过的不动；用户卸载过的不再装回）。
-  // 必须在 loadAllPlugins 之前：升级上来的用户正是在这一步拿到全部 OJ 平台。
-  try {
-    const seeded = await seedBundledPlugins(db, config.dataDir);
-    if (seeded.installed.length > 0) {
-      console.log(`[plugins] 已安装随应用附带的插件: ${seeded.installed.join(', ')}`);
-    }
-    for (const f of seeded.failed) {
-      console.warn(`[plugins] 随应用插件 ${f.id} 安装失败（可稍后在插件页重装）: ${f.error}`);
-    }
-  } catch (e) {
-    console.error(`[plugins] 随应用插件安装失败（不影响启动）: ${(e as Error).message}`);
-  }
-  try {
-    const result = await loadAllPlugins(db, config.dataDir);
-    if (result.loaded.length > 0) {
-      console.log(`[plugins] 已加载插件: ${result.loaded.join(', ')}`);
-    }
-    if (result.failed.length > 0) {
-      console.warn(`[plugins] 部分插件加载失败: ${result.failed.map((f) => f.id).join(', ')}`);
-    }
-  } catch (e) {
-    console.error(`[plugins] 插件加载失败（不影响启动）: ${(e as Error).message}`);
-  }
-  // 插件带来的平台登记进 platforms 表（problems / submissions 的 platform 列有外键指向它）
-  seedRuntimePlatforms(db);
+  const started = startServer(host);
+  void bootServer(started, host);
 }
 
 /**
@@ -516,8 +322,9 @@ async function loadPluginsBeforeServe(db: Db, config: AppConfig): Promise<void> 
  * 端口——容器看起来「起来了」但访问不通，比启动失败更难排查。所以这里端口冲突就
  * 明确报错退出，由部署者决定改 PORT 还是释放端口。
  */
-async function bootServer(app: Express, db: Db, port: number, host: string): Promise<void> {
-  await loadPluginsBeforeServe(db, loadConfigForRuntime());
+async function bootServer(started: StartedServer, host: string): Promise<void> {
+  const { app, config, db, webDavSync, port } = started;
+  await loadPluginsBeforeServe(db, config);
   let server: Server;
   try {
     server = await listenOn(app, port, host);
@@ -536,6 +343,8 @@ async function bootServer(app: Express, db: Db, port: number, host: string): Pro
   console.log(`[server] listening on http://${displayHost}:${port}`);
   console.log(`[server] widget page: http://localhost:${port}/widget`);
   installShutdown(server, db);
+  rebuildKnowledgeIndex(db, webDavSync, config);
+  webDavSync.start();
 }
 
 /**
@@ -654,7 +463,8 @@ function installShutdown(server: Server, db: Db): void {
  * - 只监听 127.0.0.1，避免 Windows 首次运行弹出防火墙授权窗口
  * - 就绪后自动打开默认浏览器，并展示“勿关窗口”等中文提示
  */
-async function bootSea(app: Express, config: AppConfig, db: Db, desiredPort: number): Promise<void> {
+async function bootSea(started: StartedServer, desiredPort: number): Promise<void> {
+  const { app, config, db, webDavSync } = started;
   // 外置插件在**开始监听之前**加载完：startServer 是同步的，路由虽然已经装配好
   // （它们请求时才查平台注册表），但插件若在 listen 之后才注册，启动瞬间的请求会看不到
   // 插件平台。放在这里既不影响启动速度的感知，也消除了这个窗口。
@@ -702,6 +512,8 @@ async function bootSea(app: Express, config: AppConfig, db: Db, desiredPort: num
   serving = true;
   installShutdown(server, db);
   writeRuntimePortFile(config, port);
+  rebuildKnowledgeIndex(db, webDavSync, config);
+  webDavSync.start();
   const url = `http://localhost:${port}`;
   console.log(banner(url, APP_VERSION));
   // 桌面壳（Tauri）拉起的嵌入模式：窗口由壳提供，不再抢占默认浏览器

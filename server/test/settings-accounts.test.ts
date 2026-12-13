@@ -10,8 +10,17 @@ import { createDb, type Db } from '../src/db/index.ts';
 import { settingsRoutes } from '../src/routes/settings.ts';
 import { DEFAULT_CONFIG } from '../src/config.ts';
 import { DEFAULT_USER_ID } from '../src/constants.ts';
+import { decryptSettingValue } from '../src/secretStore.ts';
 
 let db: Db;
+
+/** Cookie / 账号凭据现在加密落库：断言原文时经此解密（明文遗留值原样返回）。 */
+function cookiePlain(key: string): string | undefined {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  return decryptSettingValue(row?.value, DEFAULT_CONFIG) ?? undefined;
+}
 
 async function withServer(fn: (db: Db, base: string) => Promise<void>): Promise<void> {
   db = createDb(':memory:');
@@ -47,7 +56,10 @@ test('binding a new handle on a bound platform adds a second account, existing d
       .prepare('SELECT handle, last_sync_at, enabled FROM platform_accounts WHERE platform = ? ORDER BY id')
       .all('codeforces') as Array<{ handle: string; last_sync_at: string | null; enabled: number }>;
     assert.equal(rows.length, 2, '同平台两个账号并存');
-    assert.deepEqual(rows.map((r) => r.handle), ['alice', 'bob']);
+    assert.deepEqual(
+      rows.map((r) => r.handle),
+      ['alice', 'bob'],
+    );
     assert.equal(rows[0]!.last_sync_at, '2026-01-01T00:00:00.000Z', '旧账号增量起点不动');
     assert.equal(rows[1]!.last_sync_at, null, '新账号从未同步 → 下次全量');
     assert.equal(rows[1]!.enabled, 1);
@@ -107,9 +119,9 @@ test('disable / re-enable an account', async () => {
       body: JSON.stringify({ platform: 'codeforces', handle: 'alice', enabled: false }),
     });
     assert.equal(off.status, 200);
-    const acc = db
-      .prepare("SELECT enabled FROM platform_accounts WHERE platform = 'codeforces'")
-      .get() as { enabled: number };
+    const acc = db.prepare("SELECT enabled FROM platform_accounts WHERE platform = 'codeforces'").get() as {
+      enabled: number;
+    };
     assert.equal(acc.enabled, 0);
 
     // 非法 body → 400
@@ -178,7 +190,10 @@ test('remove account deletes its submissions, creates a restore point, other acc
     const handles = db
       .prepare('SELECT handle FROM platform_accounts WHERE platform = ? ORDER BY id')
       .all('codeforces') as Array<{ handle: string }>;
-    assert.deepEqual(handles.map((h) => h.handle), ['bob']);
+    assert.deepEqual(
+      handles.map((h) => h.handle),
+      ['bob'],
+    );
     assert.equal(
       (db.prepare("SELECT COUNT(*) AS c FROM submissions WHERE account = 'alice'").get() as { c: number }).c,
       0,
@@ -226,12 +241,14 @@ test('rename migrates binding, submissions and credential slot atomically', asyn
        VALUES (?, 'codeforces', 'typo-name', (SELECT id FROM problems WHERE platform='codeforces' AND problem_key='1919A'), 'AC', '2026-01-01T00:00:00.000Z', 'e-1')`,
     ).run(DEFAULT_USER_ID);
     // 该账号的凭据槽位（账号级 Cookie）
-    db.prepare(
-      "INSERT INTO settings (key, value) VALUES ('accountCreds.codeforces', ?)",
-    ).run(JSON.stringify({ 'typo-name': { cookie: '_uid=x' } }));
+    db.prepare("INSERT INTO settings (key, value) VALUES ('accountCreds.codeforces', ?)").run(
+      JSON.stringify({ 'typo-name': { cookie: '_uid=x' } }),
+    );
 
     // 改名：账号行、提交归属、凭据槽位一起迁移；last_sync_at 保留
-    db.prepare("UPDATE platform_accounts SET last_sync_at = '2026-02-02T00:00:00.000Z' WHERE handle = 'typo-name'").run();
+    db.prepare(
+      "UPDATE platform_accounts SET last_sync_at = '2026-02-02T00:00:00.000Z' WHERE handle = 'typo-name'",
+    ).run();
     const res = await fetch(`${base}/accounts/rename`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -250,12 +267,12 @@ test('rename migrates binding, submissions and credential slot atomically', asyn
       '提交归属迁移到新 handle',
     );
     assert.equal(
-      (db.prepare("SELECT COUNT(*) AS c FROM submissions WHERE account = 'typo-name'").get() as { c: number }).c,
+      (db.prepare("SELECT COUNT(*) AS c FROM submissions WHERE account = 'typo-name'").get() as { c: number })
+        .c,
       0,
     );
-    const creds = JSON.parse(
-      (db.prepare("SELECT value FROM settings WHERE key = 'accountCreds.codeforces'").get() as { value: string }).value,
-    ) as Record<string, { cookie?: string }>;
+    const credsJson = cookiePlain('accountCreds.codeforces') ?? '{}';
+    const creds = JSON.parse(credsJson) as Record<string, { cookie?: string }>;
     assert.equal(creds['typo-name'], undefined, '旧凭据槽位清掉');
     assert.equal(creds['alice']?.cookie, '_uid=x', '凭据槽位随改名迁移');
 
@@ -323,11 +340,15 @@ test('accounts/rename: 参赛记录与增量游标随账号一起迁移（不留
     // 两表都迁到新 handle：否则新 handle 在 participation_sync 里没有行，
     // 会被判为「从未同步」而触发参赛记录全量重拉，旧 handle 的行则永久残留
     assert.deepEqual(
-      (db.prepare('SELECT account FROM participated_contests').all() as Array<{ account: string }>).map((r) => r.account),
+      (db.prepare('SELECT account FROM participated_contests').all() as Array<{ account: string }>).map(
+        (r) => r.account,
+      ),
       ['newname'],
     );
     assert.deepEqual(
-      (db.prepare('SELECT account FROM participation_sync').all() as Array<{ account: string }>).map((r) => r.account),
+      (db.prepare('SELECT account FROM participation_sync').all() as Array<{ account: string }>).map(
+        (r) => r.account,
+      ),
       ['newname'],
     );
     // backlog_done 一并保留（否则会重新翻完整页历史）
@@ -352,7 +373,9 @@ test('accounts/rename: 目标 handle 残留过参赛记录时改名不撞主键'
     });
     assert.equal(res.status, 200, '残留行不得让改名因 UNIQUE 冲突而 500');
     assert.deepEqual(
-      (db.prepare('SELECT DISTINCT account FROM participated_contests').all() as Array<{ account: string }>).map((r) => r.account),
+      (
+        db.prepare('SELECT DISTINCT account FROM participated_contests').all() as Array<{ account: string }>
+      ).map((r) => r.account),
       ['to1'],
     );
   });
@@ -387,14 +410,23 @@ test('accounts/rename: 同步历史（sync_runs.handle）与游标一并迁移�
     assert.equal(res.status, 200);
 
     const runs = db.prepare('SELECT handle, imported, skipped, truncated FROM sync_runs').all() as Array<{
-      handle: string; imported: number; skipped: number; truncated: number;
+      handle: string;
+      imported: number;
+      skipped: number;
+      truncated: number;
     }>;
-    assert.deepEqual(runs.map((r) => r.handle), ['newname'], '同步历史随账号改名，旧 handle 不得残留');
+    assert.deepEqual(
+      runs.map((r) => r.handle),
+      ['newname'],
+      '同步历史随账号改名，旧 handle 不得残留',
+    );
     assert.equal(runs[0]!.imported, 42, '历史数据原样保留（只换归属，不改内容）');
     assert.equal(runs[0]!.skipped, 3);
 
     const acc = db
-      .prepare("SELECT last_sync_at, sync_truncated, backfill_page FROM platform_accounts WHERE handle = 'newname'")
+      .prepare(
+        "SELECT last_sync_at, sync_truncated, backfill_page FROM platform_accounts WHERE handle = 'newname'",
+      )
       .get() as { last_sync_at: string | null; sync_truncated: number; backfill_page: number | null };
     assert.equal(acc.last_sync_at, '2026-02-02T00:00:00.000Z', '增量起点保留');
     assert.equal(acc.sync_truncated, 1, '补全标记保留（不重头拉）');
@@ -411,21 +443,30 @@ test('accounts/remove: 参赛记录与增量游标随账号一起清除', async 
   const fileDb = createDb(path.join(dir, 'icpc.db'));
   const app = express();
   app.use(express.json());
-  app.use('/api/settings', settingsRoutes(fileDb, { ...DEFAULT_CONFIG, dbPath: path.join(dir, 'icpc.db'), dataDir: dir }));
+  app.use(
+    '/api/settings',
+    settingsRoutes(fileDb, { ...DEFAULT_CONFIG, dbPath: path.join(dir, 'icpc.db'), dataDir: dir }),
+  );
   const srv = await listenForTest(app);
   const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/settings`;
   try {
-    fileDb.prepare(
-      "INSERT INTO platform_accounts (user_id, platform, handle, enabled) VALUES (?, 'codeforces', 'goner', 1)",
-    ).run(DEFAULT_USER_ID);
-    fileDb.prepare(
-      `INSERT INTO participated_contests (user_id, platform, account, contest_id, name, fetched_at)
+    fileDb
+      .prepare(
+        "INSERT INTO platform_accounts (user_id, platform, handle, enabled) VALUES (?, 'codeforces', 'goner', 1)",
+      )
+      .run(DEFAULT_USER_ID);
+    fileDb
+      .prepare(
+        `INSERT INTO participated_contests (user_id, platform, account, contest_id, name, fetched_at)
        VALUES (?, 'codeforces', 'goner', 'c1', 'Round 1', '2026-01-01T00:00:00.000Z')`,
-    ).run(DEFAULT_USER_ID);
-    fileDb.prepare(
-      `INSERT INTO participation_sync (user_id, platform, account, last_sync_at, backlog_done)
+      )
+      .run(DEFAULT_USER_ID);
+    fileDb
+      .prepare(
+        `INSERT INTO participation_sync (user_id, platform, account, last_sync_at, backlog_done)
        VALUES (?, 'codeforces', 'goner', '2026-01-01T00:00:00.000Z', 1)`,
-    ).run(DEFAULT_USER_ID);
+      )
+      .run(DEFAULT_USER_ID);
 
     const res = await fetch(`${base}/accounts/remove`, {
       method: 'POST',
@@ -434,8 +475,14 @@ test('accounts/remove: 参赛记录与增量游标随账号一起清除', async 
     });
     assert.equal(res.status, 200);
     // 「删除账号」承诺清掉该账号数据，就不该留下无主的参赛记录与游标
-    assert.equal((fileDb.prepare('SELECT COUNT(*) AS c FROM participated_contests').get() as { c: number }).c, 0);
-    assert.equal((fileDb.prepare('SELECT COUNT(*) AS c FROM participation_sync').get() as { c: number }).c, 0);
+    assert.equal(
+      (fileDb.prepare('SELECT COUNT(*) AS c FROM participated_contests').get() as { c: number }).c,
+      0,
+    );
+    assert.equal(
+      (fileDb.prepare('SELECT COUNT(*) AS c FROM participation_sync').get() as { c: number }).c,
+      0,
+    );
   } finally {
     srv.close();
     fileDb.close();
@@ -527,9 +574,7 @@ test('cookies/reveal: 账号槽位返回自己的字段；槽位没有的不回�
 import { register, getAdapter } from '../src/adapters/registry.ts';
 import type { PlatformAdapter } from '../src/adapters/types.ts';
 
-function fakeLuoguAdapter(
-  checkAuth: PlatformAdapter['checkAuth'],
-): PlatformAdapter {
+function fakeLuoguAdapter(checkAuth: PlatformAdapter['checkAuth']): PlatformAdapter {
   return {
     platform: 'luogu',
     async fetchUserSubmissions() {
@@ -542,10 +587,12 @@ function fakeLuoguAdapter(
 
 test('POST /cookies/check uses body cookie when provided', async () => {
   const original = getAdapter('luogu');
-  register(fakeLuoguAdapter(async (opts) => ({
-    ok: opts.cookie === 'fresh',
-    message: opts.cookie === 'fresh' ? 'Cookie 有效' : '过期',
-  })));
+  register(
+    fakeLuoguAdapter(async (opts) => ({
+      ok: opts.cookie === 'fresh',
+      message: opts.cookie === 'fresh' ? 'Cookie 有效' : '过期',
+    })),
+  );
   await withServer(async (_db, base) => {
     const res = await fetch(`${base}/cookies/check`, {
       method: 'POST',
@@ -612,9 +659,7 @@ test('cookies/check passes bound account handle to adapter checkAuth', async () 
       `INSERT INTO platform_accounts (user_id, platform, handle, enabled)
        VALUES (?, 'daimayuan', '5441', 1)`,
     ).run(DEFAULT_USER_ID);
-    db.prepare(
-      "INSERT INTO settings (key, value) VALUES ('cookie.daimayuan', 'sid=tok')",
-    ).run();
+    db.prepare("INSERT INTO settings (key, value) VALUES ('cookie.daimayuan', 'sid=tok')").run();
 
     // 通过临时替换 daimayuan 适配器捕获 checkAuth 收到的参数
     const { register, getAdapter } = await import('../src/adapters/registry.ts');
@@ -671,7 +716,9 @@ test('GET / returns sync.maxSubmissions default; POST /sync saves and validates'
     assert.equal(saved.jisuankePracticeSync, true);
     assert.equal(saved.requestIntervalScale, 1);
     // 持久化到 settings 表
-    const row = db.prepare("SELECT value FROM settings WHERE key = 'sync.maxSubmissions'").get() as { value: string };
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'sync.maxSubmissions'").get() as {
+      value: string;
+    };
     assert.equal(row.value, '800');
     // GET 回读已保存值
     const get2 = (await (await fetch(`${base}/`)).json()) as { sync: { maxSubmissions: number } };
@@ -699,8 +746,11 @@ test('cookies/check injects saved browser UA (QOJ cf_clearance 绑定 UA)', asyn
       `INSERT INTO platform_accounts (user_id, platform, handle, enabled)
        VALUES (?, 'qoj', 'hieZF123', 1)`,
     ).run(DEFAULT_USER_ID);
-    db.prepare("INSERT INTO settings (key, value) VALUES ('cookie.qoj', 'UOJSESSID=tok; cf_clearance=cf')").run();
-    const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('cookie.qoj', 'UOJSESSID=tok; cf_clearance=cf')",
+    ).run();
+    const ua =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
     db.prepare("INSERT INTO settings (key, value) VALUES ('ua.qoj', ?)").run(ua);
 
     const { register, getAdapter } = await import('../src/adapters/registry.ts');
@@ -738,13 +788,25 @@ async function saveFields(
   base: string,
   platform: string,
   cookieFields: Record<string, string>,
-): Promise<{ status: number; body: { ok?: boolean; fields?: string[]; hasUa?: boolean; configured?: boolean; error?: string } }> {
+): Promise<{
+  status: number;
+  body: { ok?: boolean; fields?: string[]; hasUa?: boolean; configured?: boolean; error?: string };
+}> {
   const res = await fetch(`${base}/cookies`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ platform, cookieFields }),
   });
-  return { status: res.status, body: (await res.json()) as { ok?: boolean; fields?: string[]; hasUa?: boolean; configured?: boolean; error?: string } };
+  return {
+    status: res.status,
+    body: (await res.json()) as {
+      ok?: boolean;
+      fields?: string[];
+      hasUa?: boolean;
+      configured?: boolean;
+      error?: string;
+    },
+  };
 }
 
 test('cookieFields: QOJ 两个 Cookie 按名分框（UOJSESSID / cf_clearance）+ 浏览器 UA 单字段增量保存', async () => {
@@ -756,25 +818,32 @@ test('cookieFields: QOJ 两个 Cookie 按名分框（UOJSESSID / cf_clearance）
     assert.deepEqual(r1.body.fields, ['UOJSESSID', 'cf_clearance']);
     assert.equal(r1.body.hasUa, false);
     assert.equal(
-      (db.prepare("SELECT value FROM settings WHERE key='cookie.qoj'").get() as { value: string }).value,
+      cookiePlain('cookie.qoj'),
       'UOJSESSID=sess-tok; cf_clearance=cf-tok',
       '整段粘贴应被分派成两个按名 Cookie 项',
     );
 
     // ② 再补 UA：两项 Cookie 必须原样保留（这是「只改一个字段」的核心回归）
-    const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0';
+    const ua =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0';
     const r2 = await saveFields(base, 'qoj', { ua });
     assert.equal(r2.body.hasUa, true);
     assert.equal(
-      (db.prepare("SELECT value FROM settings WHERE key='cookie.qoj'").get() as { value: string }).value,
+      cookiePlain('cookie.qoj'),
       'UOJSESSID=sess-tok; cf_clearance=cf-tok',
       'UA 不得写进 Cookie 头，且 Cookie 头不得被改动',
     );
-    assert.equal((db.prepare("SELECT value FROM settings WHERE key='ua.qoj'").get() as { value: string }).value, ua);
+    assert.equal(
+      (db.prepare("SELECT value FROM settings WHERE key='ua.qoj'").get() as { value: string }).value,
+      ua,
+    );
 
     // ③ 字段总数 = 3（两个 Cookie 按名分框 + 一个 configOnly 的 UA）
     const { cookieFieldsOf } = await import('../../shared/src/index.ts');
-    assert.deepEqual(cookieFieldsOf('qoj').map((f: { key: string }) => f.key), ['uojsessid', 'clearance', 'ua']);
+    assert.deepEqual(
+      cookieFieldsOf('qoj').map((f: { key: string }) => f.key),
+      ['uojsessid', 'clearance', 'ua'],
+    );
 
     // ④ 只提交旧键名 `session`（历史残留，已改名 uojsessid）应被拒绝，避免前端残留旧字段名时静默写坏数据
     const bad = await saveFields(base, 'qoj', { session: 'sess-only' });
@@ -788,21 +857,16 @@ test('cookieFields: 只补填一项时另一项保留（不再被空值覆盖）
     // 用洛谷双字段（_uid + __client_id）做这条回归：QOJ 的两项分别由独立输入框提交，
     // 逐项合并语义与洛谷一致，这里用洛谷即可覆盖同一段服务端逻辑。
     await saveFields(base, 'luogu', { clientId: 'abc-123' });
-    assert.equal(
-      (db.prepare("SELECT value FROM settings WHERE key='cookie.luogu'").get() as { value: string }).value,
-      '__client_id=abc-123',
-    );
+    assert.equal(cookiePlain('cookie.luogu'), '__client_id=abc-123');
     // 关键回归：只补填 _uid，已保存的 __client_id 必须保留
     const r2 = await saveFields(base, 'luogu', { uid: '1892580' });
     assert.equal(r2.status, 200);
-    const saved = (db.prepare("SELECT value FROM settings WHERE key='cookie.luogu'").get() as { value: string }).value;
-    assert.equal(saved, '_uid=1892580; __client_id=abc-123');
+    assert.equal(cookiePlain('cookie.luogu'), '_uid=1892580; __client_id=abc-123');
     assert.deepEqual(r2.body.fields, ['_uid', '__client_id']);
 
     // 覆盖其中一项：另一项仍保留
     const r3 = await saveFields(base, 'luogu', { clientId: 'xyz-999' });
-    const saved3 = (db.prepare("SELECT value FROM settings WHERE key='cookie.luogu'").get() as { value: string }).value;
-    assert.equal(saved3, '_uid=1892580; __client_id=xyz-999');
+    assert.equal(cookiePlain('cookie.luogu'), '_uid=1892580; __client_id=xyz-999');
     assert.equal(r3.body.ok, true);
   });
 });
@@ -810,18 +874,22 @@ test('cookieFields: 只补填一项时另一项保留（不再被空值覆盖）
 test('cookieFields: configOnly 字段（浏览器 UA）单独存储且不出现在 Cookie 头', async () => {
   await withServer(async (db, base) => {
     await saveFields(base, 'qoj', { clearance: 'cf_clearance=cf-tok; UOJSESSID=sess-token' });
-    const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const ua =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
     const r = await saveFields(base, 'qoj', { ua });
     assert.equal(r.status, 200);
     assert.equal(r.body.hasUa, true);
 
-    const cookie = (db.prepare("SELECT value FROM settings WHERE key='cookie.qoj'").get() as { value: string }).value;
+    const cookie = cookiePlain('cookie.qoj');
     assert.equal(cookie, 'UOJSESSID=sess-token; cf_clearance=cf-tok', 'UA 不得写进 Cookie 头');
-    const stored = (db.prepare("SELECT value FROM settings WHERE key='ua.qoj'").get() as { value: string }).value;
+    const stored = (db.prepare("SELECT value FROM settings WHERE key='ua.qoj'").get() as { value: string })
+      .value;
     assert.equal(stored, ua);
 
     // GET 必须告知前端 UA 已配置（否则表单会误判未配置）
-    const get1 = (await (await fetch(`${base}/`)).json()) as { cookies: Record<string, { configured: boolean; hasUa?: boolean }> };
+    const get1 = (await (await fetch(`${base}/`)).json()) as {
+      cookies: Record<string, { configured: boolean; hasUa?: boolean }>;
+    };
     assert.equal(get1.cookies.qoj?.configured, true);
     assert.equal(get1.cookies.qoj?.hasUa, true);
 
@@ -830,10 +898,7 @@ test('cookieFields: configOnly 字段（浏览器 UA）单独存储且不出现�
     assert.equal(r2.body.hasUa, false);
     const afterClear = db.prepare("SELECT value FROM settings WHERE key='ua.qoj'").get();
     assert.equal(afterClear, undefined);
-    assert.equal(
-      (db.prepare("SELECT value FROM settings WHERE key='cookie.qoj'").get() as { value: string }).value,
-      'UOJSESSID=sess-token; cf_clearance=cf-tok',
-    );
+    assert.equal(cookiePlain('cookie.qoj'), 'UOJSESSID=sess-token; cf_clearance=cf-tok');
   });
 });
 
@@ -849,7 +914,7 @@ test('cookieFields: 显式空串清空单个 Cookie 项；未知字段被拒绝'
     // 全部清空 → 记录被删除
     const r2 = await saveFields(base, 'luogu', { uid: '' });
     assert.equal(r2.body.configured, false);
-    assert.equal(db.prepare("SELECT value FROM settings WHERE key='cookie.luogu'").get(), undefined);
+    assert.equal(cookiePlain('cookie.luogu'), undefined);
 
     // 未知字段名 → 400（两端字段表必须一致，防止前端改名后静默写错）
     const bad = await saveFields(base, 'qoj', { nope: 'x' });
@@ -872,25 +937,17 @@ test('cookieFields: 洛谷/代码源字段同样支持单字段增量保存', as
   await withServer(async (db, base) => {
     // 洛谷两项：先只填 clientId，再补 uid
     await saveFields(base, 'luogu', { clientId: 'abc-123' });
-    const mid = (db.prepare("SELECT value FROM settings WHERE key='cookie.luogu'").get() as { value: string }).value;
-    assert.equal(mid, '__client_id=abc-123');
+    assert.equal(cookiePlain('cookie.luogu'), '__client_id=abc-123');
     await saveFields(base, 'luogu', { uid: '1892580' });
-    const final = (db.prepare("SELECT value FROM settings WHERE key='cookie.luogu'").get() as { value: string }).value;
-    assert.equal(final, '_uid=1892580; __client_id=abc-123');
+    assert.equal(cookiePlain('cookie.luogu'), '_uid=1892580; __client_id=abc-123');
 
     // 代码源 raw 字段：裸值与「Cookie: name=value」整段粘贴都能处理，
     // 且前缀剥离必须发生在前端拼装之后（否则会得到 sid=Cookie: sid=x）
     await saveFields(base, 'daimayuan', { sid: 'Cookie: sid=raw-sid-value' });
-    assert.equal(
-      (db.prepare("SELECT value FROM settings WHERE key='cookie.daimayuan'").get() as { value: string }).value,
-      'sid=raw-sid-value',
-    );
+    assert.equal(cookiePlain('cookie.daimayuan'), 'sid=raw-sid-value');
     // 只传裸值（前端已剥前缀的正常路径）
     await saveFields(base, 'daimayuan', { sid: 'raw-sid-2' });
-    assert.equal(
-      (db.prepare("SELECT value FROM settings WHERE key='cookie.daimayuan'").get() as { value: string }).value,
-      'sid=raw-sid-2',
-    );
+    assert.equal(cookiePlain('cookie.daimayuan'), 'sid=raw-sid-2');
   });
 });
 
@@ -975,4 +1032,3 @@ test('POST /cookies/identify：适配器未实现 identify / 平台非法时给�
     assert.match(cf.message, /手动填写|无法/);
   });
 });
-

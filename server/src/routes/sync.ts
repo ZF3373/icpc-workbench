@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { PlatformId, PlatformSyncStatus, SyncRun } from '../../../shared/src/index.ts';
 import { hasPlatform, listPlatformDescriptors } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
+import type { AppConfig } from '../config.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { syncPlatform } from '../adapters/sync.ts';
@@ -59,16 +60,22 @@ function deriveStatus(latest: SyncRun | undefined): PlatformSyncStatus {
   if (!latest) return 'never';
   if (latest.status === 'ok') return 'healthy';
   switch (latest.errorCode) {
-    case 'auth_expired': return 'auth_expired';
-    case 'rate_limited': return 'rate_limited';
-    case 'schema_changed': return 'schema_changed';
-    case 'manual_required': return 'manual_required';
-    case 'invalid_account': return 'invalid_account';
-    default: return 'degraded';
+    case 'auth_expired':
+      return 'auth_expired';
+    case 'rate_limited':
+      return 'rate_limited';
+    case 'schema_changed':
+      return 'schema_changed';
+    case 'manual_required':
+      return 'manual_required';
+    case 'invalid_account':
+      return 'invalid_account';
+    default:
+      return 'degraded';
   }
 }
 
-export function syncRoutes(db: Db): Router {
+export function syncRoutes(db: Db, appConfig?: AppConfig): Router {
   const r = Router();
 
   // GET /api/sync/runs?limit=50 → 同步任务历史（新→旧），供同步中心表格展示
@@ -76,9 +83,7 @@ export function syncRoutes(db: Db): Router {
     const n = Number(req.query.limit);
     const limit = Number.isInteger(n) ? Math.min(200, Math.max(1, n)) : 50;
     const rows = db
-      .prepare(
-        `SELECT * FROM sync_runs WHERE user_id = ? ORDER BY started_at DESC, id DESC LIMIT ?`,
-      )
+      .prepare(`SELECT * FROM sync_runs WHERE user_id = ? ORDER BY started_at DESC, id DESC LIMIT ?`)
       .all(DEFAULT_USER_ID, limit) as unknown as SyncRunRow[];
     res.json(rows.map(toSyncRun));
   });
@@ -92,7 +97,12 @@ export function syncRoutes(db: Db): Router {
       .prepare(
         'SELECT platform, handle, last_sync_at, enabled FROM platform_accounts WHERE user_id = ? ORDER BY platform, id',
       )
-      .all(DEFAULT_USER_ID) as Array<{ platform: string; handle: string; last_sync_at: string | null; enabled: number }>;
+      .all(DEFAULT_USER_ID) as Array<{
+      platform: string;
+      handle: string;
+      last_sync_at: string | null;
+      enabled: number;
+    }>;
     const latestStmt = db.prepare(
       'SELECT * FROM sync_runs WHERE user_id = ? AND platform = ? ORDER BY started_at DESC, id DESC LIMIT 1',
     );
@@ -141,8 +151,17 @@ export function syncRoutes(db: Db): Router {
   // 只包含平台配置状态与最近同步历史，不含任何 Cookie / API Key 原文。
   r.get('/diagnostics', (_req, res) => {
     const accounts = db
-      .prepare('SELECT platform, handle, last_sync_at, enabled, sync_truncated, backfill_page FROM platform_accounts WHERE user_id = ? ORDER BY platform')
-      .all(DEFAULT_USER_ID) as Array<{ platform: string; handle: string; last_sync_at: string | null; enabled: number; sync_truncated: number; backfill_page: number | null }>;
+      .prepare(
+        'SELECT platform, handle, last_sync_at, enabled, sync_truncated, backfill_page FROM platform_accounts WHERE user_id = ? ORDER BY platform',
+      )
+      .all(DEFAULT_USER_ID) as Array<{
+      platform: string;
+      handle: string;
+      last_sync_at: string | null;
+      enabled: number;
+      sync_truncated: number;
+      backfill_page: number | null;
+    }>;
     const runs = db
       .prepare('SELECT * FROM sync_runs WHERE user_id = ? ORDER BY started_at DESC, id DESC LIMIT 50')
       .all(DEFAULT_USER_ID) as unknown as SyncRunRow[];
@@ -154,17 +173,21 @@ export function syncRoutes(db: Db): Router {
       `生成时间：${new Date().toISOString()}`,
       '',
       '== 平台账号 ==',
-      ...accounts.map((a) =>
-        `- ${a.platform}: handle=${a.handle} enabled=${a.enabled} last_sync_at=${a.last_sync_at ?? '从未'} sync_truncated=${a.sync_truncated} backfill_page=${a.backfill_page ?? '-'}`),
+      ...accounts.map(
+        (a) =>
+          `- ${a.platform}: handle=${a.handle} enabled=${a.enabled} last_sync_at=${a.last_sync_at ?? '从未'} sync_truncated=${a.sync_truncated} backfill_page=${a.backfill_page ?? '-'}`,
+      ),
       '',
       '== 适配器开关 ==',
       ...adapterEnabled.map((a) => `- ${a.key} = ${a.value}`),
       '',
       '== 最近 50 次同步（新→旧） ==',
-      ...runs.map((r) =>
-        `- [${r.started_at}] ${r.platform} (${r.handle}) mode=${r.mode} status=${r.status}` +
-        ` imported=${r.imported} skipped=${r.skipped} waited=${r.waited_ms}ms duration=${r.duration_ms}ms` +
-        (r.error_code ? ` error=${r.error_code}: ${r.error_message ?? ''}` : '')),
+      ...runs.map(
+        (r) =>
+          `- [${r.started_at}] ${r.platform} (${r.handle}) mode=${r.mode} status=${r.status}` +
+          ` imported=${r.imported} skipped=${r.skipped} waited=${r.waited_ms}ms duration=${r.duration_ms}ms` +
+          (r.error_code ? ` error=${r.error_code}: ${r.error_message ?? ''}` : ''),
+      ),
     ];
     const body = lines.join('\r\n');
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -181,86 +204,96 @@ export function syncRoutes(db: Db): Router {
   // 结果按平台聚合（imported/errors 求和合并），批量进度仍以平台为粒度。
   // 每个账号沿用自身增量策略：AtCoder from_second / 牛客 since 截断 / CF·洛谷 已知提交号提前终止。
   // 未绑定账号的平台直接跳过；单平台失败不影响其余平台。
-  r.post('/all', asyncHandler(async (req, res) => {
-    const sel = (req.body ?? {}).accounts;
-    if (sel !== undefined && !Array.isArray(sel)) {
-      return res.status(400).json({ error: 'accounts 需为 [{ platform, handle }] 数组（省略则同步全部启用账号）' });
-    }
-    // 已停用的平台整体跳过（它的账号不会被同步）：与单平台同步一致，不在一键同步里报成一串失败
-    const read = snapshotLookup(readSettingsSnapshot(db));
-    const enabledPlatforms = new Set<string>(
-      listPlatformDescriptors()
-        .filter((p) => isPlatformEnabled(read, p.id as PlatformId))
-        .map((p) => p.id),
-    );
-    const enabledAccounts = (
-      db
-        .prepare(
-          'SELECT platform, handle FROM platform_accounts WHERE user_id = ? AND enabled = 1 ORDER BY platform, id',
-        )
-        .all(DEFAULT_USER_ID) as Array<{ platform: PlatformId; handle: string }>
-    ).filter((account) => enabledPlatforms.has(account.platform));
-    const accounts = Array.isArray(sel)
-      ? sel.map((item) => {
-          const platform = (item as { platform?: unknown })?.platform;
-          const handle = (item as { handle?: unknown })?.handle;
-          if (typeof platform !== 'string' || typeof handle !== 'string' || handle.trim() === '') {
-            return null;
-          }
-          return enabledAccounts.find((a) => a.platform === platform && a.handle === handle.trim()) ?? null;
-        })
-      : enabledAccounts;
-    if (Array.isArray(sel)) {
-      if (accounts.some((a) => a === null)) {
-        return res.status(400).json({
-          error: '勾选的账号不存在或已停用（可能刚被解绑/停用，请刷新后重新勾选）',
-        });
+  r.post(
+    '/all',
+    asyncHandler(async (req, res) => {
+      const sel = (req.body ?? {}).accounts;
+      if (sel !== undefined && !Array.isArray(sel)) {
+        return res
+          .status(400)
+          .json({ error: 'accounts 需为 [{ platform, handle }] 数组（省略则同步全部启用账号）' });
       }
-      if (accounts.length === 0) {
-        return res.status(400).json({ error: '未勾选任何账号' });
-      }
-    }
-    const targets = accounts as Array<{ platform: PlatformId; handle: string }>;
-    const platforms = [...new Set(targets.map((a) => a.platform))];
-    const results = [];
-    // 整批进度：前端据此画出「待同步 / 同步中 / 已完成 +N 条 / 失败」的完整队列，
-    // 而不是只知道「当前是谁」。finally 里收尾，异常路径也不留幽灵批次。
-    beginBatch(platforms);
-    try {
-      for (const platform of platforms) {
-        const started = Date.now();
-        const accountsOfPlatform = targets.filter((a) => a.platform === platform);
-        const aggregate = {
-          platform,
-          handle: accountsOfPlatform.map((a) => a.handle).join(','),
-          imported: 0,
-          skipped: 0,
-          errors: [] as string[],
-          truncated: false,
-          incremental: false,
-          accounts: [] as Array<{ handle: string; imported: number; skipped: number; errors: string[] }>,
-        };
-        for (const acc of accountsOfPlatform) {
-          const result = await syncPlatform(db, platform, acc.handle, { triggeredBy: 'all' });
-          aggregate.imported += result.imported;
-          aggregate.skipped += result.skipped;
-          aggregate.truncated = aggregate.truncated || result.truncated === true;
-          aggregate.incremental = aggregate.incremental || result.incremental === true;
-          aggregate.errors.push(...result.errors);
-          aggregate.accounts.push({ handle: acc.handle, imported: result.imported, skipped: result.skipped, errors: result.errors });
+      // 已停用的平台整体跳过（它的账号不会被同步）：与单平台同步一致，不在一键同步里报成一串失败
+      const read = snapshotLookup(readSettingsSnapshot(db));
+      const enabledPlatforms = new Set<string>(
+        listPlatformDescriptors()
+          .filter((p) => isPlatformEnabled(read, p.id as PlatformId))
+          .map((p) => p.id),
+      );
+      const enabledAccounts = (
+        db
+          .prepare(
+            'SELECT platform, handle FROM platform_accounts WHERE user_id = ? AND enabled = 1 ORDER BY platform, id',
+          )
+          .all(DEFAULT_USER_ID) as Array<{ platform: PlatformId; handle: string }>
+      ).filter((account) => enabledPlatforms.has(account.platform));
+      const accounts = Array.isArray(sel)
+        ? sel.map((item) => {
+            const platform = (item as { platform?: unknown })?.platform;
+            const handle = (item as { handle?: unknown })?.handle;
+            if (typeof platform !== 'string' || typeof handle !== 'string' || handle.trim() === '') {
+              return null;
+            }
+            return enabledAccounts.find((a) => a.platform === platform && a.handle === handle.trim()) ?? null;
+          })
+        : enabledAccounts;
+      if (Array.isArray(sel)) {
+        if (accounts.some((a) => a === null)) {
+          return res.status(400).json({
+            error: '勾选的账号不存在或已停用（可能刚被解绑/停用，请刷新后重新勾选）',
+          });
         }
-        completeBatchItem(platform, {
-          status: aggregate.errors.length > 0 ? 'failed' : 'ok',
-          imported: aggregate.imported,
-          ...(aggregate.errors.length > 0 ? { error: aggregate.errors[0]! } : {}),
-        });
-        results.push({ ...aggregate, durationMs: Date.now() - started });
+        if (accounts.length === 0) {
+          return res.status(400).json({ error: '未勾选任何账号' });
+        }
       }
-    } finally {
-      endBatch();
-    }
-    res.json({ results });
-  }));
+      const targets = accounts as Array<{ platform: PlatformId; handle: string }>;
+      const platforms = [...new Set(targets.map((a) => a.platform))];
+      const results = [];
+      // 整批进度：前端据此画出「待同步 / 同步中 / 已完成 +N 条 / 失败」的完整队列，
+      // 而不是只知道「当前是谁」。finally 里收尾，异常路径也不留幽灵批次。
+      beginBatch(platforms);
+      try {
+        for (const platform of platforms) {
+          const started = Date.now();
+          const accountsOfPlatform = targets.filter((a) => a.platform === platform);
+          const aggregate = {
+            platform,
+            handle: accountsOfPlatform.map((a) => a.handle).join(','),
+            imported: 0,
+            skipped: 0,
+            errors: [] as string[],
+            truncated: false,
+            incremental: false,
+            accounts: [] as Array<{ handle: string; imported: number; skipped: number; errors: string[] }>,
+          };
+          for (const acc of accountsOfPlatform) {
+            const result = await syncPlatform(db, platform, acc.handle, { triggeredBy: 'all', appConfig });
+            aggregate.imported += result.imported;
+            aggregate.skipped += result.skipped;
+            aggregate.truncated = aggregate.truncated || result.truncated === true;
+            aggregate.incremental = aggregate.incremental || result.incremental === true;
+            aggregate.errors.push(...result.errors);
+            aggregate.accounts.push({
+              handle: acc.handle,
+              imported: result.imported,
+              skipped: result.skipped,
+              errors: result.errors,
+            });
+          }
+          completeBatchItem(platform, {
+            status: aggregate.errors.length > 0 ? 'failed' : 'ok',
+            imported: aggregate.imported,
+            ...(aggregate.errors.length > 0 ? { error: aggregate.errors[0]! } : {}),
+          });
+          results.push({ ...aggregate, durationMs: Date.now() - started });
+        }
+      } finally {
+        endBatch();
+      }
+      res.json({ results });
+    }),
+  );
 
   // POST /api/sync/auto-continue/cancel  body: { platform }
   // 取消该平台的后台续拉（用户手动同步抢占、或明确不想再等），幂等：无排期时 cancelled=false。
@@ -279,49 +312,61 @@ export function syncRoutes(db: Db): Router {
   // days 为正整数时走「仅同步最近 N 天」窗口模式：补充拉取漏掉的历史，不改账号同步状态。
   // retry=true（同步中心/结果抽屉的「重试」按钮）：语义与手动同步相同，只把 triggered_by
   // 记为 retry，便于在历史里区分"用户主动重试失败平台"与"日常点同步"。
-  r.post('/:platform', asyncHandler(async (req, res) => {
-    const { platform } = req.params;
-    const { handle, days, retry } = req.body ?? {};
-    if (!hasPlatform(platform)) {
-      return res.status(400).json({ error: `platform 非法: ${platform}` });
-    }
-    if (handle !== undefined && (typeof handle !== 'string' || handle.trim() === '')) {
-      return res.status(400).json({ error: 'handle 需为非空字符串（省略则同步该平台全部启用账号）' });
-    }
-    if (retry !== undefined && typeof retry !== 'boolean') {
-      return res.status(400).json({ error: 'retry 需为布尔值（省略即普通手动同步）' });
-    }
-    const daysN = Number(days);
-    const opts = Number.isInteger(daysN) && daysN > 0
-      ? { days: Math.min(365, daysN), triggeredBy: 'days' as const }
-      : { triggeredBy: retry === true ? ('retry' as const) : ('manual' as const) };
-    // 指定 handle：只同步该账号；省略：该平台全部启用账号依次同步（平台级互斥锁保证串行）
-    const accounts = typeof handle === 'string'
-      ? [{ platform: platform as PlatformId, handle: handle.trim() }]
-      : (db
-          .prepare('SELECT platform, handle FROM platform_accounts WHERE user_id = ? AND platform = ? AND enabled = 1 ORDER BY id')
-          .all(DEFAULT_USER_ID, platform) as Array<{ platform: PlatformId; handle: string }>);
-    if (accounts.length === 0) {
-      return res.status(400).json({ error: '该平台没有已启用的账号绑定，请先到设置页绑定' });
-    }
-    const aggregate = {
-      platform,
-      handle: accounts.map((a) => a.handle).join(','),
-      imported: 0,
-      skipped: 0,
-      errors: [] as string[],
-      accounts: [] as Array<{ handle: string; imported: number; skipped: number; errors: string[] }>,
-    };
-    for (const acc of accounts) {
-      const result = await syncPlatform(db, acc.platform, acc.handle, opts);
-      aggregate.imported += result.imported;
-      aggregate.skipped += result.skipped;
-      aggregate.errors.push(...result.errors);
-      aggregate.accounts.push({ handle: acc.handle, imported: result.imported, skipped: result.skipped, errors: result.errors });
-    }
-    // 平台无公开 API 等受限情况返回 200 + errors 引导（非致命）
-    res.json(aggregate);
-  }));
+  r.post(
+    '/:platform',
+    asyncHandler(async (req, res) => {
+      const { platform } = req.params;
+      const { handle, days, retry } = req.body ?? {};
+      if (!hasPlatform(platform)) {
+        return res.status(400).json({ error: `platform 非法: ${platform}` });
+      }
+      if (handle !== undefined && (typeof handle !== 'string' || handle.trim() === '')) {
+        return res.status(400).json({ error: 'handle 需为非空字符串（省略则同步该平台全部启用账号）' });
+      }
+      if (retry !== undefined && typeof retry !== 'boolean') {
+        return res.status(400).json({ error: 'retry 需为布尔值（省略即普通手动同步）' });
+      }
+      const daysN = Number(days);
+      const opts =
+        Number.isInteger(daysN) && daysN > 0
+          ? { days: Math.min(365, daysN), triggeredBy: 'days' as const }
+          : { triggeredBy: retry === true ? ('retry' as const) : ('manual' as const) };
+      // 指定 handle：只同步该账号；省略：该平台全部启用账号依次同步（平台级互斥锁保证串行）
+      const accounts =
+        typeof handle === 'string'
+          ? [{ platform: platform as PlatformId, handle: handle.trim() }]
+          : (db
+              .prepare(
+                'SELECT platform, handle FROM platform_accounts WHERE user_id = ? AND platform = ? AND enabled = 1 ORDER BY id',
+              )
+              .all(DEFAULT_USER_ID, platform) as Array<{ platform: PlatformId; handle: string }>);
+      if (accounts.length === 0) {
+        return res.status(400).json({ error: '该平台没有已启用的账号绑定，请先到设置页绑定' });
+      }
+      const aggregate = {
+        platform,
+        handle: accounts.map((a) => a.handle).join(','),
+        imported: 0,
+        skipped: 0,
+        errors: [] as string[],
+        accounts: [] as Array<{ handle: string; imported: number; skipped: number; errors: string[] }>,
+      };
+      for (const acc of accounts) {
+        const result = await syncPlatform(db, acc.platform, acc.handle, { ...opts, appConfig });
+        aggregate.imported += result.imported;
+        aggregate.skipped += result.skipped;
+        aggregate.errors.push(...result.errors);
+        aggregate.accounts.push({
+          handle: acc.handle,
+          imported: result.imported,
+          skipped: result.skipped,
+          errors: result.errors,
+        });
+      }
+      // 平台无公开 API 等受限情况返回 200 + errors 引导（非致命）
+      res.json(aggregate);
+    }),
+  );
 
   return r;
 }
