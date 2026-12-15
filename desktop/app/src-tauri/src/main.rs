@@ -11,11 +11,10 @@
 mod discovery;
 mod shell_auth;
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Child;
 use std::process::{Command, Stdio};
-use std::io::{Read, Write as IoWrite};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -113,7 +112,7 @@ fn run_local_cpp(request: serde_json::Value) -> Result<serde_json::Value, String
     };
     let mut result = run_once(&binary_path, input)?;
     let mut comparisons = Vec::new();
-    if let (Some(expected), Some(generator), Some(reference)) = (expected, generator, reference_source) {
+    if let (Some(generator), Some(reference)) = (generator, reference_source) {
         let generator_path = run_dir.join(format!("generator-{nonce}.cpp"));
         let reference_path = run_dir.join(format!("reference-{nonce}.cpp"));
         let generator_bin = run_dir.join(format!("generator-{nonce}.exe"));
@@ -142,8 +141,8 @@ fn run_local_cpp(request: serde_json::Value) -> Result<serde_json::Value, String
             result = serde_json::json!({"ok": comparisons.is_empty(), "stress": true, "completed": if comparisons.is_empty() { iterations } else { comparisons[0]["round"].as_u64().unwrap_or(1) }, "mismatch": comparisons.first()});
         }
         for path in [&generator_path, &reference_path, &generator_bin, &reference_bin] { let _ = std::fs::remove_file(path); }
-    } else if expected.is_some() {
-        let output = result.get("result").and_then(|r| r.get("stdout")).and_then(|v| v.as_str()).unwrap_or("").trim();
+    } else if let Some(expected) = expected {
+        let output = result.get("stdout").and_then(|v| v.as_str()).unwrap_or("").trim();
         let matches = output == expected.trim();
         result = serde_json::json!({"ok": matches, "mode": "sample", "result": result, "expected": expected, "matches": matches});
     }
@@ -670,7 +669,7 @@ fn main() {
     );
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![background_visible, run_local_cpp])
+        .invoke_handler(tauri::generate_handler![background_visible, run_local_cpp, open_timer_window])
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
