@@ -14,6 +14,8 @@ mod shell_auth;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Child;
+use std::process::{Command, Stdio};
+use std::io::{Read, Write as IoWrite};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -39,6 +41,135 @@ fn background_visible(app: tauri::AppHandle) -> bool {
     app.get_webview_window("main")
         .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
         .unwrap_or(false)
+}
+
+/// 桌面端本地 C++ 工作流。只接受用户明确选择的目录，命令与参数通过
+/// `Command` 分开传递，不经过 shell。浏览器版不会暴露这个 command。
+#[tauri::command]
+fn run_local_cpp(request: serde_json::Value) -> Result<serde_json::Value, String> {
+    let cwd = request.get("cwd").and_then(|v| v.as_str()).ok_or("请选择工作目录")?;
+    let root = std::path::PathBuf::from(cwd);
+    if !root.is_dir() { return Err("工作目录不存在或不是目录".into()); }
+    let source = request.get("source").and_then(|v| v.as_str()).unwrap_or("");
+    if source.trim().is_empty() { return Err("源码不能为空".into()); }
+    let input = request.get("input").and_then(|v| v.as_str()).unwrap_or("");
+    let expected = request.get("expected").and_then(|v| v.as_str());
+    let generator = request.get("generator").and_then(|v| v.as_str());
+    let reference_source = request.get("referenceSource").and_then(|v| v.as_str());
+    let timeout_ms = request.get("timeoutMs").and_then(|v| v.as_u64()).unwrap_or(3000).clamp(100, 30_000);
+    let iterations = request.get("iterations").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 1000);
+    let run_dir = root.join(".icpc-workbench-run");
+    std::fs::create_dir_all(&run_dir).map_err(|e| format!("无法创建运行目录: {e}"))?;
+    let nonce = format!("{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis());
+    let source_path = run_dir.join(format!("main-{nonce}.cpp"));
+    let binary_path = run_dir.join(format!("main-{nonce}.exe"));
+    std::fs::write(&source_path, source).map_err(|e| format!("写入源码失败: {e}"))?;
+    let compiler = if cfg!(windows) { "g++" } else { "g++" };
+    let compile = Command::new(compiler).current_dir(&root)
+        .args([source_path.to_string_lossy().as_ref(), "-std=c++17", "-O2", "-pipe", "-o"])
+        .arg(&binary_path).output().map_err(|e| format!("无法启动 g++: {e}"))?;
+    if !compile.status.success() {
+        let _ = std::fs::remove_file(&source_path); let _ = std::fs::remove_file(&binary_path);
+        return Ok(serde_json::json!({"ok": false, "stage": "compile", "stdout": String::from_utf8_lossy(&compile.stdout), "stderr": String::from_utf8_lossy(&compile.stderr)}));
+    }
+    let run_once = |program: &std::path::Path, data: &str| -> Result<serde_json::Value, String> {
+        let mut child = Command::new(program).current_dir(&root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("启动程序失败: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() { stdin.write_all(data.as_bytes()).map_err(|e| format!("写入输入失败: {e}"))?; }
+        let stdout = child.stdout.take().ok_or("无法读取程序输出")?;
+        let stderr = child.stderr.take().ok_or("无法读取程序错误输出")?;
+        let read_capped = |mut stream: Box<dyn Read + Send>| -> std::thread::JoinHandle<String> {
+            std::thread::spawn(move || {
+                let mut kept = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => { let remaining = 1_048_576usize.saturating_sub(kept.len()); kept.extend_from_slice(&chunk[..n.min(remaining)]); }
+                    }
+                }
+                String::from_utf8_lossy(&kept).into_owned()
+            })
+        };
+        let stdout_reader = read_capped(Box::new(stdout));
+        let stderr_reader = read_capped(Box::new(stderr));
+        let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            if let Some(status) = child.try_wait().map_err(|e| format!("等待程序失败: {e}"))? {
+                let out = stdout_reader.join().unwrap_or_default();
+                let err = stderr_reader.join().unwrap_or_default();
+                return Ok(serde_json::json!({"ok": status.success(), "timedOut": false, "code": status.code(), "stdout": out, "stderr": err}));
+            }
+            if std::time::Instant::now() >= deadline {
+                #[cfg(windows)]
+                { let pid = child.id().to_string(); let mut kill = Command::new("taskkill"); kill.args(["/PID", pid.as_str(), "/T", "/F"]); kill.creation_flags(CREATE_NO_WINDOW); let _ = kill.output(); }
+                #[cfg(not(windows))]
+                { let _ = child.kill(); }
+                let _ = child.wait();
+                let _ = stdout_reader.join(); let _ = stderr_reader.join();
+                return Ok(serde_json::json!({"ok": false, "timedOut": true, "stdout": "", "stderr": "超过时间限制"}));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut result = run_once(&binary_path, input)?;
+    let mut comparisons = Vec::new();
+    if let (Some(expected), Some(generator), Some(reference)) = (expected, generator, reference_source) {
+        let generator_path = run_dir.join(format!("generator-{nonce}.cpp"));
+        let reference_path = run_dir.join(format!("reference-{nonce}.cpp"));
+        let generator_bin = run_dir.join(format!("generator-{nonce}.exe"));
+        let reference_bin = run_dir.join(format!("reference-{nonce}.exe"));
+        std::fs::write(&generator_path, generator).map_err(|e| format!("写入生成器失败: {e}"))?;
+        std::fs::write(&reference_path, reference).map_err(|e| format!("写入对照程序失败: {e}"))?;
+        let compile_aux = |src: &std::path::Path, bin: &std::path::Path| -> Result<bool, String> {
+            let output = Command::new(compiler).current_dir(&root).arg(src).args(["-std=c++17", "-O2", "-pipe", "-o"]).arg(bin).output().map_err(|e| format!("启动 g++ 失败: {e}"))?;
+            Ok(output.status.success())
+        };
+        if !compile_aux(&generator_path, &generator_bin)? || !compile_aux(&reference_path, &reference_bin)? {
+            result = serde_json::json!({"ok": false, "stage": "stress-compile", "stderr": "生成器或暴力对照程序编译失败"});
+        } else {
+            for round in 0..iterations {
+                let generated = run_once(&generator_bin, &round.to_string())?;
+                if generated.get("ok") != Some(&serde_json::Value::Bool(true)) { comparisons.push(serde_json::json!({"round": round + 1, "stage": "generator", "result": generated})); break; }
+                let data = generated.get("stdout").and_then(|v| v.as_str()).unwrap_or("");
+                let actual = run_once(&binary_path, data)?;
+                let oracle = run_once(&reference_bin, data)?;
+                let actual_out = actual.get("stdout").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let oracle_out = oracle.get("stdout").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if actual_out != oracle_out || actual.get("ok") != oracle.get("ok") {
+                    comparisons.push(serde_json::json!({"round": round + 1, "input": data, "actual": actual, "reference": oracle})); break;
+                }
+            }
+            result = serde_json::json!({"ok": comparisons.is_empty(), "stress": true, "completed": if comparisons.is_empty() { iterations } else { comparisons[0]["round"].as_u64().unwrap_or(1) }, "mismatch": comparisons.first()});
+        }
+        for path in [&generator_path, &reference_path, &generator_bin, &reference_bin] { let _ = std::fs::remove_file(path); }
+    } else if expected.is_some() {
+        let output = result.get("result").and_then(|r| r.get("stdout")).and_then(|v| v.as_str()).unwrap_or("").trim();
+        let matches = output == expected.trim();
+        result = serde_json::json!({"ok": matches, "mode": "sample", "result": result, "expected": expected, "matches": matches});
+    }
+    let _ = std::fs::remove_file(&source_path); let _ = std::fs::remove_file(&binary_path);
+    Ok(serde_json::json!({"mode": if generator.is_some() {"stress"} else if expected.is_some() {"sample"} else {"run"}, "iterations": iterations, "result": result}))
+}
+
+#[tauri::command]
+fn open_timer_window(app: tauri::AppHandle, deadline: u64) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("timer") {
+        let _ = window.show(); let _ = window.set_focus();
+        let url = timer_url(&app, deadline)?; window.navigate(url).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let url = timer_url(&app, deadline)?;
+    WebviewWindowBuilder::new(&app, "timer", WebviewUrl::External(url))
+        .title("训练计时器").inner_size(300.0, 132.0).min_inner_size(300.0, 132.0)
+        .max_inner_size(300.0, 132.0).resizable(false).always_on_top(true).build()
+        .map(|_| ()).map_err(|e| format!("无法打开置顶计时器: {e}"))
+}
+
+fn timer_url(app: &tauri::AppHandle, deadline: u64) -> Result<tauri::Url, String> {
+    if deadline > 4_102_444_800_000 { return Err("计时截止时间无效".into()); }
+    let port = *app.state::<PortState>().inner().lock().map_err(|_| "服务状态不可用")?;
+    let port = port.ok_or("本地服务尚未就绪")?;
+    format!("http://127.0.0.1:{port}/?miniTimer=1&deadline={deadline}").parse::<tauri::Url>().map_err(|e| format!("计时器地址无效: {e}"))
 }
 
 const PORT_MIN: u16 = 3001;
@@ -539,8 +670,9 @@ fn main() {
     );
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![background_visible])
+        .invoke_handler(tauri::generate_handler![background_visible, run_local_cpp])
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // 二次启动 → 还原并聚焦已有窗口。窗口可能处于最小化/隐藏态：只 set_focus 的
             // 话用户看到的仍是「双击图标没反应」（实测：更新后关窗留下的无窗口进程 +

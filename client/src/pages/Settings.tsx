@@ -57,6 +57,7 @@ import { AiSettingsCard, type AiSettingsCardHandle, type SettingsAiData } from '
 import { ImportPlanModal } from './settings/ImportPlanModal'
 import { KnowledgePipelineCard } from './settings/KnowledgePipelineCard'
 import { BackupCard } from './settings/BackupCard'
+import SolveModelCard from './settings/SolveModelCard'
 import { WebDavSyncCard } from './settings/WebDavSyncCard'
 import { ClistCard, type ClistSettingsView } from './settings/ClistCard'
 import { ProblemVisibilityCard } from './settings/ProblemVisibilityCard'
@@ -1576,6 +1577,9 @@ export default function Settings() {
       </Col>
       <Col span={24}>
         <BackupCard refreshKey={backupRefresh} />
+      </Col>
+      <Col span={24}>
+        <SolveModelCard />
       </Col>
 
       {/* 知识点管线放在备份之后：它是「源真相 JSONL → SQLite 索引」的维护工具，

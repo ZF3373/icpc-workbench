@@ -23,6 +23,7 @@ interface NoteResponse {
   hasNote: boolean;
   createdAt: string | null;
   updatedAt: string | null;
+  revision?: number;
 }
 
 export interface NoteTargetProps {
@@ -49,6 +50,7 @@ function notePath(target: NoteTargetProps['target']): string {
 export default function ProblemNoteButton({ target, subject, variant = 'icon', onSaved }: NoteTargetProps) {
   const { message } = AntdApp.useApp()
   const [text, setText] = useState('');
+  const [revision, setRevision] = useState<number>();
   /** 已读过库（未读完前不显示圆点，避免先闪一下「没笔记」再变成有） */
   const [loaded, setLoaded] = useState(false);
   const [viewing, setViewing] = useState(false);
@@ -68,6 +70,7 @@ export default function ProblemNoteButton({ target, subject, variant = 'icon', o
       .then((r) => {
         if (!alive) return;
         setText(r.text ?? '');
+        setRevision(r.revision);
         setLoaded(true);
       })
       .catch(() => {
@@ -77,19 +80,25 @@ export default function ProblemNoteButton({ target, subject, variant = 'icon', o
     return () => { alive = false; };
   }, [path]);
 
-  const open = useCallback(() => {
-    if (text.trim() !== '') setViewing(true);
-    else {
-      setDraft('');
-      setEditing(true);
+  const open = useCallback(async () => {
+    try {
+      const latest = await get<NoteResponse>(path);
+      setText(latest.text ?? '');
+      setRevision(latest.revision);
+      setLoaded(true);
+      if (latest.hasNote) setViewing(true);
+      else { setDraft(''); setEditing(true); }
+    } catch (cause) {
+      message.error((cause as Error).message);
     }
-  }, [text]);
+  }, [message, path]);
 
   const save = async () => {
     setSaving(true);
     try {
-      const r = await put<NoteResponse>(path, { text: draft });
+      const r = await put<NoteResponse>(path, { text: draft, revision });
       setText(r.text ?? '');
+      setRevision(r.revision);
       setEditing(false);
       message.success(r.hasNote ? '笔记已保存' : '笔记已清空');
       onSaved?.();

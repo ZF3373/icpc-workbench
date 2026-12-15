@@ -99,6 +99,16 @@ test('核心回归：重启后（内存空）库内缓存新鲜 → 直接读库
   assert.equal(calls(), 0, '日历新鲜时应完全不走网络（冷启动秒开）');
 });
 
+test('赛事中心的手动刷新结果写入持久缓存，重启后无需重新拉取', async () => {
+  const db = createDb(':memory:');
+  const first = createCalendarCache();
+  first.remember(db, CAL2);
+  const restarted = createCalendarCache();
+  const { fetchAll, calls } = makeFetchAllStub([new Error('不应重拉日历')]);
+  assert.deepEqual(await restarted.load(db, fetchAll), CAL2);
+  assert.equal(calls(), 0);
+});
+
 test('过期缓存：立即返回库内旧值（不等网络），后台刷新完成后下一次拿到新值', async () => {
   const db = createDb(':memory:');
   seedCalendarRow(db, 2 * 60 * 60_000, CAL); // 2 小时前 = 过期

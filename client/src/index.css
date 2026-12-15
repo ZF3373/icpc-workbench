@@ -7558,6 +7558,25 @@ body {
 .sider-footer {
   border-top: 1px solid var(--line-soft);
   padding: 10px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.sider-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sider-footer-version {
+  padding-left: 38px;
+}
+
+.ant-layout-sider-collapsed .sider-footer-actions {
+  justify-content: center;
 }
 
 .sider-footer-toggle {

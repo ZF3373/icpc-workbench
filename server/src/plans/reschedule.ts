@@ -1,6 +1,7 @@
 import type { Db } from '../db/index.ts';
 import { dateAfterDays } from '../reviews/schedule.ts';
 import { isCalendarDate } from './planService.ts';
+import { calendarExceptions } from './availability.ts';
 
 export interface RescheduleOptions {
   days: number;
@@ -15,12 +16,13 @@ export function reschedulePlan(db: Db, userId: number, planId: number, opts: Res
   if (opts.dailyLimit !== undefined && (!Number.isInteger(opts.dailyLimit) || opts.dailyLimit < 1 || opts.dailyLimit > 6)) throw new Error('每日任务上限需为 1–6 的整数');
   const plan = db.prepare('SELECT end_date FROM plans WHERE id = ? AND user_id = ?').get(planId, userId) as { end_date: string } | undefined;
   if (!plan) throw new Error('计划不存在');
-  const tasks = db.prepare(`SELECT t.id, t.task_date, t.title, t.kind,
+  const tasks = db.prepare(`SELECT t.id, t.task_date, t.title, t.kind, t.pinned,
     EXISTS (SELECT 1 FROM checkins c WHERE c.task_id = t.id) AS checked
-    FROM plan_tasks t WHERE t.plan_id = ? ORDER BY t.task_date, t.id`).all(planId) as Array<{ id: number; task_date: string; title: string; kind: string; checked: number }>;
-  const movable = tasks.filter((t) => !t.checked && (t.kind === 'practice' || t.kind === 'topic'));
+    FROM plan_tasks t WHERE t.plan_id = ? ORDER BY t.task_date, t.id`).all(planId) as Array<{ id: number; task_date: string; title: string; kind: string; checked: number; pinned: number }>;
+  const movable = tasks.filter((t) => !t.checked && t.pinned !== 1 && (t.kind === 'practice' || t.kind === 'topic'));
   const movingIds = new Set(movable.map((t) => t.id));
   const occupied = new Set<string>();
+  const daysOff = new Set(calendarExceptions(db, userId).map(day => day.date));
   const load = new Map<string, number>();
   for (const t of tasks.filter((t) => !movingIds.has(t.id))) {
     occupied.add(JSON.stringify([t.task_date, t.title]));
@@ -35,7 +37,7 @@ export function reschedulePlan(db: Db, userId: number, planId: number, opts: Res
       const day = new Date(`${date}T00:00:00Z`).getUTCDay();
       const weekend = opts.skipWeekends && (day === 0 || day === 6);
       const full = opts.dailyLimit !== undefined && (load.get(date) ?? 0) >= opts.dailyLimit;
-      if (!weekend && !full && !occupied.has(JSON.stringify([date, t.title]))) break;
+      if (!weekend && !full && !daysOff.has(date) && !occupied.has(JSON.stringify([date, t.title]))) break;
       date = dateAfterDays(date, 1);
       attempts += 1;
     }

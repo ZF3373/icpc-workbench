@@ -6,6 +6,6 @@
   "remote": {
     "urls": ["http://127.0.0.1:*", "http://localhost:*"]
   },
-  "windows": ["main"],
-  "permissions": ["core:default", "opener:default"]
+  "windows": ["main", "timer"],
+  "permissions": ["core:default", "opener:default", "dialog:allow-open"]
 }

@@ -41,6 +41,7 @@ test('题目笔记：没写过返回空正文而不是 404', async () => {
     const r = await getJson(`${base}/problem/codeforces/1919C`);
     assert.equal(r.text, '');
     assert.equal(r.hasNote, false);
+    assert.equal(r.revision, 0);
     assert.equal(r.identity, 'codeforces:1919c');
   });
 });
@@ -56,6 +57,7 @@ test('题目笔记：写入后可按身份读回，且镜像题号命中同一�
     const mirror = await getJson(`${base}/problem/luogu/CF1919C`);
     assert.equal(mirror.hasNote, true);
     assert.equal(mirror.identity, 'codeforces:1919c');
+    assert.equal(mirror.revision, 1);
   });
 });
 
@@ -65,6 +67,7 @@ test('题目笔记：空正文写回 = 删除，摘要里不再出现', async ()
     await putJson(`${base}/problem/codeforces/1A`, { text: '记一笔' });
     const cleared = await putJson(`${base}/problem/codeforces/1A`, { text: '   ' });
     assert.equal(cleared.hasNote, false);
+    assert.equal(cleared.revision, 2);
     const summaries = (await (await fetch(`${base}/summaries`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -72,6 +75,20 @@ test('题目笔记：空正文写回 = 删除，摘要里不再出现', async ()
     })).json()) as { problems: Record<string, unknown> };
     assert.deepEqual(summaries.problems, {});
   });
+});
+
+test('题目笔记：带旧修订号的并发写入返回 409，保留最新正文', async () => {
+  const db = createDb(':memory:');
+  await withServer(db, async (base) => {
+    await putJson(`${base}/problem/codeforces/1A`, { text: '窗口 A', revision: 0 });
+    const stale = await fetch(`${base}/problem/luogu/CF1A`, {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '窗口 B 旧草稿', revision: 0 }),
+    });
+    assert.equal(stale.status, 409);
+    assert.equal((await getJson(`${base}/problem/codeforces/1A`)).text, '窗口 A');
+  });
+  db.close();
 });
 
 test('批量摘要：只回有笔记的键，摘要剥掉 Markdown 装饰', async () => {

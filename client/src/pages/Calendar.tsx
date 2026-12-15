@@ -11,6 +11,8 @@ import EmptyState from '../components/EmptyState'
 import InlineError from '../components/InlineError'
 import DueReviewList from '../components/DueReviewList'
 import NoteCardButton from '../components/NoteCardButton'
+import DayAvailability from '../components/DayAvailability'
+import TrainingPreferencesModal from '../components/TrainingPreferencesModal'
 import { sortDueItems } from '../reviewDue'
 import { get, post, del } from '../api'
 import { KIND_COLOR, KIND_LABEL } from '../ui'
@@ -20,6 +22,14 @@ export default function CalendarPage() {
   const { message } = AntdApp.useApp()
   const navigate = useNavigate()
   const [month, setMonth] = useState(dayjs().format('YYYY-MM'))
+  const [daysOff, setDaysOff] = useState<Record<string, string>>({})
+  const [trainingSettings, setTrainingSettings] = useState(false)
+  const loadAvailability = useCallback(() => {
+    void get<{ daysOff: Array<{date: string; reason: string}> }>('/api/checkins/availability').then(value => {
+      setDaysOff(Object.fromEntries(value.daysOff.map(item => [item.date, item.reason])))
+    }).catch(error => message.error((error as Error).message))
+  }, [message])
+  useEffect(() => { loadAvailability() }, [loadAvailability])
   const [monthData, setMonthData] = useState<Record<string, DayPlanInfo>>({})
   /** 该月每日到期复习数（角标用；不参与打卡口径） */
   const [reviewDays, setReviewDays] = useState<Record<string, ReviewCalendarDay>>({})
@@ -165,6 +175,7 @@ export default function CalendarPage() {
     // 角标只标「有到期复习」：复习不是计划任务，不参与打卡进度与连续天数，
     // 因此不并入下面的 checked/total 数字，只用一个小标记提示这天还有复习要做
     const cellTitle = [
+      Object.hasOwn(daysOff, key) ? '当天不排新题' : null,
       hasTasks ? `${info.checked}/${info.total} 已打卡` : null,
       reviewCount > 0
         ? `到期复习 ${reviewCount} 道${review?.overdue ? `（含逾期 ${review.overdue} 道）` : ''}`
@@ -212,7 +223,9 @@ export default function CalendarPage() {
 
   return (
     <div>
-      <PageHeader title="日历打卡" description="每日训练打卡与连续记录" />
+      <PageHeader title="日历打卡" description="每日训练打卡与连续记录"
+        extra={<Button onClick={() => setTrainingSettings(true)}>训练容量</Button>} />
+      {trainingSettings && <TrainingPreferencesModal onClose={() => setTrainingSettings(false)} onSaved={loadAvailability} />}
       <div style={{ marginBottom: 16 }}>
         <StatStrip
           items={[
@@ -297,6 +310,11 @@ export default function CalendarPage() {
         </Col>
         <Col xs={24} xl={8}>
           <Card title={`当天任务 · ${selected}`} size="small" style={{ minHeight: 360 }}>
+            <DayAvailability key={selected} date={selected} reason={daysOff[selected]} onChanged={() => {
+              loadAvailability()
+              loadMonth(month)
+              loadDay(selected)
+            }} />
             {loadingTasks ? (
               <CardSkeleton variant="list" rows={3} />
             ) : dayError ? (

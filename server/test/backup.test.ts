@@ -172,14 +172,15 @@ test('恢复点含知识点源真相：annotations.jsonl 与数据库同步回�
   assert.ok(!rolledBack.includes('P2'), 'annotations.jsonl 必须与数据库回到同一时间点');
 });
 
-test('无 annotations.jsonl 时不生成伴生快照（knowledge:false）', () => {
+test('无 annotations.jsonl 时完整快照显式记录“缺失”状态', () => {
   const dbPath = path.join(dir, 'main.db');
   const real = createDb(dbPath);
   createBackup(real, 'manual');
   const meta = listBackups(real)[0]!;
-  assert.equal(meta.knowledge, false);
+  assert.equal(meta.complete, true);
+  assert.equal(meta.knowledge, true);
   const snap = path.join(dir, 'backups', meta.file.replace(/\.db$/, '.knowledge.json'));
-  assert.equal(fs.existsSync(snap), false);
+  assert.equal(JSON.parse(fs.readFileSync(snap, 'utf8')).present, false);
   real.close();
 });
 
@@ -210,6 +211,7 @@ test('恢复升级前的旧备份（无伴生快照）：数据库回滚、JSONL
   real.prepare("INSERT INTO settings (key, value) VALUES ('k', 'v1')").run();
   const backup = createBackup(real, 'manual');
   fs.rmSync(path.join(dir, 'backups', backup.file.replace(/\.db$/, '.knowledge.json')), { force: true });
+  fs.rmSync(path.join(dir, 'backups', backup.file.replace(/\.db$/, '.snapshot')), { recursive: true, force: true });
   const ann = path.join(dir, 'knowledge', 'annotations.jsonl');
   fs.mkdirSync(path.dirname(ann), { recursive: true });
   fs.writeFileSync(ann, ANNOTATIONS_LINE('P9'), 'utf8');

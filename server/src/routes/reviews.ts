@@ -19,6 +19,7 @@ import { reviewPlanTasks } from '../reviews/planTasks.ts';
 import { reviewHistory } from '../reviews/history.ts';
 import { addReviewFromUrl } from '../reviews/fromUrl.ts';
 import { queueStateOf } from '../reviews/queue.ts';
+import { problemNoteRevision, StudyConflict, writeProblemNote } from '../notes/store.ts';
 
 export function reviewsRoutes(db: Db): Router {
   const r = Router();
@@ -279,17 +280,32 @@ export function reviewsRoutes(db: Db): Router {
     res.json({ checked });
   });
 
-  // PATCH /api/reviews/:id  body: { note } → 笔记
+  // PATCH /api/reviews/:id  body: { note, noteRevision? } → 共用题目笔记
   r.patch('/:id', (req, res) => {
     const id = Number(req.params.id);
     const note = req.body?.note;
     if (!Number.isInteger(id)) return res.status(400).json({ error: 'id 非法' });
     if (typeof note !== 'string') return res.status(400).json({ error: 'note 需为字符串' });
-    const result = db
-      .prepare('UPDATE review_items SET note = ? WHERE id = ? AND user_id = ?')
-      .run(note.trim() === '' ? null : note, id, DEFAULT_USER_ID);
-    if (result.changes === 0) return res.status(404).json({ error: '复习条目不存在' });
-    res.json({ ok: true });
+    const revision: unknown = req.body?.noteRevision;
+    if (revision !== undefined && (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)) {
+      return res.status(400).json({ error: '笔记版本需为非负整数' });
+    }
+    const item = db.prepare(`SELECT p.platform,p.problem_key FROM review_items ri
+      JOIN problems p ON p.id=ri.problem_id WHERE ri.id=? AND ri.user_id=?`).get(id, DEFAULT_USER_ID) as
+      { platform: string; problem_key: string } | undefined;
+    if (!item) return res.status(404).json({ error: '复习条目不存在' });
+    const identity = problemIdentity({ platform: item.platform, problemKey: item.problem_key });
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      writeProblemNote(db, DEFAULT_USER_ID, identity, note, revision);
+      const nextRevision = problemNoteRevision(db, DEFAULT_USER_ID, identity);
+      db.exec('COMMIT');
+      return res.json({ ok: true, noteRevision: nextRevision });
+    } catch (error) {
+      db.exec('ROLLBACK');
+      if (error instanceof StudyConflict) return res.status(409).json({ error: error.message });
+      throw error;
+    }
   });
 
   // DELETE /api/reviews/:id → 移出队列（连带清掉它的复习日志：外键开着，留孤儿行会让删除直接失败）

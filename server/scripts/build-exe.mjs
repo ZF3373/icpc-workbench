@@ -45,8 +45,10 @@ console.log('[2/5] esbuild bundle server/src/sea.ts ...');
 fs.mkdirSync(outDir, { recursive: true });
 // 版本号：取 HEAD 可达的最近 git tag（如 v0.2.1）注入 APP_VERSION，
 // 供「软件更新」与 /api/health 显示与比对；无 tag 时回退 dev。
-let appVersion = 'dev';
-try {
+let appVersion = process.env.APP_VERSION?.trim() || 'dev';
+if (process.env.APP_VERSION?.trim()) {
+  console.log(`      APP_VERSION = ${appVersion} (explicit local preview override)`);
+} else try {
   // 只认 vX.Y.Z 形式的 tag：仓库里还有 CI 移动的 nightly tag，不能让它进版本号
   const described = execSync(`git describe --tags --abbrev=0 --match "v[0-9]*"`).toString().trim();
   if (/^v?\d+\.\d+\.\d+/.test(described)) {
@@ -223,11 +225,17 @@ if (coreOnly) {
 }
 
 console.log('[6/6] 生成发布目录 release/ ...');
-const releaseDir = path.join(serverRoot, 'release');
+const releaseDir = process.env.ICPC_RELEASE_DIR
+  ? path.resolve(process.env.ICPC_RELEASE_DIR)
+  : path.join(serverRoot, 'release');
 const releaseExe = path.join(releaseDir, 'icpc-workbench.exe');
 try {
-  fs.rmSync(releaseDir, { recursive: true, force: true });
   fs.mkdirSync(releaseDir, { recursive: true });
+  // 重建发布目录时保留便携版 data/，避免一次构建误删本机练习数据与恢复点。
+  for (const entry of fs.readdirSync(releaseDir, { withFileTypes: true })) {
+    if (entry.name === 'data') continue;
+    fs.rmSync(path.join(releaseDir, entry.name), { recursive: true, force: true });
+  }
   fs.copyFileSync(exePath, releaseExe);
   // 带 BOM 的 UTF-8，保证旧版记事本也不乱码
   fs.writeFileSync(path.join(releaseDir, '使用说明.txt'), `\ufeff${README_TXT}`, 'utf8');

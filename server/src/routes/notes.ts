@@ -5,6 +5,8 @@ import {
   isValidContestKey,
   NOTE_MAX_LENGTH,
   problemNoteKey,
+  problemNoteRevision,
+  StudyConflict,
   problemNoteSummaries,
   readContestNote,
   readProblemNote,
@@ -64,7 +66,8 @@ export function notesRoutes(db: Db): Router {
       return res.status(400).json({ error: 'problemKey 非法' });
     }
     const identity = problemNoteKey(platform, problemKey);
-    res.json(toResponse(identity, readProblemNote(db, DEFAULT_USER_ID, identity)));
+    res.json({ ...toResponse(identity, readProblemNote(db, DEFAULT_USER_ID, identity)),
+      revision: problemNoteRevision(db, DEFAULT_USER_ID, identity) });
   });
 
   /**
@@ -82,7 +85,21 @@ export function notesRoutes(db: Db): Router {
     const parsed = parseText(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const identity = problemNoteKey(platform, problemKey);
-    res.json(toResponse(identity, writeProblemNote(db, DEFAULT_USER_ID, identity, parsed.text)));
+    const revision: unknown = req.body?.revision;
+    if (revision !== undefined && (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)) {
+      return res.status(400).json({ error: '笔记版本需为非负整数' });
+    }
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const note = writeProblemNote(db, DEFAULT_USER_ID, identity, parsed.text, revision);
+      const nextRevision = problemNoteRevision(db, DEFAULT_USER_ID, identity);
+      db.exec('COMMIT');
+      return res.json({ ...toResponse(identity, note), revision: nextRevision });
+    } catch (error) {
+      db.exec('ROLLBACK');
+      if (error instanceof StudyConflict) return res.status(409).json({ error: error.message });
+      throw error;
+    }
   });
 
   /** GET /api/notes/contest/:contestKey（contestKey 形如 codeforces:1877） */

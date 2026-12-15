@@ -11,6 +11,7 @@ import PlatformTag from '../components/PlatformTag'
 import NoteWriterModal from '../components/NoteWriterModal'
 import NoteCardButton from '../components/NoteCardButton'
 import ReviewHistoryDrawer from '../components/ReviewHistoryDrawer'
+import ProblemStudyButton from '../components/ProblemStudyButton'
 import { difficultyColor, platformName } from '../ui'
 import { del, get, patch, post } from '../api'
 import { useReviewFeedback } from '../useReviewFeedback'
@@ -85,7 +86,7 @@ export default function Reviews() {
     if (!editing || savingNote) return
     setSavingNote(true)
     try {
-      await patch(`/api/reviews/${editing.id}`, { note: noteDraft })
+      await patch(`/api/reviews/${editing.id}`, { note: noteDraft, noteRevision: editing.noteRevision })
       message.success('笔记已保存')
       setEditing(null)
       load(filter)
@@ -238,6 +239,7 @@ export default function Reviews() {
                       [{item.problemKey}] {item.title}
                     </span>
                   )}
+                  <ProblemStudyButton platform={item.platform} problemKey={item.problemKey} />
                   {/* 笔记入口：点击弹出笔记查看卡片（仿赛事中心弹窗），卡片内可直接进入编辑 */}
                   {item.note && (
                     <NoteCardButton

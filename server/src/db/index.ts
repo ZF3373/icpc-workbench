@@ -9,6 +9,8 @@ import { IDENTITY_COLUMN_EXPR } from '../problems/identity.ts';
 import { fixVjudgeProblemIdentities } from './vjudgeIdentityFix.ts';
 import { fixVjudgeRemoteDuplicates } from './vjudgeRemoteFix.ts';
 import { runtimePlatformRows } from './settings.ts';
+import { initStudy, mergeProblemStudyIdentity } from '../study/store.ts';
+import { initTraining } from '../training/sessions.ts';
 
 // 走 server 根 + src 相对路径（而不是 __dirname/schema.sql）：esbuild bundle 后本模块
 // 落在 server/dist/sea.cjs，__dirname 变成 server/dist，资源路径必须与「源码目录布局」解耦
@@ -46,6 +48,7 @@ export function createDb(dbPath: string): Db {
   db.exec(schemaOverride ?? fs.readFileSync(SCHEMA_PATH, 'utf8'));
   migrate(db);
   seed(db);
+  initTraining(db);
   return db;
 }
 
@@ -92,6 +95,8 @@ function migrate(db: Db): void {
   const accountCols = columnsOf('platform_accounts');
   if (!accountCols.has('sync_truncated')) db.exec('ALTER TABLE platform_accounts ADD COLUMN sync_truncated INTEGER NOT NULL DEFAULT 0');
   if (!accountCols.has('backfill_page')) db.exec('ALTER TABLE platform_accounts ADD COLUMN backfill_page INTEGER');
+  const planTaskCols = columnsOf('plan_tasks');
+  if (!planTaskCols.has('pinned')) db.exec('ALTER TABLE plan_tasks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
   // v0.5.2: 知识点标注记录「标注当时的标题」，标题被修复后可触发重跑（差量重跑依据之一）
   const keypointCols = columnsOf('problem_keypoints');
   if (!keypointCols.has('annotated_title')) db.exec('ALTER TABLE problem_keypoints ADD COLUMN annotated_title TEXT');
@@ -166,6 +171,8 @@ function migrate(db: Db): void {
   // 每条提交 INSERT 都要多维护一个索引；SQLite 用复合索引前缀即可服务 (user_id, platform) 过滤。
   db.exec('DROP INDEX IF EXISTS idx_submissions_user_platform');
   db.exec('CREATE INDEX IF NOT EXISTS idx_deleted_problems_norm ON deleted_problems(platform, normalized_key)');
+  // Preserve independent study records before canonicalizing legacy problem identities.
+  initStudy(db);
   mergeSlashedCfKeys(db);
   // v0.4.5 数据修复：洛谷秒级时间戳曾被按毫秒解析（见 fixLuoguTimestamps）
   fixLuoguTimestamps(db);
@@ -399,11 +406,15 @@ function mergeSlashedCfKeys(db: Db): void {
   try {
     for (const row of slashed) {
       const canonicalKey = row.problem_key.replaceAll('/', '');
+      const sourceIdentity = `codeforces:${row.problem_key.trim().toLowerCase()}`;
+      const targetIdentity = `codeforces:${canonicalKey.trim().toLowerCase()}`;
       const keep = canonicalOf.get(canonicalKey) as { id: number } | undefined;
       if (!keep) {
         rename.run(canonicalKey, row.id);
+        mergeProblemStudyIdentity(db, sourceIdentity, targetIdentity);
         continue;
       }
+      mergeProblemStudyIdentity(db, sourceIdentity, targetIdentity);
       repointSubmissions.run(keep.id, row.id);
       repointPlanTasks.run(keep.id, row.id);
       repointIntents.run(keep.id, row.id);

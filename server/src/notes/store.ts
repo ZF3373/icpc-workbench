@@ -38,16 +38,33 @@ export function readProblemNote(db: Db, userId: number, identity: string): NoteR
   return row ?? EMPTY;
 }
 
-/** 写一条题目笔记（空正文 = 删除该行：不留一条空记录占位，避免「有笔记」角标误报） */
-export function writeProblemNote(db: Db, userId: number, identity: string, text: string): NoteRecord {
-  if (text.trim() === '') {
-    db.prepare('DELETE FROM problem_notes WHERE user_id = ? AND identity = ?').run(userId, identity);
-    return EMPTY;
+export class StudyConflict extends Error {}
+
+export function problemNoteRevision(db: Db, userId: number, identity: string): number {
+  const row = db.prepare('SELECT note_revision AS revision FROM problem_study WHERE user_id=? AND identity=?')
+    .get(userId, identity) as { revision: number } | undefined;
+  return row?.revision ?? 0;
+}
+
+/** 笔记修订号保留在清空后的学习状态行上，可检测不同入口的并发编辑。 */
+export function writeProblemNote(
+  db: Db, userId: number, identity: string, text: string, revision?: number,
+): NoteRecord {
+  if (revision !== undefined && revision !== problemNoteRevision(db, userId, identity)) {
+    throw new StudyConflict('这份笔记已在其他窗口修改。请复制当前草稿，再重新加载最新版本。');
   }
-  db.prepare(
-    `INSERT INTO problem_notes (user_id, identity, text) VALUES (?, ?, ?)
-       ON CONFLICT(user_id, identity) DO UPDATE SET text = excluded.text, updated_at = datetime('now')`,
-  ).run(userId, identity, text);
+  if (text.trim() === '') {
+    db.prepare('DELETE FROM problem_notes WHERE user_id=? AND identity=?').run(userId, identity);
+  } else {
+    db.prepare(`INSERT INTO problem_notes(user_id,identity,text) VALUES (?,?,?)
+      ON CONFLICT(user_id,identity) DO UPDATE SET text=excluded.text,updated_at=datetime('now')`)
+      .run(userId, identity, text);
+  }
+  db.prepare(`INSERT INTO problem_study(user_id,identity,note_revision,updated_at) VALUES (?,?,1,?)
+    ON CONFLICT(user_id,identity) DO UPDATE SET note_revision=problem_study.note_revision+1,updated_at=excluded.updated_at`)
+    .run(userId, identity, new Date().toISOString());
+  db.prepare(`UPDATE review_items SET note=NULL WHERE user_id=? AND problem_id IN
+    (SELECT id FROM problems WHERE identity=?)`).run(userId, identity);
   return readProblemNote(db, userId, identity);
 }
 

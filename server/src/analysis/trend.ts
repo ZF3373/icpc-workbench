@@ -1,10 +1,10 @@
-import type { PlatformId } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import {
   bucketForDifficulty,
   fetchLiteRows,
   type MutableStat,
   type SubmissionLiteRow,
+  type StatsFilter,
 } from './stats.ts';
 
 export interface TrendPoint {
@@ -54,23 +54,27 @@ export function computeTrend(
   /** 锚定"当前周"，默认系统时间；测试注入固定时间 */
   now: Date = new Date(),
   /** 账号/平台作用域（多账号统计隔离）；省略 = 全部账号，与既有调用行为一致 */
-  scope: { platform?: PlatformId; account?: string } = {},
+  scope: StatsFilter = {},
   /** 已拉取好的提交行（summary 内复用同一份快照）；必须与 scope 同作用域 */
   rows?: SubmissionLiteRow[],
 ): TrendPoint[] {
   // 行序显式固定为 (platform, account, id)：difficultyDist 的键序取决于各难度桶首次出现的
   // 先后，而带时间窗的查询原本会走 idx_submissions_user_time（按时间序），键序会随之改变。
   // 这是唯一一处把「不排序的索引扫描序」固化成对外可见结构的依赖，故在此显式钉住。
+  const explicitRange = Boolean(scope.from || scope.to);
+  const weekKey = explicitRange
+    ? (date: Date) => getWeekKey(new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())))
+    : getWeekKey;
   const allRows =
     rows ??
-    fetchLiteRows(db, userId, { ...scope, from: trendWindowStart(now, weeks) }, 's.platform, s.account, s.id');
+    fetchLiteRows(db, userId, { ...scope, from: scope.from ?? trendWindowStart(now, weeks) }, 's.platform, s.account, s.id');
   const byWeek = new Map<string, MutableStat>();
   const solvedByWeek = new Map<string, Set<string>>();
   const acDifficultyByWeek = new Map<string, number[]>();
   const distByWeek = new Map<string, Map<string, number>>();
 
   for (const r of allRows) {
-    const wk = getWeekKey(new Date(r.submitted_at));
+    const wk = weekKey(new Date(r.submitted_at));
     const isAc = r.verdict === 'AC';
     bump(byWeek, wk, isAc);
     if (isAc) {
@@ -89,12 +93,12 @@ export function computeTrend(
 
   // 横轴固定为含当前周在内的最近 N 个连续自然周，无提交的周补 0：
   // 若只取有数据的周，空周会被跳过，柱子位置与日期标注错位
-  const cursor = new Date(
+  const cursor = explicitRange ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - (weeks - 1) * 7) : new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - (weeks - 1) * 7 * 86400000,
   );
   const points: TrendPoint[] = [];
   for (let i = 0; i < weeks; i++) {
-    const wk = getWeekKey(cursor);
+    const wk = weekKey(cursor);
     const s = byWeek.get(wk) ?? { attempts: 0, ac: 0 };
     const diffs = acDifficultyByWeek.get(wk) ?? [];
     const avg =
@@ -113,7 +117,8 @@ export function computeTrend(
       avgDifficulty: avg,
       difficultyDist: dist,
     });
-    cursor.setUTCDate(cursor.getUTCDate() + 7);
+    if (explicitRange) cursor.setDate(cursor.getDate() + 7);
+    else cursor.setUTCDate(cursor.getUTCDate() + 7);
   }
   return points;
 }

@@ -52,6 +52,7 @@ export interface StartedServer {
   config: AppConfig;
   db: Db;
   webDavSync: import('./data-sync/service.ts').WebDavSync;
+  stopTrainingSettlement: () => void;
 }
 
 export function startServer(boundHost: string = process.env.HOST ?? '127.0.0.1'): StartedServer {
@@ -74,7 +75,7 @@ export function startServer(boundHost: string = process.env.HOST ?? '127.0.0.1')
   setRulesJson(readTextAsset('src/knowledge/rules.json'));
 
   // 数据库与启动期副作用（恢复点回滚、播种、迁移、调度器、每日备份）统一走 boot.ts
-  const { db, webDavSync } = bootData(config);
+  const { db, webDavSync, stopTrainingSettlement } = bootData(config);
 
   // widget 静态目录必须先注入再创建 router（express.static 创建时捕获目录值）
   const app = buildApp({
@@ -87,7 +88,7 @@ export function startServer(boundHost: string = process.env.HOST ?? '127.0.0.1')
   });
 
   const port = Number(process.env.PORT ?? config.port);
-  return { app, port, config, db, webDavSync };
+  return { app, port, config, db, webDavSync, stopTrainingSettlement };
 }
 
 // ---------- 资源解析 ----------
@@ -323,7 +324,7 @@ if (isSea()) {
  * 明确报错退出，由部署者决定改 PORT 还是释放端口。
  */
 async function bootServer(started: StartedServer, host: string): Promise<void> {
-  const { app, config, db, webDavSync, port } = started;
+  const { app, config, db, webDavSync, port, stopTrainingSettlement } = started;
   await loadPluginsBeforeServe(db, config);
   let server: Server;
   try {
@@ -342,7 +343,7 @@ async function bootServer(started: StartedServer, host: string): Promise<void> {
   const displayHost = host === '0.0.0.0' ? 'localhost' : host;
   console.log(`[server] listening on http://${displayHost}:${port}`);
   console.log(`[server] widget page: http://localhost:${port}/widget`);
-  installShutdown(server, db);
+  installShutdown(server, db, stopTrainingSettlement);
   rebuildKnowledgeIndex(db, webDavSync, config);
   webDavSync.start();
 }
@@ -421,7 +422,7 @@ function reportListenError(e: unknown, port: number): void {
  * 顺序：先停接新连接 → 等在途请求收尾 → 关 SQLite（checkpoint WAL）→ 退出。
  * SSE（/api/ai/chat）这类长连接不会自己结束，所以给两级超时兜底。
  */
-function installShutdown(server: Server, db: Db): void {
+function installShutdown(server: Server, db: Db, stopTrainingSettlement: () => void): void {
   let shuttingDown = false;
   const finish = (code: number): void => {
     // 端口记录随进程一起失效：留着会让壳下次启动先等一个已死的端口（见 writeRuntimePortFile）
@@ -437,6 +438,7 @@ function installShutdown(server: Server, db: Db): void {
   const shutdown = (signal: string): void => {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopTrainingSettlement();
     console.log(`[server] 收到 ${signal}，正在优雅退出…`);
     server.close(() => finish(0));
     // 空闲的 keep-alive 连接立即释放，别让它们白等 5 秒
@@ -464,7 +466,7 @@ function installShutdown(server: Server, db: Db): void {
  * - 就绪后自动打开默认浏览器，并展示“勿关窗口”等中文提示
  */
 async function bootSea(started: StartedServer, desiredPort: number): Promise<void> {
-  const { app, config, db, webDavSync } = started;
+  const { app, config, db, webDavSync, stopTrainingSettlement } = started;
   // 外置插件在**开始监听之前**加载完：startServer 是同步的，路由虽然已经装配好
   // （它们请求时才查平台注册表），但插件若在 listen 之后才注册，启动瞬间的请求会看不到
   // 插件平台。放在这里既不影响启动速度的感知，也消除了这个窗口。
@@ -510,7 +512,7 @@ async function bootSea(started: StartedServer, desiredPort: number): Promise<voi
     console.log(`提示：默认端口 ${desiredPort} 被其他程序占用，已自动改用 ${port}。`);
   }
   serving = true;
-  installShutdown(server, db);
+  installShutdown(server, db, stopTrainingSettlement);
   writeRuntimePortFile(config, port);
   rebuildKnowledgeIndex(db, webDavSync, config);
   webDavSync.start();

@@ -18,6 +18,7 @@ import { listUpcomingReviewItems } from '../reviews/query.ts';
 import { problemStatuses } from '../problems/trainingCatalog.ts';
 import { parseProblemListText } from '../problems/parseProblemList.ts';
 import { SERVER_ROOT } from '../server-root.ts';
+import { scheduleIncomingTasks } from './availability.ts';
 
 /** 提示词模板：懒加载（SEA bundle 中磁盘路径不存在，注入值优先；dev 首次调用读文件） */
 let promptOverride: string | null = null;
@@ -178,7 +179,7 @@ export function savePlan(
   if (!Array.isArray(input.tasks) || input.tasks.length === 0) {
     throw new Error('计划至少需要 1 个任务');
   }
-  const tasks = input.tasks.map((t, i) => {
+  const validated = input.tasks.map((t, i) => {
     if (!isCalendarDate(t.date)) throw new Error(`任务 ${i + 1} 日期非法（需为真实存在的 YYYY-MM-DD）`);
     const kind = t.kind ?? 'practice';
     if (!(TASK_KINDS as readonly string[]).includes(kind)) {
@@ -196,7 +197,8 @@ export function savePlan(
     };
   });
 
-  const endDate = addDays(input.startDate, input.days - 1);
+  const tasks = scheduleIncomingTasks(db, userId, validated);
+  const endDate = tasks.reduce((end, task) => task.date > end ? task.date : end, addDays(input.startDate, input.days - 1));
   db.exec('BEGIN');
   try {
     const r = db

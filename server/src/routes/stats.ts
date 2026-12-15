@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { profileTraining, saveTrainingPreferences } from '../training/profile.ts';
 import type { PlatformId } from '../../../shared/src/index.ts';
 import { hasPlatform } from '../platform/index.ts';
 import type { Db } from '../db/index.ts';
@@ -9,22 +10,34 @@ import { computeWeakness } from '../analysis/weakness.ts';
 import { computeMastery } from '../analysis/mastery.ts';
 import { buildPracticeSummary } from '../analysis/summary.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
+import { accountClause, type StatsFilter } from '../analysis/stats.ts';
 
 /** 账号/平台作用域（多账号统计隔离）：省略 = 全部账号，与单账号用户行为一致 */
 interface Scope {
   platform?: PlatformId;
   account?: string;
+  from?: string;
+  to?: string;
 }
 
 export function statsRoutes(db: Db): Router {
   const r = Router();
 
+  r.get('/training-profile', (req, res) => {
+    const scope = parseScope(req.query, res);
+    if (!scope) return;
+    res.json(profileTraining(db, DEFAULT_USER_ID, scope));
+  });
+  r.put('/training-preferences', (req, res) => {
+    try { res.json(saveTrainingPreferences(db, req.body)); }
+    catch (error) { res.status(400).json({ error: (error as Error).message }); }
+  });
+
   // GET /api/stats?from=&to=&platform=&account=
   r.get('/', (req, res) => {
     const scope = parseScope(req.query, res);
     if (!scope) return;
-    const { from, to } = req.query;
-    res.json(computeOverall(db, DEFAULT_USER_ID, { from: str(from), to: str(to), ...scope }));
+    res.json(computeOverall(db, DEFAULT_USER_ID, scope));
   });
 
   // GET /api/stats/weakness?minAttempts=&topN=&platform=&account=
@@ -40,8 +53,10 @@ export function statsRoutes(db: Db): Router {
   r.get('/trend', (req, res) => {
     const scope = parseScope(req.query, res);
     if (!scope) return;
-    const weeks = num(req.query.weeks, 12, 1, 52);
-    res.json(computeTrend(db, DEFAULT_USER_ID, weeks, new Date(), scope));
+    if (req.query.all === '1' && !scope.from) scope.from = firstSubmission(db, scope);
+    const end = scope.to ? new Date(scope.to) : new Date();
+    const weeks = scope.from ? rangeWeeks(new Date(scope.from), end) : num(req.query.weeks, 12, 1, 52);
+    res.json(computeTrend(db, DEFAULT_USER_ID, weeks, end, scope));
   });
 
   // GET /api/stats/heatmap?days=&platform=&account=  → 近 N 天逐日刷题热力（格子 = AC 去重题数）
@@ -49,7 +64,7 @@ export function statsRoutes(db: Db): Router {
     const scope = parseScope(req.query, res);
     if (!scope) return;
     const days = num(req.query.days, 365, 1, 3650);
-    res.json(computeHeatmap(db, DEFAULT_USER_ID, { days, ...scope }));
+    res.json(computeHeatmap(db, DEFAULT_USER_ID, { days, ...scope, all: req.query.all === '1' }));
   });
 
   // GET /api/stats/mastery?minSolved=&platform=&account=  → 知识点掌握度地图（刷题数据 × 模板课程联动）
@@ -112,7 +127,38 @@ function parseScope(query: Record<string, unknown>, res: import('express').Respo
   const scope: Scope = {};
   if (platform) scope.platform = platform as PlatformId;
   if (account) scope.account = account;
+  for (const name of ['from', 'to'] as const) {
+    const raw = query[name];
+    if (raw === undefined || raw === '') continue;
+    if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/.test(raw)
+      || !Number.isFinite(Date.parse(raw)) || new Date(raw).toISOString().slice(0, 10) !== raw.slice(0, 10)) {
+      res.status(400).json({ error: `${name} 必须是有效日期或 UTC ISO 时刻` });
+      return undefined;
+    }
+    scope[name] = raw.length === 10 && name === 'to'
+      ? new Date(Date.parse(raw) + 86_400_000 - 1).toISOString()
+      : new Date(raw).toISOString();
+  }
+  if (scope.from && scope.to && (scope.from > scope.to || Date.parse(scope.to) - Date.parse(scope.from) > 36_600 * 86_400_000)) {
+    res.status(400).json({ error: '统计日期需按先后排列且不超过 100 年' });
+    return undefined;
+  }
   return scope;
+}
+
+function firstSubmission(db: Db, scope: StatsFilter): string | undefined {
+  const clause = accountClause(scope);
+  const row = db.prepare(`SELECT MIN(s.submitted_at) AS first FROM submissions s WHERE s.user_id=?${clause.sql}`)
+    .get(DEFAULT_USER_ID, ...clause.params) as { first: string | null };
+  return row.first ?? undefined;
+}
+
+function rangeWeeks(from: Date, to: Date): number {
+  const monday = (date: Date) => {
+    const start = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+    return start.getTime() - ((start.getUTCDay() + 6) % 7) * 86_400_000;
+  };
+  return Math.max(1, Math.min(5230, Math.round((monday(to) - monday(from)) / (7 * 86_400_000)) + 1));
 }
 
 function str(v: unknown): string | undefined {

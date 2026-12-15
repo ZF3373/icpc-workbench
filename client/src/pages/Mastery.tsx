@@ -8,6 +8,7 @@ import {
   Input,
   Progress,
   Row,
+  Segmented,
   Space,
   Switch,
   Tag,
@@ -17,6 +18,8 @@ import {
 import { StarOutlined, SearchOutlined, TrophyOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import TopicTrainingProfile from '../components/TopicTrainingProfile'
+import TrainingPreferencesModal from '../components/TrainingPreferencesModal'
 import PageSkeleton from '../components/PageSkeleton'
 import CardSkeleton from '../components/CardSkeleton'
 import EmptyState from '../components/EmptyState'
@@ -28,6 +31,9 @@ import { get } from '../api'
 import { readJson, writeJson } from '../persistence.ts'
 import { MASTERY_LEVEL_LABELS } from '../types'
 import type { MasteryPoint, MasteryReport } from '../types'
+import LearningRoadmapPanel, { LearningPathDetails } from '../components/LearningRoadmap'
+import { useLearningRoadmap } from '../learningRoadmap'
+import { STUDY_CHANGED_EVENT } from '../studyEvents'
 
 /** Drawer 内「对应题目」列表的行（GET /api/problems?tag= 的返回结构子集） */
 interface TagProblem {
@@ -85,6 +91,13 @@ export default function Mastery() {
   const nav = useNavigate()
   /** 账号视角：与数据概览共用同一个 localStorage 值 */
   const [scope, setScope] = useAccountScope()
+  const learning = useLearningRoadmap(scope)
+  const [view, setView] = useState<'mastery' | 'route' | 'profile'>(() => {
+    const saved = readJson<string>('icpc-mastery-view')
+    return saved === 'route' || saved === 'profile' ? saved : 'mastery'
+  })
+  const [trainingSettings, setTrainingSettings] = useState(false)
+  const [profileRevision, setProfileRevision] = useState(0)
   const [report, setReport] = useState<MasteryReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -160,6 +173,14 @@ export default function Mastery() {
     load()
   }, [load])
 
+  useEffect(() => { setActive(null) }, [scope])
+  const reloadRoadmap = learning.reload
+  useEffect(() => {
+    const refresh = () => { load(); reloadRoadmap() }
+    window.addEventListener(STUDY_CHANGED_EVENT, refresh)
+    return () => window.removeEventListener(STUDY_CHANGED_EVENT, refresh)
+  }, [load, reloadRoadmap])
+
   // 与上次访问的档位快照对比，标记新升档的知识点；随后写入本次快照。
   // 首次访问（无快照）不庆祝，避免满屏 🎉 稀释反馈。
   useEffect(() => {
@@ -196,7 +217,7 @@ export default function Mastery() {
     () => (report?.points ?? []).filter((p) => showUntouched || p.attempts > 0),
     [report, showUntouched],
   )
-  const untouchedCount = (report?.points ?? []).length - points.length
+  const untouchedCount = (report?.points ?? []).filter((point) => point.attempts === 0).length
   const byLevel = useMemo(() => {
     const map = new Map<number, MasteryPoint[]>()
     for (const p of points) {
@@ -217,9 +238,10 @@ export default function Mastery() {
     <div>
       <PageHeader
         title="掌握度地图"
-        description="把刷题记录、弱项画像与模板课程串成一张图 —— 每个知识点的题量、AC 率与对应课程，点开直达模板库"
+        description="查看练习掌握情况，或沿课程知识点和建议先修关系规划下一步学习"
         extra={
           <Space wrap>
+            <Button onClick={() => setTrainingSettings(true)}>训练设置</Button>
             <AccountScopePicker value={scope} onChange={setScope} />
             <Input
               allowClear
@@ -233,11 +255,11 @@ export default function Mastery() {
               <Typography.Text type="secondary">只看弱项</Typography.Text>
               <Switch size="small" checked={onlyWeak} onChange={setOnlyWeak} />
             </Space>
-            {untouchedCount > 0 && (
+            {view === 'mastery' && untouchedCount > 0 && (
               <Tooltip title="课程大纲涉及、但还没有做过任何题的知识点（学习盲区）">
                 <Space size={4}>
                   <Typography.Text type="secondary">显示未练习（{untouchedCount}）</Typography.Text>
-                  <Switch size="small" checked={showUntouched} onChange={setShowUntouched} />
+                  <Switch aria-label="显示未练习知识点" size="small" checked={showUntouched} onChange={setShowUntouched} />
                 </Space>
               </Tooltip>
             )}
@@ -245,12 +267,24 @@ export default function Mastery() {
         }
       />
 
+      <Segmented<'mastery' | 'route' | 'profile'> aria-label="知识地图视图" value={view}
+        options={[{ value: 'mastery', label: '掌握情况' }, { value: 'route', label: '学习路线' }, { value: 'profile', label: '专题训练证据' }]}
+        onChange={next => { setView(next); writeJson('icpc-mastery-view', next) }} style={{ marginBottom: 16 }} />
+      {trainingSettings && <TrainingPreferencesModal onClose={() => setTrainingSettings(false)}
+        onSaved={() => setProfileRevision(value => value + 1)} />}
+
       {/* 首屏骨架：页面真实结构是「统计带（知识点/档位计数）→ 若干张档位卡片」，
           所以 stats 保留、用 4 个中等高度的块占位档位卡；比整页居中转圈少一次布局跳动。
           这里不像 Problems/Contests 那样卡 `!report`：本页没有「点一下就静默重拉」的局部动作，
           load() 只由挂载 / 换账号视角 / 重试触发，而这三种情况下屏上的旧地图都属于另一个数据口径，
           盖住它比继续展示更诚实（与 Dashboard 的 `if (loading) return <PageSkeleton />` 同判） */}
-      {loading ? (
+      {view === 'profile' ? (
+        <TopicTrainingProfile key={profileRevision} endpoint={withScope('/api/stats/training-profile', scope)} query={q} onlyWeak={onlyWeak} />
+      ) : view === 'route' ? (
+        <LearningRoadmapPanel roadmap={learning.roadmap} loading={learning.loading} error={learning.error}
+          onRetry={learning.reload} query={q} onlyWeak={onlyWeak}
+          onSelect={node => { setActive(node.mastery); markNewlySeen(node.name) }} />
+      ) : loading ? (
         <PageSkeleton blocks={4} blockHeight={140} />
       ) : loadError ? (
         /* 失败 ≠ 空态：接口失败时给可重试的错误态，而不是「还没有刷题数据」 */
@@ -394,6 +428,13 @@ export default function Mastery() {
       >
         {active && (
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            {learning.roadmap && active.code && learning.roadmap.nodes.some(node => node.code === active.code) && (
+              <LearningPathDetails
+                node={learning.roadmap.nodes.find(node => node.code === active.code)!}
+                roadmap={learning.roadmap}
+                onSelect={node => { setActive(node.mastery); markNewlySeen(node.name) }}
+              />
+            )}
             {/* 掌握/熟练的庆祝横幅：肯定已达成的努力，给继续刷下去的正反馈 */}
             {active.level >= 3 && (
               <Card
@@ -486,6 +527,9 @@ export default function Mastery() {
                 ) : undefined
               }
             >
+              <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 10 }}>
+                题库完成状态为全部账号；掌握证据按当前所选账号。
+              </Typography.Paragraph>
               {tagError ? (
                 /* 失败 ≠ 空：这块本来显示的是该知识点在题库里的对应题目 */
                 <InlineError
@@ -549,7 +593,7 @@ export default function Mastery() {
                       key={t.id}
                       type="text"
                       style={{ justifyContent: 'flex-start', padding: '4px 8px', height: 'auto' }}
-                      onClick={() => nav('/templates')}
+                      onClick={() => nav(`/templates?q=${encodeURIComponent(t.name)}`)}
                       block
                     >
                       <Space wrap>

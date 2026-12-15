@@ -11,6 +11,7 @@ import {
   contestScopeSql,
   resolveContestScope,
   type ContestPhase,
+  type ContestScope,
 } from '../history/contestScope.ts';
 
 /**
@@ -31,6 +32,7 @@ const RESULT_FILTERS: ReadonlySet<string> = new Set<ResultFilter>(['all', 'ac', 
 
 interface HistoryFilters {
   platform?: PlatformId;
+  account?: string;
   result: ResultFilter;
   /** 时间窗下界（含），规范化后的 ISO 时刻 */
   from?: string;
@@ -41,8 +43,6 @@ interface HistoryFilters {
   contestKey?: string;
   /** 该场比赛的参赛阶段；缺省 all */
   phase: ContestPhase;
-  /** 只看某账号的提交（同一场比赛既有正式参赛又有 VP 时用来区分） */
-  account?: string;
 }
 
 interface ProblemRow {
@@ -200,16 +200,17 @@ function filterSql(
   db: Db,
   f: HistoryFilters,
   view: View,
-): { where: string; params: Array<string | number>; scopeNote: string | null } {
+): { where: string; params: Array<string | number>; scopeNote: string | null; contest: ContestScope | null } {
   let where = ' WHERE s.user_id = ?';
   const params: Array<string | number> = [DEFAULT_USER_ID];
   let scopeNote: string | null = null;
+  let contest: ContestScope | null = null;
   if (f.account !== undefined) {
     where += ' AND s.account = ?';
     params.push(f.account);
   }
   if (f.contestKey !== undefined) {
-    const scope = resolveContestScope(db, f.contestKey);
+    const scope = contest = resolveContestScope(db, f.contestKey);
     // 解析不到 = 这场比赛的数据已被清理（换账号/删库）：明确回空而不是静默忽略筛选，
     // 否则用户会以为「这场一条提交都没有」和「筛选没生效」是同一件事。
     if (!scope) {
@@ -243,7 +244,7 @@ function filterSql(
     const like = likeParam(f.q);
     params.push(like, like);
   }
-  return { where, params, scopeNote };
+  return { where, params, scopeNote, contest };
 }
 
 /** problem 视图的结果过滤：在聚合之后按「该题在窗口内是否 AC 过」判定 */
@@ -327,8 +328,9 @@ export function historyRoutes(db: Db): Router {
     const pageSize = clampInt(req.query.pageSize, DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
     const page = clampInt(req.query.page, 1, 1, Number.MAX_SAFE_INTEGER);
     const offset = (page - 1) * pageSize;
-    const { where, params, scopeNote } = filterSql(db, f, view);
+    const { where, params, scopeNote, contest } = filterSql(db, f, view);
 
+    const order = req.query.order === 'asc' ? 'ASC' : 'DESC';
     let items: unknown[];
     let total: number;
     let platformAgg: Array<{ platform: PlatformId; submissions: number; problems: number }>;
@@ -353,7 +355,7 @@ export function historyRoutes(db: Db): Router {
       WHERE s3.problem_id = p.id AND s3.user_id = ${DEFAULT_USER_ID} AND s3.verdict = 'AC') AS ac_count,
     (SELECT ri.id FROM review_items ri
       WHERE ri.problem_id = p.id AND ri.user_id = ${DEFAULT_USER_ID}) AS review_item_id
-    ${base} ORDER BY s.submitted_at DESC, s.id DESC LIMIT ? OFFSET ?`,
+    ${base} ORDER BY s.submitted_at ${order}, s.id ${order} LIMIT ? OFFSET ?`,
         )
         .all(...params, pageSize, offset) as unknown as SubmissionRow[]).map(toSubmissionItem);
       total = (db.prepare(`SELECT COUNT(*) AS c ${base}`).get(...params) as unknown as { c: number }).c;
@@ -377,6 +379,7 @@ export function historyRoutes(db: Db): Router {
        * 比赛筛选的说明（issue #70）：无法归属某场比赛时解释原因，
        * 让「这场没有提交」与「筛不出来」在界面上是两件可区分的事。
        */
+      ...(contest ? { contest: { startMs: contest.startMs, endMs: contest.endMs, reliableWindow: contest.reliableWindow } } : {}),
       ...(scopeNote !== null ? { scopeNote } : {}),
       platforms: platformAgg.map((p) => ({
         platform: p.platform,

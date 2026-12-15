@@ -63,6 +63,19 @@ test('custom prompts persist, merge with training context on every request, and 
     assert.equal((await save([])).status, 200);
     await send();
     assert.equal(captured[3][0].content, originalSystem);
+
+    const budgetPrompts = [
+      { title: 'Active A', content: 'A'.repeat(20000) },
+      { title: 'Active B', content: 'B'.repeat(20000) },
+      { title: 'Disabled', content: 'DO_NOT_SEND', enabled: false },
+    ];
+    assert.equal((await save(budgetPrompts)).status, 200);
+    assert.equal((await save(budgetPrompts.map((prompt) => ({ ...prompt, enabled: true })))).status, 400);
+    await send();
+    const budgetSystem = captured[4][0].content as string;
+    assert.match(budgetSystem, /Active A/);
+    assert.match(budgetSystem, /Active B/);
+    assert.doesNotMatch(budgetSystem, /DO_NOT_SEND/);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();

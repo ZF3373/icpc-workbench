@@ -12,6 +12,7 @@
     "pretest": "node scripts/prepare-typst.mjs",
     "bundle": "node scripts/build-server-bundle.mjs",
     "typecheck": "tsc --noEmit",
+    "train:solve": "tsx scripts/train-solve-model.ts",
     "lint": "oxlint",
     "test": "tsx --import ./test/setup.ts --test test/**/*.test.ts"
   },

@@ -19,6 +19,8 @@ import { difficultyColor } from '../ui'
 import HiddenCell from './HiddenCell'
 import ProblemNoteButton from './ProblemNoteButton'
 import { shouldHideDifficulty, useProblemVisibility } from '../problemVisibility'
+import type { AccountScope } from '../accountScope'
+import type { StatisticsBounds } from '../statisticsRange'
 
 type View = 'problem' | 'submission'
 type ResultFilter = 'all' | 'ac' | 'failed'
@@ -144,7 +146,11 @@ interface SubmissionSource {
 const ProblemLink = ({ url, children }: { url?: string | null; children: ReactNode }) =>
   url ? <a href={url} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>
 
-export default function HistoryPanel() {
+export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
+  scope?: AccountScope
+  dateRange?: StatisticsBounds
+  refreshKey?: number
+}) {
   const { message } = AntdApp.useApp()
   // issue #68：未 AC 题目的难度可按偏好隐藏（与题目管理页同一份偏好）
   const visibility = useProblemVisibility()
@@ -177,12 +183,19 @@ export default function HistoryPanel() {
   const params = useMemo(() => {
     const p = new URLSearchParams()
     p.set('view', view)
-    if (platform) p.set('platform', platform)
+    if (scope?.platform) p.set('platform', scope.platform)
+    else if (platform) p.set('platform', platform)
+    if (scope?.account) p.set('account', scope.account)
     if (result !== 'all') p.set('result', result)
     // 时间窗按「用户本地日界」下发为 ISO 时刻：表格里显示的是本地时间，
     // 若直发 YYYY-MM-DD 会被后端当 UTC 日界，本地 00:00–07:59 的提交会掉出所选当天
-    if (range?.[0]) p.set('from', range[0].startOf('day').toISOString())
-    if (range?.[1]) p.set('to', range[1].add(1, 'day').startOf('day').toISOString())
+    if (dateRange) {
+      if (dateRange.from) p.set('from', dateRange.from)
+      if (dateRange.to) p.set('to', new Date(Date.parse(dateRange.to) + 1).toISOString())
+    } else {
+      if (range?.[0]) p.set('from', range[0].startOf('day').toISOString())
+      if (range?.[1]) p.set('to', range[1].add(1, 'day').startOf('day').toISOString())
+    }
     if (q) p.set('q', q)
     // 比赛筛选只对逐条提交有意义：按题聚合视图里一场比赛的边界被「这道题的全部提交」抹掉了
     if (contestKey) {
@@ -190,7 +203,7 @@ export default function HistoryPanel() {
       if (phase !== 'all') p.set('phase', phase)
     }
     return p
-  }, [view, platform, result, range, q, contestKey, phase])
+  }, [view, platform, result, range, q, scope, dateRange, contestKey, phase])
 
   // 只允许「最新一次请求」落地：连点筛选/翻页时会有多个请求在途，
   // 晚到的旧响应若照常写回，会把旧视图的行 + 它的 total/page 一起盖上去，
@@ -230,7 +243,9 @@ export default function HistoryPanel() {
   useEffect(() => {
     load(1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryKey])
+  }, [queryKey, refreshKey])
+
+  useEffect(() => () => { reqSeq.current += 1 }, [])
 
   const resetFilters = () => {
     setPlatform(undefined)
@@ -524,7 +539,7 @@ export default function HistoryPanel() {
             <Tag
               key={p.platform}
               className={`history-platform-chip${platform === p.platform ? ' is-active' : ''}`}
-              onClick={() => setPlatform(platform === p.platform ? undefined : p.platform)}
+              onClick={() => { if (!scope?.platform) setPlatform(platform === p.platform ? undefined : p.platform) }}
             >
               {p.platformName} · {p.problems} 题 / {p.submissions} 次
             </Tag>
@@ -551,7 +566,8 @@ export default function HistoryPanel() {
           allowClear
           placeholder="平台"
           style={{ width: 120 }}
-          value={platform}
+          value={scope?.platform ?? platform}
+          disabled={Boolean(scope?.platform)}
           onChange={setPlatform}
           options={filterPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))}
         />
@@ -584,12 +600,12 @@ export default function HistoryPanel() {
             </div>
           </>
         )}
-        <DatePicker.RangePicker
+        {!dateRange && <DatePicker.RangePicker
           value={range as [Dayjs, Dayjs] | null}
           onChange={(v) => setRange(v && v[0] && v[1] ? [v[0], v[1]] : null)}
           allowClear
           placeholder={['开始日期', '结束日期']}
-        />
+        />}
         <Input.Search
           allowClear
           placeholder="搜索题号 / 标题"

@@ -7,12 +7,13 @@
  * 纯 CSS grid 实现，零新依赖。
  */
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { Card, Empty, Segmented, Spin, Tooltip } from 'antd'
+import { Button, Card, Empty, Segmented, Spin, Tooltip } from 'antd'
 import { IconGrip } from './icons'
 import dayjs from 'dayjs'
 import { get } from '../api'
 import type { AccountScope } from '../accountScope'
 import { withScope } from '../accountScope'
+import { withStatisticsRange, type StatisticsBounds } from '../statisticsRange'
 import { useTheme } from '../themeCore'
 import type { HeatmapResult } from '../types'
 import { buildHeatmapGrid, levelFor, solveLevelThresholds, type HeatmapCell } from '../heatmapGrid'
@@ -45,33 +46,39 @@ export default function ActivityHeatmap({
   refreshKey = 0,
   scope,
   draggable,
+  range,
 }: {
   refreshKey?: number
   /** 账号视角（多账号统计隔离）：省略 = 全部账号 */
   scope?: AccountScope
   /** 数据概览模块拖拽：由 Dashboard 传入，把手渲染在标题前，mousedown 上抛 */
   draggable?: { onMouseDown: (e: ReactMouseEvent<HTMLDivElement>) => void }
+  range?: StatisticsBounds
 }) {
   const [days, setDays] = useState<number>(365)
   const [data, setData] = useState<HeatmapResult | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [retry, setRetry] = useState(0)
   const { resolved } = useTheme()
 
   useEffect(() => {
     let alive = true
     setLoading(true)
-    get<HeatmapResult>(withScope(`/api/stats/heatmap?days=${days}`, scope ?? {}))
+    setError(null)
+    const endpoint = range ? withStatisticsRange('/api/stats/heatmap?all=1', range) : `/api/stats/heatmap?days=${days}`
+    get<HeatmapResult>(withScope(endpoint, scope ?? {}))
       .then((r) => {
         if (alive) setData(r)
       })
-      .catch((e: Error) => console.error(e))
+      .catch((e: Error) => { if (alive) { setData(null); setError(e.message) } })
       .finally(() => {
         if (alive) setLoading(false)
       })
     return () => {
       alive = false
     }
-  }, [days, refreshKey, scope])
+  }, [days, refreshKey, scope, range, retry])
 
   const grid = useMemo(() => buildHeatmapGrid(data?.days ?? []), [data])
   const thresholds = useMemo(() => solveLevelThresholds(data?.days ?? []), [data])
@@ -114,7 +121,7 @@ export default function ActivityHeatmap({
   const cellColor = (solved: number) =>
     solved <= 0 ? emptyColor : filledColors[levelFor(solved, thresholds) - 1]
 
-  const rangeLabel = RANGES.find((r) => r.days === days)?.label ?? ''
+  const rangeLabel = range ? (data ? `${data.from} 至 ${data.to} · ` : '') : RANGES.find((r) => r.days === days)?.label ?? ''
 
   return (
     <Card
@@ -126,17 +133,17 @@ export default function ActivityHeatmap({
       }
       size="small"
       onMouseDown={draggable?.onMouseDown}
-      extra={
-        <Segmented
+      extra={range ? null : <Segmented
           size="small"
           value={days}
           onChange={(v) => setDays(v as number)}
           options={RANGES.map((r) => ({ label: r.label, value: r.days }))}
-        />
-      }
+        />}
     >
       {loading ? (
         <Spin style={{ display: 'block', margin: '48px auto' }} />
+      ) : error ? (
+        <div role="alert">热力图加载失败：{error} <Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button></div>
       ) : !data || data.totalAttempts === 0 ? (
         <Empty description="所选范围内没有提交记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
       ) : (

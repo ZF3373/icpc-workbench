@@ -10,6 +10,7 @@ import { execSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveDesktopVersion } from './desktop-version.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(__dirname, '..');
@@ -59,38 +60,40 @@ if (!fs.existsSync(coreExe)) {
  * `compareVersions(current, latest) < 0` 判定（相等即不提示），用户永远收不到更新。
  * 手改 tauri.conf.json 也没用 —— 这里每次都会覆写回去。
  *
- * 正确做法：tag 之后仍有提交（即这个 tag 已被发布过）→ 自动递增 patch，
- * 得到「下一个未发布版本」；正好打在 tag 上（CI 发布构建）则用 tag 本身。
+ * 正确做法：显式 APP_VERSION 优先；否则结合 tag 推算值与 package.json 版本，
+ * 取较新者。这样预览分支即使从旧 tag 检出，也不会把已明确升级的版本号改回去。
  */
-let appVersion = '0.0.0';
+let appVersion = null;
+let described = '';
+let commitsSinceTag = 0;
 try {
   // 只认 vX.Y.Z 形式的 tag：CI 的 nightly tag 不是合法 semver，不能写进 tauri.conf
-  const described = execSync('git describe --tags --abbrev=0 --match "v[0-9]*"', { cwd: repoRoot }).toString().trim();
-  if (/^v?\d+\.\d+\.\d+/.test(described)) {
-    const base = described.replace(/^v/, '');
-    // tag 之后是否还有提交：有 → 该 tag 已发布，本包属于「下一个版本」
-    let commitsSinceTag = 0;
-    try {
-      commitsSinceTag = Number(
-        execSync(`git rev-list --count ${described}..HEAD`, { cwd: repoRoot }).toString().trim(),
-      ) || 0;
-    } catch { /* 浅克隆等情况：按打在 tag 上处理 */ }
-    if (commitsSinceTag > 0) {
-      const [major, minor, patch] = base.split('.').map(Number);
-      appVersion = `${major}.${minor}.${patch + 1}`;
-      console.log(`      最近 tag ${described} 之后有 ${commitsSinceTag} 个提交 → 本包版本 ${appVersion}（下一个未发布版本）`);
-    } else {
-      appVersion = base;
-    }
-  } else {
-    console.log(`      （最近 tag "${described}" 非语义化版本，tauri.conf.json 版本保持不变）`);
-  }
+  described = execSync('git describe --tags --abbrev=0 --match "v[0-9]*"', { cwd: repoRoot }).toString().trim();
+  try {
+    commitsSinceTag = Number(
+      execSync(`git rev-list --count ${described}..HEAD`, { cwd: repoRoot }).toString().trim(),
+    ) || 0;
+  } catch { /* 浅克隆等情况：按打在 tag 上处理 */ }
 } catch {
-  console.log('      （未找到 git tag，tauri.conf.json 版本保持不变）');
+  console.log('      （未找到 git tag，将使用 package.json 版本）');
+}
+const rootPackage = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+appVersion = resolveDesktopVersion({
+  explicitVersion: process.env.APP_VERSION,
+  packageVersion: rootPackage.version,
+  describedTag: described,
+  commitsSinceTag,
+});
+if (process.env.APP_VERSION?.trim()) {
+  console.log(`      使用显式 APP_VERSION=${appVersion}`);
+} else if (described) {
+  console.log(`      最近 tag ${described}，tag 后 ${commitsSinceTag} 个提交 → 本包版本 ${appVersion}`);
+} else if (appVersion) {
+  console.log(`      使用 package.json 版本 ${appVersion}`);
 }
 const tauriConfPath = path.join(appTauriDir, 'tauri.conf.json');
 const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
-if (appVersion !== '0.0.0' && tauriConf.version !== appVersion) {
+if (appVersion && tauriConf.version !== appVersion) {
   tauriConf.version = appVersion;
   fs.writeFileSync(tauriConfPath, JSON.stringify(tauriConf, null, 2) + '\n');
   console.log(`      tauri.conf.json version -> ${appVersion}`);

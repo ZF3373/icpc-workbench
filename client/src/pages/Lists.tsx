@@ -37,6 +37,8 @@ import {
 import dayjs from 'dayjs'
 import type { PlatformId } from '../../../shared/src/index.ts'
 import PageHeader from '../components/PageHeader'
+import ProblemStudyButton from '../components/ProblemStudyButton'
+import TargetQueue from '../components/TargetQueue'
 import PlatformTag from '../components/PlatformTag'
 import Markdown from '../components/Markdown'
 import CardSkeleton from '../components/CardSkeleton'
@@ -184,6 +186,7 @@ const ListRow = memo(function ListRow({
           </Tooltip>
         </span>
         <PlatformTag id={it.platform as PlatformId} />
+        <ProblemStudyButton platform={it.platform as PlatformId} problemKey={it.problem_key} />
         {link ? (
           <a href={link} target="_blank" rel="noreferrer">
             <b>{name}</b>
@@ -886,6 +889,7 @@ export default function Lists() {
           </Button>
         }
       />
+      <TargetQueue />
       {loading && lists.length === 0 ? (
         // 首屏用骨架屏占住卡片区：数据落地时只有内容变化，没有整页位移（§6.3）
         <Card>

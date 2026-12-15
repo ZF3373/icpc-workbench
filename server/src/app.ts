@@ -53,6 +53,9 @@ import { notesRoutes } from './routes/notes.ts';
 import { submissionRoutes } from './routes/submissions.ts';
 import { pluginsRoutes } from './routes/plugins.ts';
 import { listPlatformIds } from './platform/index.ts';
+import { studyRoutes } from './routes/study.ts';
+import { learningRoutes } from './routes/learning.ts';
+import { trainingRoutes } from './routes/training.ts';
 
 export interface AppOptions {
   db: Db;
@@ -116,6 +119,9 @@ export function buildApp(opts: AppOptions): Express {
   app.use('/api/history', historyRoutes(db));
   // 题目 / 比赛 独立笔记（issue #71）：与复习队列解耦，移动/删除复习条目不影响笔记
   app.use('/api/notes', notesRoutes(db));
+  app.use('/api/study', studyRoutes(db));
+  app.use('/api/learning', learningRoutes(db));
+  app.use('/api/training', trainingRoutes(db));
   // 单次提交的详情链接与按需源码（issue #69）：链接只读库，源码首次访问才抓提交页
   app.use('/api/submissions', submissionRoutes(db));
   app.use('/api/reviews', reviewsRoutes(db));

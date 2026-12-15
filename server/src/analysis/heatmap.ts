@@ -1,7 +1,7 @@
 import type { PlatformId } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import { localDayOf } from '../dates.ts';
-import { fetchLiteRows } from './stats.ts';
+import { accountClause, fetchLiteRows } from './stats.ts';
 
 export interface HeatmapDay {
   /** 本地日 YYYY-MM-DD（localDayOf 口径，与打卡/日历一致） */
@@ -29,6 +29,9 @@ export interface HeatmapOptions {
   account?: string;
   /** 锚定「今天」，默认系统时间；测试注入固定时间 */
   now?: Date;
+  from?: string;
+  to?: string;
+  all?: boolean;
 }
 
 /** 本地日历加减天：用 Date(y, m, d + delta) 归一化，避免毫秒减法在夏令时回退日偏移一天 */
@@ -49,16 +52,28 @@ function addLocalDays(d: Date, delta: number): Date {
  */
 export function computeHeatmap(db: Db, userId: number, opts: HeatmapOptions = {}): HeatmapResult {
   const now = opts.now ?? new Date();
-  const window = Math.max(1, Math.floor(opts.days ?? 365));
-  const to = localDayOf(now);
-  const from = localDayOf(addLocalDays(now, -(window - 1)));
+  let start = addLocalDays(now, -(Math.max(1, Math.floor(opts.days ?? 365)) - 1));
+  const end = opts.to ? new Date(opts.to) : now;
+  if (opts.from) start = new Date(opts.from);
+  else if (opts.all) {
+    const account = accountClause(opts);
+    const first = db.prepare(`SELECT MIN(s.submitted_at) AS first FROM submissions s WHERE s.user_id=?${account.sql}`)
+      .get(userId, ...account.params) as { first: string | null };
+    if (first.first) start = new Date(first.first);
+  }
+  const to = localDayOf(end);
+  const from = localDayOf(start);
+  const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const window = Math.round((Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
+    Date.UTC(startDay.getFullYear(), startDay.getMonth(), startDay.getDate())) / 86_400_000) + 1;
+  if (window < 1 || window > 36_600) throw new Error('统计范围需为正序且不超过 100 年');
 
   const byDay = new Map<string, { attempts: number; ac: number; solved: Set<string> }>();
   const scope = { platform: opts.platform, account: opts.account };
   // 本地日 from 的零点 = addLocalDays(now, -(window-1))（构造函数即本地零点），
   // 其绝对时刻正是窗口内所有提交的下界；夏令时由 addLocalDays 的归一化处理。
-  const fromIso = addLocalDays(now, -(window - 1)).toISOString();
-  for (const r of fetchLiteRows(db, userId, { ...scope, from: fromIso })) {
+  const fromIso = opts.from ?? startDay.toISOString();
+  for (const r of fetchLiteRows(db, userId, { ...scope, from: fromIso, to: opts.to })) {
     const day = localDayOf(new Date(r.submitted_at));
     if (day < from || day > to) continue;
     let stat = byDay.get(day);
@@ -76,7 +91,7 @@ export function computeHeatmap(db: Db, userId: number, opts: HeatmapOptions = {}
   const days: HeatmapDay[] = [];
   const totals = { attempts: 0, ac: 0, solved: 0 };
   for (let i = 0; i < window; i++) {
-    const date = localDayOf(addLocalDays(now, i - (window - 1)));
+    const date = localDayOf(addLocalDays(startDay, i));
     const stat = byDay.get(date);
     const day: HeatmapDay = {
       date,

@@ -16,12 +16,14 @@ import { initKnowledgeStore, loadAnnotationsIntoDb, purgeAiAnnotations } from '.
 import { WebDavSync } from './data-sync/service.ts';
 import type { AppConfig } from './config.ts';
 import { migratePlaintextSecrets } from './secretStore.ts';
+import { startSettlementWorker } from './training/timed.ts';
 
 export interface BootedData {
   db: Db;
   webDavSync: WebDavSync;
   /** 是否应用了恢复点回滚（调用方据此 resetBaseline；applyPendingRestore 返回备份文件名或 null） */
   restored: string | null;
+  stopTrainingSettlement: () => void;
 }
 
 /**
@@ -34,6 +36,7 @@ export function bootData(config: AppConfig): BootedData {
   // 恢复点回滚：必须在 createDb 之前应用（覆盖数据库文件）
   const restored = applyPendingRestore(config.dbPath, config.dataDir);
   const db = createDb(config.dbPath);
+  const stopTrainingSettlement = startSettlementWorker(db);
   const webDavSync = new WebDavSync(db, config.dataDir);
   if (restored) webDavSync.resetBaseline();
   seedBuiltinBank(db); // 内置题库播种：版本变化时 upsert 一次，日常启动零开销
@@ -73,7 +76,7 @@ export function bootData(config: AppConfig): BootedData {
     console.error(`[backup] 每日备份失败（不影响启动）: ${(e as Error).message}`);
   }
 
-  return { db, webDavSync, restored };
+  return { db, webDavSync, restored, stopTrainingSettlement };
 }
 
 /**
