@@ -19,6 +19,7 @@ import {
   Area,
   Bar,
   BarChart,
+  Brush,
   CartesianGrid,
   Cell,
   ComposedChart,
@@ -48,6 +49,8 @@ import { platformName, useTokenColors, type TokenName } from '../ui'
 import { get, post } from '../api'
 import type { PlatformId, SyncResult } from '../../../shared/src/index.ts'
 import { compareDifficultyBuckets } from '../../../shared/src/difficulty.ts'
+import StatisticsRangePicker from '../components/StatisticsRangePicker'
+import { loadStatisticsRange, localDateKey, saveStatisticsRange, statisticsBounds, withStatisticsRange, type StatisticsRange } from '../statisticsRange'
 
 interface SyncAllResponse {
   results: Array<SyncResult & { durationMs?: number }>
@@ -114,7 +117,7 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   platforms: '平台分布',
   difficulty: '难度分布',
   weakness: '弱项标签',
-  trend: '近 12 周趋势',
+  trend: '训练趋势',
   history: '写题历史',
 }
 
@@ -306,6 +309,10 @@ export default function Dashboard() {
   const t = useTokenColors()
   /** 账号视角：绑了多个账号时，统计族接口按 platform+account 收窄（默认全部账号） */
   const [scope, setScope] = useAccountScope()
+  const [statisticsRange, setStatisticsRange] = useState(loadStatisticsRange)
+  const [today, setToday] = useState(() => localDateKey(new Date()))
+  const bounds = useMemo(() => statisticsBounds(statisticsRange, new Date(`${today}T12:00:00`)), [statisticsRange, today])
+  const changeStatisticsRange = (next: StatisticsRange) => { saveStatisticsRange(next); setStatisticsRange(next) }
   const [stats, setStats] = useState<OverallStats | null>(null)
   const [weak, setWeak] = useState<WeaknessProfile | null>(null)
   const [trend, setTrend] = useState<TrendPoint[] | null>(null)
@@ -401,6 +408,13 @@ export default function Dashboard() {
   // 新账号的数据盖成旧账号的。与 Problems/Today/Calendar/Contests 的 reqSeq 护栏同款。
   const reqSeq = useRef(0)
 
+  useEffect(() => {
+    const checkDay = () => setToday(localDateKey(new Date()))
+    const timer = window.setInterval(checkDay, 60_000)
+    window.addEventListener('focus', checkDay)
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', checkDay) }
+  }, [])
+
   const load = useCallback(() => {
     const seq = (reqSeq.current += 1)
     setLoading(true)
@@ -410,15 +424,15 @@ export default function Dashboard() {
     // 整页退化成「暂无刷题数据 —— 去绑定平台账号」，有数千条提交的用户被告知没数据，
     // 而屏幕上没有任何报错提示（只有 DevTools console）
     Promise.allSettled([
-      get<OverallStats>(withScope('/api/stats', scope)),
-      get<WeaknessProfile>(withScope('/api/stats/weakness', scope)),
-      get<TrendPoint[]>(withScope('/api/stats/trend?weeks=12', scope)),
+      get<OverallStats>(withScope(withStatisticsRange('/api/stats', bounds), scope)),
+      get<WeaknessProfile>(withScope(withStatisticsRange('/api/stats/weakness', bounds), scope)),
+      get<TrendPoint[]>(withScope(withStatisticsRange('/api/stats/trend?all=1', bounds), scope)),
     ])
       .then(([s, w, t2]) => {
         if (seq !== reqSeq.current) return
-        if (s.status === 'fulfilled') setStats(s.value)
-        if (w.status === 'fulfilled') setWeak(w.value)
-        if (t2.status === 'fulfilled') setTrend(t2.value)
+        setStats(s.status === 'fulfilled' ? s.value : null)
+        setWeak(w.status === 'fulfilled' ? w.value : null)
+        setTrend(t2.status === 'fulfilled' ? t2.value : null)
         const failed = [s, w, t2].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
         const msg = failed ? ((failed.reason as Error)?.message ?? '统计数据加载失败') : null
         setLoadError(msg)
@@ -427,10 +441,11 @@ export default function Dashboard() {
       .finally(() => {
         if (seq === reqSeq.current) setLoading(false)
       })
-  }, [message, scope])
+  }, [message, scope, bounds])
 
   useEffect(() => {
     load()
+    return () => { reqSeq.current += 1 }
   }, [load])
 
   // ---------- 排序落盘后的「撤销」提示（§6.2 验收：3 秒内可撤销） ----------
@@ -852,14 +867,22 @@ export default function Dashboard() {
     </div>
   )
 
-  if (loading) return <PageSkeleton />
+  const rangeControls = <Card size="small" style={{ marginBottom: 16 }}>
+    <StatisticsRangePicker value={statisticsRange} onChange={changeStatisticsRange} />
+    <div style={{ color: 'var(--text-3)', fontSize: 12, marginTop: 8 }}>
+      指标、图表与写题历史共用当前账号和时间范围，日期按本机日历计算。能力值继续使用全部账号的长期证据。
+    </div>
+  </Card>
+
+  if (loading) return <div><PageHeader title="数据概览" description="追踪你的训练进度和薄弱环节" />{rangeControls}<PageSkeleton /></div>
 
   if (!stats && loadError) {
     // 加载失败 ≠ 没有数据：旧实现把两者合并成同一个空态，等于给有数据的用户
     // 下「你还没绑定账号」的结论。这里给可重试的错误态，而不是误导性的空态。
     return (
       <div>
-        <PageHeader title="数据概览" description="追踪你的训练进度和薄弱环节" extra={syncButton} />
+        <PageHeader title="数据概览" description="追踪你的训练进度和薄弱环节" extra={<Space wrap><AccountScopePicker value={scope} onChange={setScope} />{syncButton}</Space>} />
+        {rangeControls}
         <SyncStatusCard />
         <Card>
           <InlineError
@@ -874,14 +897,17 @@ export default function Dashboard() {
   if (!stats || stats.attempts === 0) {
     return (
       <div>
-        <PageHeader title="数据概览" description="追踪你的训练进度和薄弱环节" extra={syncButton} />
+        <PageHeader title="数据概览" description="追踪你的训练进度和薄弱环节" extra={<Space wrap><AccountScopePicker value={scope} onChange={setScope} />{syncButton}</Space>} />
+        {rangeControls}
         {/* 首次同步（还没有任何数据）时也要看得见进度：这正是最容易误以为卡住的时刻 */}
         <SyncStatusCard />
         <Card>
           <EmptyState
-            title="暂无刷题数据"
-            description="到「设置」绑定平台账号后点右上角「同步数据」，或到「题目管理」手动导入"
-            action={{ label: '去绑定平台账号', type: 'primary', onClick: () => nav('/settings') }}
+            title={statisticsRange.period === 'all' && !scope.account ? '暂无刷题数据' : '所选账号与时间范围内没有提交'}
+            description="可以调整统计范围、切换账号，或到设置绑定平台账号后同步记录；题目管理也支持手动导入"
+            action={statisticsRange.period === 'all' && !scope.account
+              ? { label: '去绑定平台账号', type: 'primary', onClick: () => nav('/settings') }
+              : { label: '查看全部账号与生涯数据', type: 'primary', onClick: () => { setScope({}); changeStatisticsRange({ period: 'all' }) } }}
           />
         </Card>
       </div>
@@ -945,6 +971,7 @@ export default function Dashboard() {
       <ActivityHeatmap
         refreshKey={syncTick}
         scope={scope}
+        range={bounds}
         draggable={{ onMouseDown: (e) => handleModuleMouseDown(e, 'heatmap') }}
       />
     ),
@@ -1098,11 +1125,11 @@ export default function Dashboard() {
     ),
     trend: (
       <ModuleCard
-        title="近 12 周趋势（提交量与 AC 率）"
+        title="训练趋势（所选范围，按周）"
         collapsed={collapsedSet.has('trend')}
         onHeadMouseDown={(e) => handleModuleMouseDown(e, 'trend')}
       >
-        <ResponsiveContainer width="100%" height={280}>
+        <ResponsiveContainer width="100%" height={320}>
           <ComposedChart data={trendData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
             {/* 扁平化：AC 率面积不再用自上而下的渐变，改为单一低透明度实色 */}
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
@@ -1110,7 +1137,9 @@ export default function Dashboard() {
               dataKey="week"
               tick={axisTick}
               tickFormatter={(w: string) => w.slice(5)}
-              interval={0}
+              interval="preserveStartEnd"
+              minTickGap={18}
+              tickMargin={10}
               axisLine={false}
               tickLine={false}
             />
@@ -1118,6 +1147,7 @@ export default function Dashboard() {
             <YAxis yAxisId="right" orientation="right" domain={[0, 100]} unit="%" tick={axisTick} axisLine={false} tickLine={false} />
             <Tooltip {...tooltipStyle} cursor={chartCursor} />
             <Legend {...LEGEND_STYLE} />
+            {trendData.length > 12 && <Brush key={`${bounds.from ?? 'all'}-${bounds.to ?? 'now'}`} dataKey="week" height={24} stroke={t.info} tickFormatter={(week: string) => week.slice(5)} startIndex={Math.max(0, trendData.length - 12)} endIndex={trendData.length - 1} />}
             <Bar yAxisId="left" dataKey="attempts" name="提交" fill={chartColors.attempts} radius={[5, 5, 0, 0]} maxBarSize={16} isAnimationActive={false} />
             <Bar yAxisId="left" dataKey="AC" name="AC" fill={chartColors.ac} radius={[5, 5, 0, 0]} maxBarSize={16} isAnimationActive={false} />
             <Area
@@ -1143,7 +1173,7 @@ export default function Dashboard() {
         onHeadMouseDown={(e) => handleModuleMouseDown(e, 'history')}
       >
         {/* 写题历史查询（issue #19）：概览页内直接查「我在哪些平台写过哪些题」，不另开板块 */}
-        <HistoryPanel />
+        <HistoryPanel scope={scope} dateRange={bounds} refreshKey={syncTick} />
       </ModuleCard>
     ),
   }
@@ -1163,6 +1193,8 @@ export default function Dashboard() {
           </Space>
         }
       />
+
+      {rangeControls}
 
       {/*
         今日聚焦（§5.1）：把「今天去哪练、最近弱在哪、比赛在哪看」提到首屏，降低决策成本。

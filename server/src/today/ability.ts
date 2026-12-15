@@ -470,14 +470,17 @@ function blendTarget(solveTarget: number, ev: RatingEvidence): number {
   return clampLevel(Math.round(anchored + ev.trendAdj));
 }
 
-export function estimateBreakdown(db: Db, userId: number, windowDays: number, now: Date = new Date()): AbilityBreakdown {
+export function estimateBreakdown(
+  db: Db, userId: number, windowDays: number, now: Date = new Date(), excluded?: readonly [number, number],
+): AbilityBreakdown {
+  const eligible = (difficulty: number) => !excluded || difficulty < excluded[0] || difficulty > excluded[1];
   const rating = ratingEvidence(collectRatedContests(db, userId), now);
-  const evidences = collectSolveEvidence(db, userId, windowDays, now);
+  const evidences = collectSolveEvidence(db, userId, windowDays, now).filter(e => eligible(e.difficulty));
   if (evidences.length < MIN_SAMPLES) {
     // 回退：全历史去重中位数（沿用 estimateLevel 口径），不做通过率校准。
     // samples 透出**窗口内**的真实条数（0–4），全历史条数另给 samplesAllTime：
     // 旧实现把全历史条数塞进 samples，AI/UI 会把「近 60 天 0 条证据」读成「有几百条近期证据」。
-    const allTime = collectSolveEvidence(db, userId, null, now);
+    const allTime = collectSolveEvidence(db, userId, null, now).filter(e => eligible(e.difficulty));
     const solveTarget = estimateLevel(allTime.map((e) => e.difficulty));
     return {
       ...ratingDetail(rating),
@@ -501,9 +504,10 @@ export function estimateBreakdown(db: Db, userId: number, windowDays: number, no
               COALESCE(SUM(CASE WHEN s.verdict = 'AC' THEN 1 ELSE 0 END), 0) AS ac
          FROM submissions s JOIN problems p ON p.id = s.problem_id
         WHERE s.user_id = ? AND s.verdict != 'SKIPPED' AND s.submitted_at >= ?
-          AND p.difficulty IS NOT NULL AND p.difficulty BETWEEN ? AND ?`,
+          AND p.difficulty IS NOT NULL AND p.difficulty BETWEEN ? AND ?
+          AND (? IS NULL OR p.difficulty NOT BETWEEN ? AND ?)`,
     )
-    .get(userId, since, base - ADJ_BAND, base + ADJ_BAND) as { attempts: number; ac: number };
+    .get(userId, since, base - ADJ_BAND, base + ADJ_BAND, excluded?.[0] ?? null, excluded?.[0] ?? null, excluded?.[1] ?? null) as { attempts: number; ac: number };
   const performanceAdj = performanceAdjustment(band.attempts, band.ac);
   const solveTarget = clampLevel(round100(base + performanceAdj));
   return {

@@ -3,6 +3,7 @@ import type { Db } from '../db/index.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { localToday } from '../dates.ts';
 import { listTodayTasks } from '../plans/todayTasks.ts';
+import { calendarExceptions, previewDayOff, saveDayOff, setTaskPinned } from '../plans/availability.ts';
 
 export interface StreakInfo {
   current: number;
@@ -39,6 +40,22 @@ export function computeStreak(dates: string[], todayStr: string): StreakInfo {
 
 export function checkinsRoutes(db: Db): Router {
   const r = Router();
+  r.put('/tasks/:taskId/pinned', (req, res) => {
+    try { res.json(setTaskPinned(db, DEFAULT_USER_ID, Number(req.params.taskId), req.body?.pinned)); }
+    catch (error) { res.status(400).json({ error: (error as Error).message }); }
+  });
+  r.get('/availability', (_req, res) => res.json({ daysOff: calendarExceptions(db, DEFAULT_USER_ID) }));
+  r.post('/availability/:date/preview', (req, res) => {
+    try { res.json(previewDayOff(db, DEFAULT_USER_ID, req.params.date, req.body)); }
+    catch (error) { res.status(400).json({ error: (error as Error).message }); }
+  });
+  r.put('/availability/:date', (req, res) => {
+    try { res.json(saveDayOff(db, DEFAULT_USER_ID, req.params.date, req.body)); }
+    catch (error) {
+      const message = (error as Error).message;
+      res.status(message.includes('重新预览') ? 409 : 400).json({ error: message });
+    }
+  });
 
   // GET /api/checkins/streak → 连续打卡统计（桌面挂件亦可用）
   r.get('/streak', (_req, res) => {

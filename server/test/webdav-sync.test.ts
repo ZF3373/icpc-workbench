@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import express from 'express';
 import { applyPendingRestore, listBackups, requestRestore } from '../src/backup.ts';
 import { WebDavSync } from '../src/data-sync/service.ts';
-import { digest, writeSyncSetting } from '../src/data-sync/snapshot.ts';
+import { captureSnapshot, digest, parseManifest, writeSyncSetting } from '../src/data-sync/snapshot.ts';
 import { createDb } from '../src/db/index.ts';
 import { annotationsPath } from '../src/knowledge/store.ts';
 import { webDavSyncRoutes } from '../src/routes/webdavSync.ts';
@@ -15,6 +15,18 @@ import { listenForTest } from './test-listen.ts';
 
 const auth = `Basic ${Buffer.from('sync-user:app-password').toString('base64')}`;
 const dir = '/work/icpc-workbench-sync-v1/';
+
+test('WebDAV accepts the v0.6.4 manifest without the additive problem study table', t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'icpc-webdav-legacy-'));
+  const db = createDb(path.join(dataDir, 'icpc.db'));
+  t.after(() => { db.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const local = captureSnapshot(db, dataDir).manifest;
+  const legacy = structuredClone(local) as typeof local;
+  delete (legacy.tables as Partial<typeof legacy.tables>).problem_study;
+  const parsed = parseManifest(Buffer.from(JSON.stringify(legacy)), local);
+  assert.deepEqual(parsed.tables.problem_study.blocks, []);
+  assert.deepEqual(parsed.tables.problem_study.columns, local.tables.problem_study.columns);
+});
 
 async function davServer(t: TestContext) {
   const files = new Map<string, Buffer>();

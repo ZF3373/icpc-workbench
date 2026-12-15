@@ -1277,7 +1277,8 @@ test('ChatGPT 登录端到端：授权 URL 参数 → 回环回调 → code 交�
   await new Promise<void>((resolve) => srv.once('listening', resolve));
   const addr = srv.address() as AddressInfo;
   const ISSUER_BASE = `http://127.0.0.1:${addr.port}`;
-  setChatgptAuthDepsForTest({ issuerOrigin: ISSUER_BASE, resource: `${ISSUER_BASE}/v1` });
+  // 本用例的 OpenID/Token 服务器在本机，不应被执行环境中的 HTTPS_PROXY 改道。
+  setChatgptAuthDepsForTest({ issuerOrigin: ISSUER_BASE, resource: `${ISSUER_BASE}/v1`, fetchFn: fetch });
 
   // ChatGPT 测试用独立 dataDir（加密密钥文件不写进仓库 data/ 目录）
   const cfg: AppConfig = { ...DEFAULT_CONFIG, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'icpc-chatgpt-test-')) };
@@ -1319,7 +1320,6 @@ test('ChatGPT 登录端到端：授权 URL 参数 → 回环回调 → code 交�
     assert.ok((authorizeUrl.searchParams.get('scope') ?? '').includes('chatgpt.tokens.use.direct'));
     assert.match(authorizeUrl.searchParams.get('redirect_uri') ?? '', /^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/);
     expectedNonce = authorizeUrl.searchParams.get('nonce') ?? '';
-    console.error(`[CHATGPT-DBG] step2 ok redirect=${authorizeUrl.searchParams.get('redirect_uri')}`);
 
     // 3. 模拟浏览器回调（state 归属 + code + 签发的 client_id）
     const redirectUri = new URL(authorizeUrl.searchParams.get('redirect_uri')!);
@@ -1391,10 +1391,12 @@ test('ChatGPT 登录端到端：授权 URL 参数 → 回环回调 → code 交�
       regionBlock = false;
     }
   } finally {
-    server.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();
     setChatgptAuthDepsForTest(null);
-    srv.close();
+    srv.closeAllConnections();
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
     fs.rmSync(cfg.dataDir, { recursive: true, force: true });
   }
 });

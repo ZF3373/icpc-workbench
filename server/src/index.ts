@@ -18,7 +18,7 @@ const host = process.env.HOST ?? '127.0.0.1';
 // 设计认证和 TLS，而不是通过修改此处的默认行为绕过安全边界。
 // HOST 环境变量是容器部署的显式出口（Docker 镜像里设 HOST=0.0.0.0，端口映射才对外可达）；
 // 本地/桌面运行不设置该变量，行为不变。
-const { db, webDavSync } = bootData(config);
+const { db, webDavSync, stopTrainingSettlement } = bootData(config);
 await loadPluginsBeforeServe(db, config);
 
 const app = buildApp({ db, config, webDavSync, host });
@@ -56,6 +56,7 @@ let shuttingDown = false;
 function shutdown(): void {
   if (shuttingDown) return;
   shuttingDown = true;
+  stopTrainingSettlement();
   console.log('[server] shutting down…');
   server.close(() => {
     db.close();

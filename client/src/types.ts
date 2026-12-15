@@ -81,6 +81,7 @@ export interface PlanTask {
   problem_title: string | null
   problem_url: string | null
   checked: number | null
+  pinned: number
 }
 
 export interface PlanDetail extends Omit<PlanListItem, 'task_count' | 'checked_count'> {

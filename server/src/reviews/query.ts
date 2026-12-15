@@ -35,6 +35,7 @@ interface RawReviewRow {
   tags: string;
   stage: number;
   note: string | null;
+  note_revision: number;
   added_at: string;
   last_reviewed_at: string | null;
   next_due_on: string;
@@ -49,7 +50,9 @@ interface RawReviewRow {
 export const REVIEW_SELECT_SQL = (db: Db): string => `
   SELECT ri.id, p.platform, p.problem_key, p.title, p.difficulty, p.url,
          ${knowledgeTagsSql(db)},
-         ri.stage, ri.note, ri.added_at, ri.last_reviewed_at, ri.next_due_on,
+         ri.stage, COALESCE(pn.text, ri.note) AS note,
+         COALESCE(ps.note_revision, 0) AS note_revision,
+         ri.added_at, ri.last_reviewed_at, ri.next_due_on,
          -- FSRS 状态必须改名：review_items.difficulty 与 problems.difficulty 同名，
          -- 直接选出来会被后者覆盖，界面上「题目难度」就悄悄变成了「记忆难度」。
          ri.stability AS fsrs_stability,
@@ -62,6 +65,8 @@ export const REVIEW_SELECT_SQL = (db: Db): string => `
             FROM review_events re WHERE re.review_item_id = ri.id) AS lapse_count
     FROM review_items ri
     JOIN problems p ON p.id = ri.problem_id
+    LEFT JOIN problem_notes pn ON pn.user_id=ri.user_id AND pn.identity=p.identity
+    LEFT JOIN problem_study ps ON ps.user_id=ri.user_id AND ps.identity=p.identity
 `;
 
 /** 排序：到期日升序，其次难度升序（无难度沉底）——先做最该做的，再挑简单的热身 */
@@ -114,6 +119,7 @@ export function toReviewItem(
     reviewCount: r.review_count,
     lapseCount: r.lapse_count,
     note: r.note,
+    noteRevision: r.note_revision,
     nextDueOn: r.next_due_on,
     lastReviewedAt: r.last_reviewed_at,
     addedAt: r.added_at,

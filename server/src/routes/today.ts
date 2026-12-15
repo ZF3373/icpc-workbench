@@ -14,6 +14,12 @@ import {
   type CandidateProblem,
 } from '../today/select.ts';
 import { computeAbilityDetail, getAbilityOverride } from '../today/ability.ts';
+import { canonicalTopics, profileTraining } from '../training/profile.ts';
+import { focusTopics, problemMetadata, recencyAndPopularity } from '../training/problemPool.ts';
+import { readSolveModel } from '../training/solveModel.ts';
+import { personalAdjustment, trainingForecast } from '../training/personalForecast.ts';
+import { recommendationRange } from '../training/range.ts';
+import { selectBlindSpotSeeds } from '../today/blindspots.ts';
 import { listDueReviewItems } from '../reviews/query.ts';
 import { listTodayTasks } from '../plans/todayTasks.ts';
 import { IDENTITY_COLUMN_SQL, problemIdentity } from '../problems/identity.ts';
@@ -63,7 +69,8 @@ export function todayRoutes(db: Db): Router {
     const windowDays = Math.min(365, Math.max(7, Number(req.query.windowDays) || 60));
     const ability = computeAbilityDetail(db, DEFAULT_USER_ID, windowDays);
     const override = getAbilityOverride(db);
-    const level = override?.level ?? ability.level;
+    const profile = profileTraining(db, DEFAULT_USER_ID);
+    const level = override?.level ?? (profile.preferences.exclusion.mode === 'off' ? ability.level : profile.level);
 
     // 2) 候选题：题库中有难度、未 AC 的题（提交记录里 AC 过的排除），
     //    并带出「上次推荐日期」与「是否已在复习队列」，供选题时的冷却判断使用。
@@ -123,7 +130,7 @@ export function todayRoutes(db: Db): Router {
     const pool: CandidateProblem[] = [...unique.values()].map(
       ({ review_item_id, recommended_on, in_review, tags, ...c }) => ({
         ...c,
-        tags: safeTags(tags),
+        tags: canonicalTopics(safeTags(tags)),
         reviewItemId: review_item_id ?? null,
         recommendedOn: recommended_on,
         inReview: in_review === 1,
@@ -132,12 +139,33 @@ export function todayRoutes(db: Db): Router {
 
     // 3) 弱项标签（gap > 0 才算弱）
     const weakness = computeWeakness(db, DEFAULT_USER_ID, { minAttempts: 5, topN: 15 });
-    const weakTags = weakness.items.filter((i) => (i.evidenceGap ?? i.gap) > 0).map((i) => i.tag);
+    const range = recommendationRange(db, DEFAULT_USER_ID, level, todayStr);
+    const topics = focusTopics(profile.topics.map(t => ({ ...t, gap: t.p75 === null ? null : range.target - t.p75 }))).ranked;
+    const assessed = new Set(profile.topics.filter(t => t.status === 'assessed').map(t => t.tag));
+    const weakTags = topics.length ? topics : weakness.items.filter(i => assessed.has(i.tag) && (i.evidenceGap ?? i.gap) > 0).map(i => i.tag);
+    const metadata = problemMetadata(db, pool.map(p => {
+      const problemKey = p.problem_key;
+      return { ...p, problemKey, identity: problemIdentity({ platform: p.platform, problemKey }) };
+    }));
+    const now = Date.now();
+    const solveModel = readSolveModel(db);
+    const personal = personalAdjustment(db, DEFAULT_USER_ID, solveModel);
+    const evidence = new Map(profile.topics.map(topic => [topic.tag, topic]));
 
     // 4) 逐档选题（跨档去重 + rotate 整批平移 + 从严到松取第一个够数的冷却档）
-    const ranges = bandRanges(level);
+    const ranges = bandRanges(level, range.source === 'ability' ? undefined : range);
+    const counts = Object.fromEntries(BAND_KEYS.map(key => {
+      const raw = req.query[key];
+      const q = raw === undefined || raw === '' ? NaN : Number(raw);
+      return [key, Number.isInteger(q) && q >= 0 && q <= 6 ? q : DEFAULT_COUNTS[key]];
+    })) as Record<TodayBandKey, number>;
+    const blindScores = new Map(pool.map(problem => {
+      const data = metadata.get(problemIdentity({ platform: problem.platform, problemKey: problem.problem_key }));
+      return [problem.id, data ? recencyAndPopularity(data, now) : 0] as const;
+    }));
     const rotate = Math.max(0, Math.min(500, Number(req.query.rotate) || 0));
     const tierSuppressed = SUPPRESSION_TIERS.map((tier) => suppressedProblemIds(pool, tier, todayStr));
+    const blindSeeds = selectBlindSpotSeeds(profile.topics, pool.filter(p => !tierSuppressed[0].has(p.id)), ranges, counts, level, blindScores, rotate);
     const byId = new Map(pool.map((c) => [c.id, c]));
     const inBand = (id: number, r: BandRange) => {
       const c = byId.get(id);
@@ -154,14 +182,15 @@ export function todayRoutes(db: Db): Router {
     const exclude = new Set<number>();
     const loosest = SUPPRESSION_TIERS.length - 1;
     const bands = BAND_KEYS.map((key) => {
-      // 空串不算显式 0：?core= 是「没给值」（取默认档量），Number('') === 0 会把该档悄悄清空
-      const raw = req.query[key];
-      const q = raw === undefined || raw === '' ? NaN : Number(raw);
-      const count = Number.isInteger(q) && q >= 0 && q <= 6 ? q : DEFAULT_COUNTS[key];
+      const count = counts[key];
+      const preferred = blindSeeds[key];
       const pickAt = (tierIndex: number) => {
         const excl = new Set(exclude);
         for (const id of tierSuppressed[tierIndex]) excl.add(id);
-        return pickBand(pool, ranges[key], count, weakTags, excl, rotate);
+        return pickBand(pool, ranges[key], count, weakTags, excl, rotate, p => {
+          const data = metadata.get(problemIdentity({ platform: p.platform, problemKey: p.problem_key }));
+          return (data ? recencyAndPopularity(data, now) : 0) - Math.abs(p.difficulty! - ranges[key].center!) / 8;
+        }, preferred);
       };
       let tierIndex = 0;
       let picked = pickAt(0);
@@ -179,7 +208,17 @@ export function todayRoutes(db: Db): Router {
               tierIndex,
               reviewIds.some((id) => inBand(id, ranges[key])),
             );
-      return { key, label: ranges[key].label, description: ranges[key].description, range: [ranges[key].min, ranges[key].max] as [number | null, number | null], problems: picked.problems, pool: picked.pool, relaxed };
+      const problems = picked.problems.map(problem => {
+        const fit = trainingForecast(level, { platform: problem.platform, difficulty: problem.difficulty!, tags: problem.tags, key: problem.problemKey }, solveModel, evidence, personal);
+        const reasons = [`难度 ${problem.difficulty} 落在本档 ${ranges[key].min}–${ranges[key].max} 的候选范围内`];
+        if (problem.weakTags.length) reasons.push(`专题 P75 与阶段目标存在差距：${problem.weakTags.join('、')}`);
+        if (problem.blindTags?.length) reasons.push(`补充低样本专题：${problem.blindTags.join('、')}`);
+        if (fit.basis === 'personal') reasons.push(`预测参考个人 ${fit.samples} 道限时训练记录，并通过留出训练验证`);
+        else if (fit.basis === 'population') reasons.push(`预测参考 ${fit.samples} 条公开赛事样本与 ${fit.validationContests} 场留出验证`);
+        else reasons.push('未显示通过概率，按能力值和题目难度分档');
+        return { ...problem, fit, recommendationReasons: reasons };
+      });
+      return { key, label: ranges[key].label, description: ranges[key].description, range: [ranges[key].min, ranges[key].max] as [number | null, number | null], problems, pool: picked.pool, relaxed };
     });
 
     // 5) 记下本批实际展示的题（未采用的候选不算「推荐过」）。
@@ -209,6 +248,7 @@ export function todayRoutes(db: Db): Router {
 
     res.json({
       date: todayStr,
+      recommendationRange: range,
       level,
       levelComputed: ability.level,
       levelDetail: ability.detail,

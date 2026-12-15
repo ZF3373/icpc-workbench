@@ -9,14 +9,14 @@ import {
   Space,
   Tag,
   Tooltip,
+  Upload,
 } from 'antd'
-import { DatabaseOutlined, DeleteOutlined, DownloadOutlined } from '@ant-design/icons'
+import { DatabaseOutlined, DeleteOutlined, DownloadOutlined, ImportOutlined } from '@ant-design/icons'
 import { del, get, post } from '../../api'
 import { fmtDateTime } from '../../formatTime.ts'
 import { formatBytes } from '../../ui'
 import { saveUrlAsFile } from '../../download'
 
-/** 恢复点条目（GET /api/backups） */
 /** 恢复点条目（GET /api/backups） */
 interface BackupItem {
   file: string
@@ -25,6 +25,9 @@ interface BackupItem {
   size: number
   /** 是否带知识点标注快照；false（升级前的旧备份）表示恢复后标注不会回退 */
   knowledge?: boolean
+  complete?: boolean
+  totalSize?: number
+  snapshotAtMs?: number
 }
 
 /** GET /api/backups 的响应：列表 + 待恢复标记 + 部署形态 */
@@ -54,6 +57,7 @@ export function BackupCard({ refreshKey = 0 }: { refreshKey?: number }) {
   const [backups, setBackups] = useState<BackupItem[]>([])
   const [loading, setLoading] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [importing, setImporting] = useState(false)
   /** 已登记、等待重启生效的恢复目标；再点其他备份会覆盖它（覆盖前弹确认） */
   const [pendingFile, setPendingFile] = useState<string | null>(null)
   /** Docker 部署：恢复引导文案改为「重启容器」，并可一键触发容器重启 */
@@ -103,6 +107,24 @@ export function BackupCard({ refreshKey = 0 }: { refreshKey?: number }) {
     }
   }
 
+  const importPackage = (file: File) => {
+    if (!file.name.toLowerCase().endsWith('.zip') || file.size > 128 * 1024 * 1024) {
+      message.error('请选择不超过 128 MiB 的完整恢复包 ZIP 文件')
+      return Upload.LIST_IGNORE
+    }
+    setImporting(true)
+    fetch('/api/backups/import-package', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file })
+      .then(async response => {
+        const result = await response.json() as { error?: string }
+        if (!response.ok) throw new Error(result.error ?? '导入失败')
+        message.success('恢复包已校验并加入列表，可选择登记恢复')
+        load()
+      })
+      .catch((cause: Error) => message.error(cause.message))
+      .finally(() => setImporting(false))
+    return Upload.LIST_IGNORE
+  }
+
   /** 真正登记恢复（已确认过覆盖/数据丢失） */
   const doRestore = async (b: BackupItem) => {
     try {
@@ -127,9 +149,11 @@ export function BackupCard({ refreshKey = 0 }: { refreshKey?: number }) {
               当前待恢复的是 {pendingFile}，登记本次恢复会覆盖它（重启后只会回滚到下面这个恢复点）。
             </p>
           )}
-          <p>数据库将回滚到 {fmtDateTime(b.createdAtMs)}（{BACKUP_REASON_LABEL[b.reason] ?? b.reason}，{formatBytes(b.size)}）。</p>
+          <p>数据将回滚到 {fmtDateTime(b.snapshotAtMs ?? b.createdAtMs)}（{BACKUP_REASON_LABEL[b.reason] ?? b.reason}，{formatBytes(b.totalSize ?? b.size)}）。</p>
           <p style={{ color: 'var(--red)' }}>备份之后产生的同步、打卡、复习等数据会丢失。恢复在{restartShort}后生效。</p>
-          {b.knowledge === false ? (
+          {b.complete ? (
+            <p>数据库、知识点标注与笔记图片会一起恢复。</p>
+          ) : b.knowledge === false ? (
             <p style={{ color: 'var(--red)' }}>
               该恢复点不含知识点标注快照（升级前的旧备份）：数据库会回滚，但知识点标注不会被回退。
             </p>
@@ -203,6 +227,9 @@ export function BackupCard({ refreshKey = 0 }: { refreshKey?: number }) {
         <Button onClick={() => void createNow()} loading={creating}>
           立即备份
         </Button>
+        <Upload accept=".zip" showUploadList={false} beforeUpload={importPackage} disabled={importing}>
+          <Button icon={<ImportOutlined />} loading={importing}>导入完整恢复包</Button>
+        </Upload>
         <span style={{ color: 'var(--text-3)', fontSize: 12 }}>
           自动备份时机：每日首次启动、应用升级前、大批量导入前、换账号重置前；恢复需{restartShort}生效；备份可下载或手动删除。
         </span>
@@ -250,6 +277,14 @@ export function BackupCard({ refreshKey = 0 }: { refreshKey?: number }) {
               <Button key="restore" size="small" color="green" variant="outlined" onClick={() => confirmRestore(b)}>
                 恢复
               </Button>,
+              ...(b.complete ? [<Button key="package" size="small" icon={<DownloadOutlined />}
+                onClick={() => void saveUrlAsFile({
+                  url: `/api/backups/${encodeURIComponent(b.file)}/package`,
+                  filename: b.file.replace(/\.db$/, '.zip'), mime: 'application/zip', binary: true,
+                  successText: `已下载完整恢复包 ${b.file.replace(/\.db$/, '.zip')}`, message,
+                })}>
+                  完整包
+                </Button>] : []),
               <Button
                 key="download"
                 size="small"
@@ -270,7 +305,7 @@ export function BackupCard({ refreshKey = 0 }: { refreshKey?: number }) {
               <Popconfirm
                 key="delete"
                 title="删除此备份？"
-                description="将删除备份文件及其知识点快照，删除后不可找回。"
+                description="将删除数据库、知识点与附件快照，删除后不可找回。"
                 okText="删除"
                 cancelText="取消"
                 onConfirm={() => void removeBackup(b)}
@@ -284,9 +319,10 @@ export function BackupCard({ refreshKey = 0 }: { refreshKey?: number }) {
             <Space size={8} wrap>
               <Tag>{BACKUP_REASON_LABEL[b.reason] ?? b.reason}</Tag>
               {pendingFile === b.file && <Tag color="warning">重启后恢复</Tag>}
+              {b.complete && <Tag color="success">完整恢复包</Tag>}
               {b.knowledge === false && <Tag color="warning">不含知识点快照</Tag>}
-              <span style={{ fontSize: 12 }}>{fmtDateTime(b.createdAtMs)}</span>
-              <span style={{ color: 'var(--text-3)', fontSize: 12 }}>{formatBytes(b.size)}</span>
+              <span style={{ fontSize: 12 }}>{fmtDateTime(b.snapshotAtMs ?? b.createdAtMs)}</span>
+              <span style={{ color: 'var(--text-3)', fontSize: 12 }}>{formatBytes(b.totalSize ?? b.size)}</span>
             </Space>
           </List.Item>
         )}

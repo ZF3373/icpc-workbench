@@ -14,14 +14,15 @@ const IMPORT_BACKUP_THRESHOLD = 20;
 export function importRoutes(db: Db): Router {
   const r = Router();
 
-  // 批量导入前的恢复点：失败只记日志，不阻塞导入
+  // Do not partially apply a large import when its safety recovery point cannot be created.
   const preImportBackup = (rowCount: number): void => {
     if (rowCount < IMPORT_BACKUP_THRESHOLD) return;
     try {
       const b = createBackup(db, 'pre-import');
       console.log(`[backup] 导入前备份已创建: ${b.file}（${rowCount} 行）`);
     } catch (e) {
-      console.error(`[backup] 导入前备份失败（继续导入）: ${(e as Error).message}`);
+      console.error(`[backup] 导入前备份失败，已停止导入: ${(e as Error).message}`);
+      throw new Error('导入前恢复点创建失败，未写入任何数据；请检查磁盘空间和数据目录权限后重试');
     }
   };
 

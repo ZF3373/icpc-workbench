@@ -12,6 +12,22 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { clearProxyAgentsForTest, proxyFetch, resolveProxyUrl } from '../src/ai/proxyFetch.ts';
 
+const PROXY_ENV_KEYS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'] as const;
+
+function withoutProxyEnvironment<T>(run: () => T): T {
+  const previous = new Map(PROXY_ENV_KEYS.map(key => [key, process.env[key]]));
+  for (const key of PROXY_ENV_KEYS) delete process.env[key];
+  try {
+    return run();
+  } finally {
+    for (const key of PROXY_ENV_KEYS) {
+      const value = previous.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 /** 起一个假代理：完成 CONNECT 握手，对隧道内请求回固定响应；返回 { port, close } */
 async function listenFakeProxy(): Promise<{ port: number; close: () => void; authoritySeen: () => string }> {
   let authority = '';
@@ -83,7 +99,7 @@ describe('proxyFetch（代理装配）', () => {
   });
 
   it('无代理且无注入 = 全局 fetch 本体（零行为变化）', () => {
-    assert.equal(proxyFetch(undefined), fetch);
+    withoutProxyEnvironment(() => assert.equal(proxyFetch(undefined), fetch));
   });
 
   it('配置代理后请求确实经代理发出（本地假代理端到端，不走外网）', async () => {

@@ -86,6 +86,7 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     }
     try {
       const { contests, failures } = await fetchAllContests(fetchFn, req.query.refresh === '1');
+      calendarCache.remember(db, contests);
       // 日历到手后把关注项的快照对齐（改期 / 改名 / 时间待定→已定）；顺带清理早已结束的关注
       syncFromCalendar(db, contests);
       pruneFollows(db);

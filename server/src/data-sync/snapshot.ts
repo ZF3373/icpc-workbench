@@ -11,7 +11,7 @@ const TABLES = [
   'submissions', 'plans', 'plan_tasks', 'checkins', 'review_items', 'review_events',
   'template_progress', 'custom_templates', 'template_example_overrides', 'template_categories',
   'problem_lists', 'problem_list_items', 'participated_contests', 'contest_analysis_tags',
-  'participation_sync', 'problem_notes', 'contest_notes',
+  'participation_sync', 'problem_notes', 'contest_notes', 'problem_study',
 ] as const;
 
 const IMAGE_NAME = /^[a-z0-9]+-[0-9a-f]{12}\.(?:png|jpg|gif|webp)$/;
@@ -210,9 +210,17 @@ export function parseManifest(body: Buffer, local: Manifest): Manifest {
   const raw = record(value);
   if (raw.version !== 1) throw new DataSyncError('WebDAV 同步格式不兼容，请检查各设备的应用版本');
   const rawTables = record(raw.tables);
-  if (Object.keys(rawTables).length !== TABLES.length) throw new DataSyncError('设备间的数据表版本不一致，请更新到相同版本');
+  const missingTables = TABLES.filter((name) => !Object.hasOwn(rawTables, name));
+  const hasUnknownTable = Object.keys(rawTables).some((name) => !TABLES.includes(name as TableName));
+  if (hasUnknownTable || missingTables.some((name) => name !== 'problem_study')) {
+    throw new DataSyncError('设备间的数据表版本不一致，请更新到相同版本');
+  }
   const tables = {} as Manifest['tables'];
   for (const name of TABLES) {
+    if (name === 'problem_study' && !Object.hasOwn(rawTables, name)) {
+      tables[name] = { columns: local.tables[name].columns, blocks: [] };
+      continue;
+    }
     const table = record(rawTables[name]);
     const columns = local.tables[name].columns;
     if (JSON.stringify(table.columns) !== JSON.stringify(columns)) {

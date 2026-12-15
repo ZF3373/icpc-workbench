@@ -23,6 +23,7 @@ export interface CandidateProblem {
   recommendedOn: string | null;
   /** 已在复习队列中（复习库里的题不该再当新推荐出现） */
   inReview: boolean;
+  blindTags?: string[];
 }
 
 export interface BandRange {
@@ -41,7 +42,18 @@ export const BAND_LABELS: Record<TodayBandKey, { label: string; description: str
   challenge: { label: '挑战区', description: '略高于当前水平，试探新的上限' },
 };
 
-export function bandRanges(level: number): Record<TodayBandKey, BandRange> {
+export function bandRanges(level: number, range?: { min: number; max: number }): Record<TodayBandKey, BandRange> {
+  if (range) {
+    const items = range.max - range.min + 1;
+    const coversLevel = level > range.min && level + 200 < range.max;
+    const lower = items < 3 ? range.min - 1 : coversLevel ? level - 1 : range.min + Math.floor(items / 3) - 1;
+    const upper = items < 3 ? range.max : coversLevel ? level + 200 : range.min + Math.floor(2 * items / 3) - 1;
+    return {
+      consolidation: boundedBand('consolidation', range.min, lower),
+      core: boundedBand('core', lower + 1, upper),
+      challenge: boundedBand('challenge', upper + 1, range.max),
+    };
+  }
   return {
     consolidation: {
       ...BAND_LABELS.consolidation,
@@ -59,6 +71,11 @@ export function bandRanges(level: number): Record<TodayBandKey, BandRange> {
       center: level + 300,
     },
   };
+}
+
+function boundedBand(key: TodayBandKey, min: number, max: number): BandRange {
+  return { ...BAND_LABELS[key], key, min: min <= max ? min : null, max: min <= max ? max : null,
+    center: min <= max ? (min + max) / 2 : null };
 }
 
 /**
@@ -93,6 +110,8 @@ export function pickBand(
   weakTags: string[],
   excludeIds: Set<number>,
   rotate = 0,
+  preferredScore?: (problem: CandidateProblem) => number,
+  preferred: CandidateProblem[] = [],
 ): { problems: TodayProblem[]; pool: number } {
   const inBand = candidates.filter(
     (c) =>
@@ -103,20 +122,26 @@ export function pickBand(
       c.difficulty <= band.max &&
       !excludeIds.has(c.id),
   );
+  const inBandIds = new Set(inBand.map(problem => problem.id));
+  const pinned = preferred.filter(problem => inBandIds.has(problem.id)).slice(0, count);
+  const pinnedIds = new Set(pinned.map(problem => problem.id));
   // weakTags 集合在 map 外建一次，避免每个候选都重建 Set。
   const weakSet = new Set(weakTags);
-  const ordered = inBand
-    .map((c) => ({ c, weak: weakOverlap(c.tags, weakSet) }))
+  const ordered = inBand.filter(problem => !pinnedIds.has(problem.id))
+    .map((c) => ({ c, weak: weakOverlap(c.tags, weakSet), score: preferredScore?.(c) ?? 0 }))
     .sort(
       (a, b) =>
         b.weak.length - a.weak.length ||
+        b.score - a.score ||
         Math.abs((a.c.difficulty ?? 0) - (band.center ?? 0)) -
           Math.abs((b.c.difficulty ?? 0) - (band.center ?? 0)) ||
         a.c.id - b.c.id,
     );
-  const slots = count > 0 ? Math.ceil(ordered.length / count) : 0;
-  const start = slots > 0 ? ((rotate % slots) * count) % ordered.length : 0;
-  const picked = [...ordered.slice(start), ...ordered.slice(0, start)].slice(0, count);
+  const remaining = Math.max(0, count - pinned.length);
+  const slots = remaining > 0 ? Math.ceil(ordered.length / remaining) : 0;
+  const start = slots > 0 ? ((rotate % slots) * remaining) % ordered.length : 0;
+  const picked = [...pinned.map(c => ({ c, weak: weakOverlap(c.tags, weakSet) })),
+    ...[...ordered.slice(start), ...ordered.slice(0, start)].slice(0, remaining)];
   return {
     pool: inBand.length,
     problems: picked.map(({ c, weak }) => ({
@@ -127,6 +152,7 @@ export function pickBand(
       difficulty: c.difficulty,
       url: c.url,
       tags: c.tags,
+      ...(c.blindTags?.length ? { blindTags: c.blindTags } : {}),
       weakTags: weak,
       reviewItemId: c.reviewItemId ?? null,
     })),

@@ -11,6 +11,12 @@ import {
   SyncOutlined,
 } from '@ant-design/icons'
 import PageHeader from '../components/PageHeader'
+import TimedTraining from '../components/TimedTraining'
+import { topicLabel } from '../topicLabel'
+import TrainingPreferencesModal from '../components/TrainingPreferencesModal'
+import ContestWarmup from '../components/ContestWarmup'
+import ProblemStudyButton from '../components/ProblemStudyButton'
+import TrainingExclusions, { ProblemExcludeButton } from '../components/TrainingExclusions'
 import PlatformTag from '../components/PlatformTag'
 import PageSkeleton from '../components/PageSkeleton'
 import EmptyState from '../components/EmptyState'
@@ -81,6 +87,8 @@ export default function Today() {
   const { message, modal } = AntdApp.useApp()
   const navigate = useNavigate()
   const [plan, setPlan] = useState<TodayPlan | null>(null)
+  const [mockOpen, setMockOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [rotate, setRotate] = useState<number>(readStoredRotate)
@@ -258,6 +266,8 @@ export default function Today() {
         description="按你的能力水平自动分三档推荐 —— 不用纠结今天做什么"
         extra={
           <Space wrap>
+          <Button onClick={() => setMockOpen(true)}>模拟训练</Button>
+          <Button onClick={() => setSettingsOpen(true)}>训练设置</Button>
           <Select value={accountSelection} onChange={setAccountSelection} disabled={syncingPlatforms.size > 0}
             style={{ minWidth: 190, maxWidth: '100%' }} aria-label="训练同步账号"
             options={[{ value: '*', label: '全部已启用账号' }, ...syncTargets(accounts).map((a) => ({ value: `${a.platform}:${a.handle}`, label: `${a.platform} / ${a.handle}` }))]} />
@@ -268,6 +278,14 @@ export default function Today() {
           </Space>
         }
       />
+      <TimedTraining mode="mock" open={mockOpen} onClose={() => setMockOpen(false)} />
+      {settingsOpen && <TrainingPreferencesModal onClose={() => setSettingsOpen(false)} onSaved={() => load(rotate)} />}
+      {plan?.recommendationRange && <p className="muted-note">
+        推荐区间 {plan.recommendationRange.min}–{plan.recommendationRange.max}
+        {plan.recommendationRange.title ? ' · ' + plan.recommendationRange.title
+          : plan.recommendationRange.source === 'settings' ? ' · 训练设置' : ' · 按近期能力估算'}
+      </p>}
+      <ContestWarmup onScheduled={() => load(rotate)} />
       {syncResults.length > 0 && <Alert style={{ marginBottom: 16 }} type="info" message={syncingPlatforms.size > 0 ? '同步进度' : '本次同步结果'}
         description={<div>{syncResults.map((text, i) => <div key={i}>{text}</div>)}</div>} closable onClose={() => setSyncResults([])} />}
 
@@ -379,6 +397,7 @@ export default function Today() {
           <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-1)' }}>今日推荐</span>
             <span style={{ fontSize: 12, color: 'var(--text-3)' }}>按能力水平分三档，做完后同步数据推荐会进化</span>
+            <span style={{ marginLeft: 'auto' }}><TrainingExclusions /></span>
           </div>
 
           <Row gutter={[16, 16]}>
@@ -427,24 +446,40 @@ export default function Today() {
                         ) : (
                           <span className="today-problem-title">{p.title}</span>
                         )}
+                        {!!p.recommendationReasons?.length && <Tooltip title={p.recommendationReasons.join('；')}>
+                          <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>推荐依据 · {p.recommendationReasons[0]}</div>
+                        </Tooltip>}
                         <div className="today-problem-foot">
                           <Space size={4} wrap>
                             {/* key 必须带来源前缀：这两组 Tag 是同一个 <Space> 的兄弟子节点，
                                 React 按同一个 key 命名空间对齐它们。两边都用裸标签名时，
                                 同一标签既是「弱项」又是普通标签就会撞 key（控制台报
                                 duplicate key，且重复/丢项的渲染行为不受支持）。 */}
+                            {p.fit && <Tag title={p.fit.basis === 'personal'
+                              ? `经时间留出验证，按 ${p.fit.samples} 道个人限时尝试校准`
+                              : p.fit.basis === 'population' ? `经留出比赛验证，训练样本 ${p.fit.samples} 题，验证 ${p.fit.validationContests} 场`
+                                : '只按能力与题目难度分档，未显示通过概率'}>
+                              {p.fit.label}{p.fit.likelihood === null ? '' : ` · ${p.fit.likelihood}%`}
+                            </Tag>}
                             {p.weakTags.map((t) => (
-                              <Tooltip title="结合 AC 率、卡点与最近复习反馈，建议优先补强" key={`weak:${t}`}>
+                              <Tooltip title="根据专题 P75 与目标难度差距推荐补强" key={`weak:${t}`}>
                                 <Tag className="weak-tag" color={tagColor(t)}>
-                                  弱 · {t}
+                                  弱 · {topicLabel(t)}
                                 </Tag>
                               </Tooltip>
                             ))}
+                            {p.blindTags?.map((t) => (
+                              <Tooltip title="该专题尚未练习、尝试不足 10 题，或有难度记录的 AC 样本不足" key={`blind:${t}`}>
+                                <Tag color="purple">补盲 · {topicLabel(t)}</Tag>
+                              </Tooltip>
+                            ))}
                             {p.tags.slice(0, 2).map((t) => (
-                              <Tag key={`tag:${t}`}>{t}</Tag>
+                              <Tag key={`tag:${t}`}>{topicLabel(t)}</Tag>
                             ))}
                           </Space>
                           <div className="today-problem-actions">
+                              <ProblemStudyButton platform={p.platform} problemKey={p.problemKey} />
+                            <ProblemExcludeButton platform={p.platform} problemKey={p.problemKey} title={p.title} onChanged={() => load(rotate, true)} />
                             <Tooltip title={isQueued(p) ? '已在复习队列，点击移出' : '加入复习队列（间隔复习）'}>
                               <Button
                                 size="small"

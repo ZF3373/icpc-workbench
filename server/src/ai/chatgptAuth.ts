@@ -499,12 +499,15 @@ export async function startChatgptLogin(
   // 「先 new Promise 后建 server」的顺序是 TDZ——executor 抛 ReferenceError 会让
   // callbackPromise 立即拒绝、finally 里的 close 再炸一次，回调服务器从未监听。
   const server = createServer();
+  let loginTimeout: NodeJS.Timeout | undefined;
+  let rejectCallback: ((reason: Error) => void) | undefined;
   const callbackPromise = new Promise<{ code: string; clientId: string }>((resolve, reject) => {
-    const timeout = setTimeout(() => {
+    rejectCallback = reject;
+    loginTimeout = setTimeout(() => {
       if (!accepted) reject(new Error('登录超时（5 分钟内未完成浏览器授权）'));
     }, LOGIN_TIMEOUT_MS);
     // 不阻止进程退出（测试进程尤其依赖这点）：预检失败路径不会 clearTimeout
-    timeout.unref();
+    loginTimeout.unref();
     const finish = (res: ServerResponse, status: number, body: string): void => {
       res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
       res.end(body);
@@ -516,7 +519,7 @@ export async function startChatgptLogin(
         return;
       }
       accepted = true;
-      clearTimeout(timeout);
+      if (loginTimeout) clearTimeout(loginTimeout);
       const errParam = url.searchParams.get('error');
       if (errParam) {
         finish(res, 200, '登录已取消或失败，可关闭本窗口并回到工作台查看结果。');
@@ -589,6 +592,8 @@ export async function startChatgptLogin(
   try {
     await preflightChatgptAuthorize(authorizeUrl, opts.proxyUrl);
   } catch (e) {
+    if (loginTimeout) clearTimeout(loginTimeout);
+    rejectCallback?.(e instanceof Error ? e : new Error(String(e)));
     server.close();
     server.closeAllConnections();
     loginSessions.delete(loginId);

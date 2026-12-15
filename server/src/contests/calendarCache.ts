@@ -41,6 +41,8 @@ export interface CalendarCache {
    * 参赛刷新等日历落幕后启动，洛谷桶里就没有自己人了。
    */
   settled(): Promise<void>;
+  /** Persist a calendar fetched by an explicit contest-page refresh. */
+  remember(db: Db, contests: ContestInfo[]): void;
 }
 
 export function createCalendarCache(): CalendarCache {
@@ -114,6 +116,9 @@ export function createCalendarCache(): CalendarCache {
       // refreshing 自吞错误（kickRefresh 内部 catch），promise 永不 reject；
       // 捕获当下这一份——调用方拿到的是「此刻在飞的刷新」，之后新 kick 的不算
       return refreshing ?? Promise.resolve();
+    },
+    remember(db, contests) {
+      persist(contests, db);
     },
   };
 }

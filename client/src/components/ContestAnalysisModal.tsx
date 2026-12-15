@@ -15,6 +15,9 @@ import { fmtDateTimeShort } from '../formatTime.ts'
 import EmptyState from './EmptyState'
 import InlineError from './InlineError'
 import PlatformTag from './PlatformTag'
+import ContestEvidence from './ContestEvidence'
+import ProblemStudyButton from './ProblemStudyButton'
+import LocalCodeDiff from './LocalCodeDiff'
 import { platformName } from '../ui'
 const PARTICIPATION_LABEL: Record<string, string> = {
   contest: '现场参赛', virtual: '虚拟赛', 'key-pattern': '平台参赛题目',
@@ -138,6 +141,8 @@ export default function ContestAnalysisModal({ contest, onClose }: {
               onAddTag={(problem, tag) => persistTag(problem, tag, true)}
               onRemoveTag={(problem, tag) => persistTag(problem, tag, false)} />
               : null}
+      <ContestEvidence key={contest.key} contestKey={contest.key} />
+      <LocalCodeDiff />
     </div>
   </Modal>
 }
@@ -220,6 +225,7 @@ const ProblemRow = ({ problem, options, onAddTag, onRemoveTag }: {
     <div className="contest-analysis-problem-name">
       <span className="contest-analysis-problem-id">{problem.problemKey}</span>
       {problem.url ? <a href={problem.url} target="_blank" rel="noreferrer">{problem.title} ↗</a> : <span>{problem.title}</span>}
+      <ProblemStudyButton platform={problem.platform} problemKey={problem.problemKey} label="笔记 / 复习" />
     </div>
     <div className="contest-analysis-problem-result">
       <Tag color={outcome.color}>{outcome.label}</Tag>

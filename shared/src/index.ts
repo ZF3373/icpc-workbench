@@ -390,6 +390,8 @@ export interface ReviewItem {
   reviewCount: number;
   lapseCount: number;
   note: string | null;
+  /** 乐观并发保护使用的共享题目笔记修订号。 */
+  noteRevision: number;
   /** 下次到期日 YYYY-MM-DD */
   nextDueOn: string;
   lastReviewedAt: string | null;
@@ -423,8 +425,13 @@ export interface TodayProblem {
   difficulty: number | null;
   url: string | null;
   tags: string[];
+  /** 样本不足 10 道或有效评级 AC 不足时，作为补盲推荐的专题。 */
+  blindTags?: string[];
   /** 命中的弱项标签（推荐理由） */
   weakTags: string[];
+  /** 当前题目的可解释推荐依据。 */
+  recommendationReasons?: string[];
+  fit?: { label: string; likelihood: number | null; basis?: 'difficulty' | 'population' | 'personal'; samples?: number; validationContests?: number };
   /** 已在复习队列时为复习条目 id（用于移出），否则 null */
   reviewItemId: number | null;
 }
@@ -502,6 +509,7 @@ export interface TodayPlanTask {
 }
 
 export interface TodayPlan {
+  recommendationRange?: { min: number; max: number; source: 'plan' | 'settings' | 'ability'; title?: string };
   date: string;
   /**
    * 估算能力值（加权解题证据模型：难度加权中位数 × 独立完成度降权 × 通过率校准，
@@ -544,6 +552,7 @@ export interface ContestInfo {
   durationMinutes: number;
   phase: string;
   url: string;
+  ratedRange?: string;
 }
 
 // ---------- 赛后复盘（从提交记录推导「参加过的比赛」） ----------
@@ -991,4 +1000,9 @@ export {
 export interface AiCustomPrompt {
   title: string;
   content: string;
+  /** false 时保留在设置中，但不注入 AI 请求；旧数据缺省视为启用。 */
+  enabled?: boolean;
 }
+
+/** 单次 AI 请求中用户自定义提示词总字符预算，避免多条 Skill 挤占题目上下文。 */
+export const AI_CUSTOM_PROMPTS_MAX_TOTAL_CHARS = 40_000;

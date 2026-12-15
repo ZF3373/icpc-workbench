@@ -1,6 +1,8 @@
 import type { Db } from './index.ts';
 import { splitVjudgeProblemSlug, vjudgeIdentity } from '../adapters/vjudgeIdentity.ts';
 import { normalizedKey } from '../import/tombstones.ts';
+import { problemIdentity } from '../problems/identity.ts';
+import { mergeProblemStudyIdentity } from '../study/store.ts';
 
 /**
  * v0.13 数据修复：把历史 `platform = 'vjudge'` 的题目行改写成**规范身份**。
@@ -96,6 +98,8 @@ function renameInPlace(
   const fromPlatform = 'vjudge';
   const fromKey = row.problem_key;
   const to = identity;
+  mergeProblemStudyIdentity(db, problemIdentity({ platform: fromPlatform, problemKey: fromKey }),
+    problemIdentity({ platform: to.platform, problemKey: to.problemKey }));
   // 标题当初就是题号（VJudge 不提供题名）。改成新题号，写入层才认得出「这不是真标题」——
   // problemWritePolicy 的守卫是 excluded.title != problems.problem_key，标题停在旧题号
   // 会让后续真实标题能覆盖它（无害），但让库内标题与题号长期不一致（有害）。
@@ -121,6 +125,8 @@ function mergeIntoExisting(
   opts: { fromId: number; fromKey: string; toId: number; toKey: string; toPlatform: string },
 ): void {
   const { fromId, fromKey, toId, toKey, toPlatform } = opts;
+  mergeProblemStudyIdentity(db, problemIdentity({ platform: 'vjudge', problemKey: fromKey }),
+    problemIdentity({ platform: toPlatform, problemKey: toKey }));
   // 无条件跟随保留行的引用
   db.prepare('UPDATE submissions SET problem_id = ? WHERE problem_id = ?').run(toId, fromId);
   db.prepare('UPDATE submission_intents SET problem_id = ? WHERE problem_id = ?').run(toId, fromId);

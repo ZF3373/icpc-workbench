@@ -5,6 +5,7 @@ import { DEFAULT_USER_ID } from '../constants.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { AiProvider } from '../ai/provider.ts';
 import { reschedulePlan } from '../plans/reschedule.ts';
+import { confirmGoal, goalProgress, previewGoal } from '../plans/goals.ts';
 import {
   applyPlanModification,
   generatePlan,
@@ -22,6 +23,19 @@ export function plansRoutes(
   opts: { createProvider?: () => Pick<AiProvider, 'chat' | 'enabled'>; fetchStatementFn?: typeof fetch } = {},
 ): Router {
   const r = Router();
+
+  r.post('/goal/preview', (req, res) => {
+    try { res.json(previewGoal(db, DEFAULT_USER_ID, req.body)); }
+    catch (error) { res.status(400).json({ error: (error as Error).message }); }
+  });
+  r.post('/goal/confirm', (req, res) => {
+    try { res.json({ planId: confirmGoal(db, DEFAULT_USER_ID, req.body, req.body?.revision) }); }
+    catch (error) { res.status(400).json({ error: (error as Error).message }); }
+  });
+  r.get('/:id/goal', (req, res) => {
+    try { res.json(goalProgress(db, DEFAULT_USER_ID, Number(req.params.id))); }
+    catch (error) { res.status(404).json({ error: (error as Error).message }); }
+  });
 
   // POST /api/plans/generate  body: { days?, startDate?, dailyTasks?, requirements? }
   r.post('/generate', asyncHandler(async (req, res) => {
@@ -124,7 +138,7 @@ export function plansRoutes(
     const tasks = db
       .prepare(
         `SELECT t.id, t.task_date, t.title, t.kind, t.url, t.note,
-                p.platform, p.problem_key, p.title AS problem_title, p.url AS problem_url,
+                p.platform, p.problem_key, p.title AS problem_title, p.url AS problem_url, t.pinned,
                 (SELECT 1 FROM checkins c WHERE c.task_id = t.id) AS checked
            FROM plan_tasks t
            LEFT JOIN problems p ON t.problem_id = p.id

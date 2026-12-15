@@ -14,6 +14,8 @@ import {
   rate,
   round2,
   safeTags,
+  timeClause,
+  type StatsFilter,
   type MutableStat,
   type SubmissionRow,
 } from './stats.ts';
@@ -32,6 +34,8 @@ export interface WeaknessOptions {
   /** 账号/平台作用域：整体平均 AC 率（弱项基准）也随作用域收窄，见 accountClause */
   platform?: PlatformId;
   account?: string;
+  from?: string;
+  to?: string;
   /**
    * 已拉取好的提交行（summary 内与总体统计共用同一份快照，避免再跑一遍全量查询）。
    * 必须由同作用域、同 tagsSql 的 fetchRows 产出；给了 rows 时 tagsSql 不再生效。
@@ -52,7 +56,7 @@ export function computeWeakness(
 ): WeaknessProfile {
   const minAttempts = opts.minAttempts ?? 5;
   const topN = opts.topN ?? 10;
-  const scope = { platform: opts.platform, account: opts.account };
+  const scope = { platform: opts.platform, account: opts.account, from: opts.from, to: opts.to };
   const rows = opts.rows ?? fetchRows(db, userId, scope, opts.tagsSql);
   const totalAc = rows.filter((r) => r.verdict === 'AC').length;
   const avgAcRate = rate(rows.length, totalAc);
@@ -133,17 +137,18 @@ export function computeWeakness(
 function buildWeightContext(
   db: Db,
   userId: number,
-  scope: { platform?: PlatformId; account?: string },
+  scope: StatsFilter,
 ): (code: string) => number {
   const clause = accountClause(scope);
+  const time = timeClause(scope);
   const dist = db
     .prepare(
       `SELECT p.difficulty AS difficulty, COUNT(*) AS attempts
          FROM submissions s JOIN problems p ON p.id = s.problem_id
-        WHERE s.user_id = ?${clause.sql}
+        WHERE s.user_id = ?${clause.sql}${time.sql}
         GROUP BY p.difficulty`,
     )
-    .all(userId, ...clause.params) as unknown as Array<{
+    .all(userId, ...clause.params, ...time.params) as unknown as Array<{
     difficulty: number | null;
     attempts: number;
   }>;

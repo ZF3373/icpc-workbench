@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, raw } from 'express';
 import type { Db } from '../db/index.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import {
@@ -8,7 +8,9 @@ import {
   listBackups,
   readPendingRestore,
   requestRestore,
+  importBackupPackage,
 } from '../backup.ts';
+import { BACKUP_ZIP_MAX_BYTES, exportBackupZip } from '../backupSnapshot.ts';
 import { isDockerRuntime } from '../runtime-env.ts';
 import { sendRouteError } from './routeError.ts';
 
@@ -52,6 +54,9 @@ export function backupsRoutes(db: Db, opts: BackupsRoutesOptions = {}): Router {
         createdAtMs: b.createdAtMs,
         size: b.size,
         knowledge: b.knowledge,
+        complete: b.complete,
+        totalSize: b.totalSize,
+        snapshotAtMs: b.snapshotAtMs,
       })),
       // 待恢复目标（restore-pending.json 已登记、等待重启生效）；无标记时为 null。
       // 前端据此给对应条目打「重启后恢复」标记，并在改选其他备份时提示会覆盖它。
@@ -73,6 +78,39 @@ export function backupsRoutes(db: Db, opts: BackupsRoutesOptions = {}): Router {
       sendRouteError(res, 500, e, '备份创建失败，请检查磁盘空间后查看服务端日志');
     }
   });
+
+  // Importing a package only registers a verified recovery point. The live database changes after explicit restore and restart.
+  r.post('/import-package',
+    (req, res, next) => {
+      if (Number(req.headers['content-length'] ?? 0) > BACKUP_ZIP_MAX_BYTES) {
+        res.status(413).json({ error: '完整恢复包超过 128 MiB 上限' });
+        return;
+      }
+      next();
+    },
+    raw({ type: ['application/zip', 'application/octet-stream'], limit: BACKUP_ZIP_MAX_BYTES }),
+    asyncHandler(async (req, res) => {
+      if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: '请上传完整恢复包 ZIP 文件' });
+      try {
+        const imported = await importBackupPackage(db, req.body);
+        res.json({ ok: true, ...imported, complete: true, message: '恢复包已校验并加入列表，当前数据未修改。请在列表中选择恢复点并确认重启恢复。' });
+      } catch (error) {
+        sendRouteError(res, 400, error, '恢复包导入失败，请确认文件完整且来自本程序');
+      }
+    }),
+  );
+
+  r.get('/:name/package', asyncHandler(async (req, res) => {
+    try {
+      const name = String(req.params.name);
+      const bytes = await exportBackupZip(backupFilePath(db, name));
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${name.replace(/\.db$/, '.zip')}"`);
+      res.send(bytes);
+    } catch (error) {
+      sendRouteError(res, 400, error, '完整恢复包下载失败');
+    }
+  }));
 
   // GET /api/backups/:name/download → 下载恢复点文件（异地容灾：备份不再只能留在容器卷里）
   // 文件名经 FILE_RE 白名单校验（无路径分隔符，防目录穿越）；res.download 负责

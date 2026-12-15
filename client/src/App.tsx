@@ -18,6 +18,7 @@ const Reviews = lazy(() => import('./pages/Reviews'));
 const Contests = lazy(() => import('./pages/Contests'));
 const Templates = lazy(() => import('./pages/Templates'));
 const Mastery = lazy(() => import('./pages/Mastery'));
+const ProblemStudyDrawer = lazy(() => import('./components/ProblemStudyDrawer'));
 import PageSkeleton from './components/PageSkeleton';
 import ErrorBoundary from './components/ErrorBoundary';
 import Reminder from './Reminder';
@@ -30,6 +31,7 @@ import CommandPalette from './components/CommandPalette';
 import { MENU } from './menuConfig';
 import { pushRecentPage } from './recentPages';
 import ZoomControl from './components/ZoomControl';
+import MiniTimerWindow from './components/MiniTimerWindow';
 
 const { Sider, Content } = Layout;
 
@@ -66,10 +68,13 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  if (new URLSearchParams(loc.search).get('miniTimer') === '1') return <MiniTimerWindow />;
+
   return (
     <Layout style={{ minHeight: 'var(--app-viewport-height)' }}>
       <Reminder />
       <ContestReminder />
+      <Suspense fallback={null}><ProblemStudyDrawer /></Suspense>
       {/* 全局同步悬浮卡：切到任何页面都能看到「还在同步」，避免用户误以为卡住而退出 */}
       <SyncProgressBadge />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={nav} />

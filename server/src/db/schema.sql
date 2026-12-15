@@ -255,6 +255,7 @@ CREATE TABLE IF NOT EXISTS plan_tasks (
   problem_id INTEGER REFERENCES problems(id),
   url        TEXT,                             -- 跳转链接（桌面挂件预留）
   note       TEXT,
+  pinned     INTEGER NOT NULL DEFAULT 0,        -- 用户锁定的日期；自动顺延不得移动
   UNIQUE (plan_id, task_date, title)
 );
 CREATE INDEX IF NOT EXISTS idx_plan_tasks_date ON plan_tasks(task_date);
@@ -272,6 +273,22 @@ CREATE INDEX IF NOT EXISTS idx_checkins_date ON checkins(task_date);
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS training_days_off (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (user_id, day)
+);
+
+-- 用户主动要求不再推荐的题目。与题库删除墓碑分开，保留笔记、提交与历史。
+CREATE TABLE IF NOT EXISTS training_exclusions (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  identity TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, identity)
 );
 
 CREATE TABLE IF NOT EXISTS review_items (
@@ -542,6 +559,18 @@ CREATE TABLE IF NOT EXISTS contest_notes (
   created_at  TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (user_id, contest_key)
+);
+
+-- 题目学习状态：题目笔记仍统一保存在 problem_notes；此表只保存收藏、目标队列和笔记修订号。
+-- identity 使用 problems.identity 的归一规则，使原题、洛谷镜像和 AtCoder 镜像共用同一状态。
+CREATE TABLE IF NOT EXISTS problem_study (
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  identity      TEXT NOT NULL,
+  note_revision INTEGER NOT NULL DEFAULT 0,
+  favorite      INTEGER NOT NULL DEFAULT 0,
+  queued_at     TEXT,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (user_id, identity)
 );
 
 -- 关注的比赛（赛事中心 ★ 关注；contests/follows.ts 读写）：

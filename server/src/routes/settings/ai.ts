@@ -5,6 +5,7 @@
  * aiSettingsView / effectiveAiConfig / fetchModelCatalog 仍由本模块导出供聚合 GET 使用。
  */
 import { Router } from 'express';
+import { AI_CUSTOM_PROMPTS_MAX_TOTAL_CHARS } from '../../../../shared/src/index.ts';
 import {
   AI_PROVIDER_MODELS_MAX,
   guessModelCaps,
@@ -309,12 +310,24 @@ export function aiSettingsRoutes(db: Db, config: AppConfig): Router {
           p.title.length > 100 ||
           typeof p.content !== 'string' ||
           !p.content.trim() ||
-          p.content.length > 20000,
+          p.content.length > 20000 ||
+          (p.enabled !== undefined && typeof p.enabled !== 'boolean'),
       )
     ) {
       return res.status(400).json({ error: '最多 50 条提示词，每条标题需为 1–100 字，内容需为 1–20000 字' });
     }
-    const value = prompts.map((p) => ({ title: p.title.trim(), content: p.content.trim() }));
+    const activeChars = prompts.reduce(
+      (total, prompt) => total + (prompt.enabled === false ? 0 : prompt.content.trim().length),
+      0,
+    );
+    if (activeChars > AI_CUSTOM_PROMPTS_MAX_TOTAL_CHARS) {
+      return res.status(400).json({ error: `已启用提示词总量不能超过 ${AI_CUSTOM_PROMPTS_MAX_TOTAL_CHARS.toLocaleString()} 字，请关闭部分条目` });
+    }
+    const value = prompts.map((p) => ({
+      title: p.title.trim(),
+      content: p.content.trim(),
+      ...(p.enabled === false ? { enabled: false } : {}),
+    }));
     db.prepare(
       'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     ).run(CUSTOM_PROMPTS_KEY, JSON.stringify(value));

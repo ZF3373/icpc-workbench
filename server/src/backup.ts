@@ -3,6 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Db } from './db/index.ts';
 import { localToday } from './dates.ts';
+import { createCompanionSnapshot, snapshotDirFor, importBackupZip } from './backupSnapshot.ts';
+import { recoverInterruptedRestore, restoreWithRollback } from './backupRestore.ts';
 
 /**
  * SQLite 备份与恢复点：
@@ -16,7 +18,8 @@ import { localToday } from './dates.ts';
  *   知识点标注的源真相是 data/knowledge/annotations.jsonl，启动时 loadAnnotationsIntoDb
  *   会用它重建 problem_keypoints 表。因此「只回滚 .db 不回滚 JSONL」等于没回滚——
  *   更晚的 JSONL 会在下次启动时把标注整表覆盖回来。所以 createBackup 同时把
- *   annotations.jsonl 逐字节快照成同名 .knowledge.json，applyPendingRestore 一起回滚。
+ *   annotations.jsonl 与 uploads 图片放进同名 .snapshot 目录，并用 SHA-256 清单校验。
+ *   同名 .knowledge.json 继续保留兼容信息，applyPendingRestore 一起回滚数据库和附件。
  *   audit.jsonl 有意不纳入：它是追加型审计日志而非状态，回滚它只会白丢排查线索。
  */
 
@@ -53,6 +56,9 @@ interface BackupMeta {
   size: number;
   /** 是否带有配套的知识点 JSONL 快照（无此快照的旧备份只能回滚数据库） */
   knowledge: boolean;
+  complete: boolean;
+  totalSize: number;
+  snapshotAtMs: number;
 }
 
 // ---------- 知识点 JSONL 伴生快照 ----------
@@ -81,7 +87,9 @@ function writeKnowledgeSnapshot(backupDir: string, dbFile: string, dataDir: stri
   const exists = fs.existsSync(source);
   if (!exists && !includeEmpty) return false;
   const payload = {
-    version: 1,
+    version: 2,
+    completeSnapshot: true,
+    present: exists,
     createdAt: new Date().toISOString(),
     file: 'annotations.jsonl',
     content: exists ? fs.readFileSync(source, 'utf8') : null,
@@ -98,12 +106,43 @@ function listBackupFiles(dir: string): BackupMeta[] {
     if (!m) continue;
     const stat = fs.statSync(path.join(dir, f));
     if (!stat.isFile()) continue;
+    const snapshotDir = snapshotDirFor(path.join(dir, f));
+    let totalSize = stat.size;
+    let complete = false;
+    let snapshotAtMs = stat.mtimeMs;
+    const legacySnapshot = knowledgeSnapshotPath(dir, f);
+    if (fs.existsSync(legacySnapshot) && fs.lstatSync(legacySnapshot).isFile()) totalSize += fs.statSync(legacySnapshot).size;
+    if (fs.existsSync(snapshotDir)) {
+      const root = fs.lstatSync(snapshotDir);
+      if (root.isDirectory() && !root.isSymbolicLink()) {
+        const addSize = (folder: string): void => {
+          for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+            const target = path.join(folder, entry.name);
+            if (entry.isDirectory()) addSize(target);
+            else if (entry.isFile()) totalSize += fs.statSync(target).size;
+          }
+        };
+        try {
+          addSize(snapshotDir);
+          const manifestFile = path.join(snapshotDir, 'manifest.json');
+          if (fs.existsSync(manifestFile) && fs.statSync(manifestFile).size <= 2 * 1024 * 1024) {
+            const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as { createdAt?: string };
+            const createdAt = Date.parse(manifest.createdAt ?? '');
+            if (Number.isFinite(createdAt)) snapshotAtMs = createdAt;
+            complete = true;
+          }
+        } catch { /* Keep an invalid companion visible as an incomplete recovery point. */ }
+      }
+    }
     out.push({
       file: f,
       reason: m[2] as BackupReason,
       createdAtMs: stat.mtimeMs,
       size: stat.size,
-      knowledge: fs.existsSync(knowledgeSnapshotPath(dir, f)),
+      knowledge: complete || fs.existsSync(legacySnapshot),
+      complete,
+      totalSize,
+      snapshotAtMs,
     });
   }
   return out.sort((a, b) => b.createdAtMs - a.createdAtMs);
@@ -148,16 +187,15 @@ export function createBackup(db: Db, reason: BackupReason, dir?: string, dataDir
   const target = path.join(backupDir, file);
   // VACUUM INTO 要求目标不存在；路径中的单引号需要转义（SQL 字面量）
   db.exec(`VACUUM INTO '${target.replaceAll("'", "''")}'`);
-  // 伴生快照：把标注源真相与数据库锁在同一时间点。失败不阻塞主备份（数据库快照仍有效），
-  // 但要明确告警——这种备份恢复后知识点会从更晚的 JSONL 重建，恢复点对标注无效。
   try {
-    writeKnowledgeSnapshot(backupDir, file, dataDir ?? path.dirname(backupDir), reason === 'pre-webdav-sync');
-  } catch (e) {
-    if (reason === 'pre-webdav-sync') {
-      deleteBackup(db, file, dir);
-      throw e;
-    }
-    console.error(`[backup] 知识点快照写入失败（数据库备份仍有效，但恢复点不含标注回滚）: ${(e as Error).message}`);
+    const sourceDir = dataDir ?? (dir ? backupDir : path.dirname(backupDir));
+    createCompanionSnapshot(target, sourceDir);
+    writeKnowledgeSnapshot(backupDir, file, sourceDir, true);
+  } catch (error) {
+    fs.rmSync(target, { force: true });
+    fs.rmSync(snapshotDirFor(target), { recursive: true, force: true });
+    fs.rmSync(knowledgeSnapshotPath(backupDir, file), { force: true });
+    throw error;
   }
   pruneBackups(db, reason, dir);
   return { file, size: fs.statSync(target).size };
@@ -184,6 +222,7 @@ export function pruneBackups(db: Db, reason: BackupReason, dir?: string): void {
       fs.unlinkSync(path.join(backupDir, f));
       // 伴生快照必须同生共死，否则备份目录里会堆无主的 .knowledge.json
       fs.rmSync(knowledgeSnapshotPath(backupDir, f), { force: true });
+      fs.rmSync(snapshotDirFor(path.join(backupDir, f)), { recursive: true, force: true });
     } catch {
       // 清理失败不阻塞备份主流程
     }
@@ -246,6 +285,14 @@ export function deleteBackup(db: Db, file: string, dir?: string): void {
   fs.rmSync(target, { force: true });
   const snapshot = knowledgeSnapshotPath(backupDir, file);
   if (fs.existsSync(snapshot)) fs.rmSync(snapshot, { force: true });
+  fs.rmSync(snapshotDirFor(target), { recursive: true, force: true });
+}
+
+/** Import validates an archive and registers a recovery point without changing live application data. */
+export async function importBackupPackage(db: Db, bytes: Buffer, dir?: string): Promise<{ file: string; size: number }> {
+  const imported = await importBackupZip(bytes, backupDirFor(db, dir));
+  pruneBackups(db, 'manual', dir);
+  return imported;
 }
 
 /**
@@ -271,6 +318,16 @@ export function requestRestore(db: Db, file: string, dir?: string): { file: stri
  */
 export function applyPendingRestore(dbPath: string, dataDir?: string): string | null {
   const markerPath = path.join(path.dirname(dbPath), RESTORE_MARKER);
+  const markerExisted = fs.existsSync(markerPath);
+  let interruptedFile: string | null = null;
+  if (markerExisted) {
+    try {
+      const pending = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as { file?: unknown };
+      if (typeof pending.file === 'string' && FILE_RE.test(pending.file)) interruptedFile = pending.file;
+    } catch { /* The ordinary invalid-marker path below clears malformed JSON. */ }
+  }
+  recoverInterruptedRestore(dbPath, markerPath, dataDir);
+  if (markerExisted && interruptedFile && !fs.existsSync(markerPath)) return interruptedFile;
   if (!fs.existsSync(markerPath)) return null;
   let file: string | null = null;
   try {
@@ -293,46 +350,15 @@ export function applyPendingRestore(dbPath: string, dataDir?: string): string | 
     return null;
   }
   try {
-    // 先写临时文件再原子 rename：copyFileSync 原地覆盖若中途崩溃会留下半截损坏的库文件，
-    // 而 rename 在同一文件系统上是原子的，dbPath 要么是旧库、要么是完整新库。
-    const tmp = `${dbPath}.restore.tmp`;
-    fs.copyFileSync(source, tmp);
-    fs.renameSync(tmp, dbPath);
-    for (const suffix of ['-wal', '-shm']) {
-      fs.rmSync(dbPath + suffix, { force: true });
-    }
-    // 数据库已原子落位，此刻才清除恢复标记：上面的复制/rename 失败会保留标记，下次启动可重试，
-    // 不再因「先删标记再覆盖」而既丢了恢复意图、又可能留下半截库文件。
-    fs.rmSync(markerPath, { force: true });
-    // 同步回滚标注源真相：否则下次启动 loadAnnotationsIntoDb 会用更新的 JSONL
-    // 把 problem_keypoints 整表重建回来，知识点上的「恢复」形同虚设。
-    const snapshot = knowledgeSnapshotPath(backupDir, file);
-    if (fs.existsSync(snapshot)) {
-      try {
-        const payload = JSON.parse(fs.readFileSync(snapshot, 'utf8')) as { file?: string; content?: string | null };
-        const webDavBackup = FILE_RE.exec(file)?.[2] === 'pre-webdav-sync';
-        const targetAnnotations = path.join((webDavBackup ? dataDir : undefined) ?? path.dirname(dbPath), ANNOTATIONS_REL);
-        if (payload.file === 'annotations.jsonl' && typeof payload.content === 'string') {
-          fs.mkdirSync(path.dirname(targetAnnotations), { recursive: true });
-          fs.writeFileSync(targetAnnotations, payload.content, 'utf8');
-          console.log('[backup] 已同步回滚知识点源真相 knowledge/annotations.jsonl（与数据库同一时间点）');
-        }
-        if (payload.file === 'annotations.jsonl' && webDavBackup && payload.content === null) {
-          fs.rmSync(targetAnnotations, { force: true });
-        }
-      } catch (e) {
-        console.error(
-          `[backup] 知识点快照回滚失败（数据库已回滚；标注将由现有 JSONL 重建）: ${(e as Error).message}`,
-        );
-      }
-    } else {
-      console.warn('[backup] 该备份不含知识点快照：数据库已回滚，但标注不会回退（会从现有 JSONL 重建）');
-    }
+    restoreWithRollback(dbPath, source, markerPath, dataDir);
     console.log(`[backup] 已恢复备份 ${file}，数据库回滚到该时间点`);
     return file;
   } catch (e) {
-    // 清理可能残留的临时文件；保留恢复标记，下次启动重试。
-    fs.rmSync(`${dbPath}.restore.tmp`, { force: true });
+    recoverInterruptedRestore(dbPath, markerPath, dataDir);
+    if (!fs.existsSync(markerPath)) {
+      console.warn(`[backup] 恢复数据已完整提交，已补完清理: ${file}`);
+      return file;
+    }
     console.error(
       `[backup] 恢复备份失败（保留恢复标记，下次启动重试；本次继续使用现有数据库）: ${(e as Error).message}`,
     );

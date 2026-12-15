@@ -19,16 +19,17 @@ import {
   Tag,
   Tooltip,
 } from 'antd'
-import { CheckOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
+import { CheckOutlined, DeleteOutlined, EditOutlined, PlusOutlined, PushpinFilled, PushpinOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import type { ColumnsType } from 'antd/es/table'
 import { KIND_COLOR, KIND_LABEL, KIND_OPTIONS } from '../ui'
 import PageHeader from '../components/PageHeader'
+import { GoalTrainingModal, GoalTrainingProgress } from '../components/GoalTraining'
 import PageSkeleton from '../components/PageSkeleton'
 import EmptyState from '../components/EmptyState'
 import InlineError from '../components/InlineError'
 import NoteCardButton from '../components/NoteCardButton'
-import { del, get, patch, post } from '../api'
+import { api, del, get, patch, post } from '../api'
 import type { GenerateResult, PlanDetail, PlanListItem, PlanTask } from '../types'
 
 function sourceTag(s: PlanListItem['source']) {
@@ -59,6 +60,8 @@ export default function Plans() {
   /** 列表取数失败原因：与「一个计划都还没有」严格区分（失败给 InlineError 重试，不冒充空态） */
   const [loadError, setLoadError] = useState<string | null>(null)
   const [genOpen, setGenOpen] = useState(false)
+  const [goalOpen, setGoalOpen] = useState(false)
+  const [goalSeed, setGoalSeed] = useState<Parameters<typeof GoalTrainingModal>[0]['seed']>()
   const [detail, setDetail] = useState<PlanDetail | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
   const [shiftOpen, setShiftOpen] = useState(false)
@@ -260,13 +263,19 @@ export default function Plans() {
         title="训练计划"
         description="AI 生成（需在设置中配置 API Key）；未配置时自动生成模板计划。也可到「设置 → 导出提示词」手动喂给任意 AI。"
         extra={
-          <Space>
+          <Space wrap>
+          <Button onClick={() => { setGoalSeed(undefined); setGoalOpen(true) }}>按目标规划</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setGenOpen(true)}>
             生成新计划
           </Button>
           </Space>
         }
       />
+      {goalOpen && <GoalTrainingModal seed={goalSeed} onClose={() => setGoalOpen(false)} onCreated={id => {
+        setGoalOpen(false)
+        load()
+        void openDetail(id)
+      }} />}
       {generationNotice?.fallbackReason && <Alert style={{ marginBottom: 16 }} type="warning" showIcon closable
         message={`已生成模板计划「${generationNotice.title}」`}
         description={<div>{generationNotice.fallbackReason}<p>模板计划使用默认规则，文字训练要求不会自动执行。</p></div>}
@@ -314,6 +323,11 @@ export default function Plans() {
         ) : (
           <div>
             <p className="plan-goal">{detail.goal}</p>
+            {detail.source === 'manual' && <GoalTrainingProgress planId={detail.id} onNext={seed => {
+              setDetailOpen(false)
+              setGoalSeed(seed)
+              setGoalOpen(true)
+            }} />}
             <div className="plan-meta">
               {sourceTag(detail.source)}
               <span className="mono">{detail.start_date} ~ {detail.end_date}</span>
@@ -385,6 +399,16 @@ export default function Plans() {
                           <Tooltip title="编辑任务">
                             <Button size="small" type="text" icon={<EditOutlined />} aria-label="编辑任务" onClick={() => openEdit(t)} />
                           </Tooltip>
+                          {(t.kind === 'practice' || t.kind === 'topic') && <Tooltip title={t.pinned ? '解除日期锁定' : '锁定在此日期'}>
+                            <Button size="small" type="text" icon={t.pinned ? <PushpinFilled style={{ color: 'var(--amber)' }} /> : <PushpinOutlined />}
+                              aria-label={t.pinned ? '解除日期锁定' : '锁定日期'} onClick={() => void (async () => {
+                                try {
+                                  await api(`/api/checkins/tasks/${t.id}/pinned`, { method: 'PUT', body: JSON.stringify({ pinned: !t.pinned }) })
+                                  message.success(t.pinned ? '已解除日期锁定' : '任务日期已锁定')
+                                  await openDetail(detail.id)
+                                } catch (failure) { message.error((failure as Error).message) }
+                              })()} />
+                          </Tooltip>}
                           <Popconfirm
                             title="删除任务"
                             description="将删除该任务及其打卡记录"

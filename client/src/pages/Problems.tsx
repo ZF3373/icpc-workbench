@@ -35,6 +35,7 @@ import PageSkeleton from '../components/PageSkeleton'
 import ProblemBatchActions from '../components/ProblemBatchActions'
 import HiddenCell from '../components/HiddenCell'
 import ProblemNoteButton from '../components/ProblemNoteButton'
+import ProblemStudyButton from '../components/ProblemStudyButton'
 import { shouldHideDifficulty, shouldHideTags, useProblemVisibility } from '../problemVisibility'
 import { difficultyColor, formatDifficulty, OFFICIAL_NO_DIFFICULTY_TEXT, platformName, tagColor } from '../ui'
 import { DIFFICULTY_BUCKETS as DIFF_BUCKETS, type DifficultyBucket } from '../problemFilter'
@@ -1225,9 +1226,9 @@ export default function Problems() {
     },
     {
       title: '操作',
-      // P3-1：操作列只留「标记 AC」这一个高频主操作 + 一个「更多」下拉，
-      // 宽度因此从 232 降到 120（旧值 232 是为了塞下 5 个按钮，见 UI 优化方案 §5.2）
-      width: 120,
+      // 常用的学习记录、笔记、标记 AC 与更多操作并排显示。
+      // 窄窗口用表格横向滚动条查看完整操作列。
+      width: 250,
       fixed: 'right',
       render: (_v, r) => (
         <Space size={4}>
@@ -1237,6 +1238,7 @@ export default function Problems() {
             target={{ platform: r.platform, problemKey: r.problem_key }}
             subject={`[${r.problem_key}] ${r.title}`}
           />
+          <ProblemStudyButton platform={r.platform} problemKey={r.problem_key} />
           {r.status !== 'ac' && (
             // 防误触（2026-10-06）：标记会写入一条真实生效的本地 AC 记录（影响 AC 率 /
             // 已解题数 / 能力值估计，且界面没有撤销入口），气泡确认拦一下手滑
@@ -1659,9 +1661,11 @@ export default function Problems() {
               }}
               // 表头点击排序（受控 sortOrder）：onChange 里只处理排序，翻页仍走下面的 pagination.onChange
               onChange={onTableChange}
-              // 固定列宽合计 738px（操作列聚合后由 850px 降下来）；概览条已移到页顶不再占宽度，
-              // 两栏布局下中栏一般足够 970px，更窄的窗口才出横向滚动条，操作列吸附右缘始终可见
-              scroll={{ x: 970 }}
+              // 按列的实际宽度决定表格最小宽度。容器较窄时保留底部横向滚动条，
+              // 操作列固定在可视区域右侧，避免题目标签挤压或被窗口裁切。
+              // Keep the table body scrollable in both directions so the header, actions, and
+              // pagination stay visible while the user browses a page of problems.
+              scroll={{ x: 1440, y: 'max(260px, calc(100dvh - 460px))' }}
               // 服务端分页：当前页 50 行由后端过滤 + LIMIT 得出，前端不再持有全量数据
               pagination={{
                 current: page,
