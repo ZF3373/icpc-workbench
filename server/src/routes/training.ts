@@ -14,7 +14,7 @@ import { savePlan } from '../plans/planService.ts';
 import { enabledPlatformIds } from '../db/settings.ts';
 import { problemIdentity } from '../problems/identity.ts';
 import { listPlatformIds } from '../platform/registry.ts';
-import { collectCodeforcesSamples } from '../../scripts/collect-codeforces-samples.ts';
+import { collectCodeforcesSamples } from '../training/collectCodeforcesSamples.ts';
 import { fitSolveModel, readSolveModel, storeSolveModel } from '../training/solveModel.ts';
 
 type ModelJob = { status: 'idle' | 'running' | 'complete' | 'failed'; current: number; total: number; contest: string | null; samples: number; error: string | null; startedAt: string | null; finishedAt: string | null };

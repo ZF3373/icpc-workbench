@@ -1,7 +1,7 @@
 import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createDb } from '../src/db/index.ts';
 import { fitSolveModel, storeSolveModel, type SolveSample } from '../src/training/solveModel.ts';
-import { collectCodeforcesSamples } from './collect-codeforces-samples.ts';
+import { collectCodeforcesSamples } from '../src/training/collectCodeforcesSamples.ts';
 
 const [database, samples, ...contests] = process.argv.slice(2);
 if (!database || !samples || !existsSync(database) || (samples !== '--codeforces' && !existsSync(samples))) {

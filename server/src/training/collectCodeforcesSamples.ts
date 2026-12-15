@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import type { SolveSample } from '../src/training/solveModel.ts';
+import type { SolveSample } from './solveModel.ts';
 
 type Problem = { contestId?: number; index: string; rating?: number; tags?: string[] };
 type Results = { type?: string; points?: number; bestSubmissionTimeSeconds?: number };
