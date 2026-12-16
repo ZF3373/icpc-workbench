@@ -28,7 +28,7 @@ import type { Db } from './db/index.ts';
 import { setSchemaSql } from './db/index.ts';
 import { setBuiltinBankJson } from './db/builtinBank.ts';
 import { setPromptTemplate } from './plans/planService.ts';
-import { setAssistantPromptTemplate, setTitlePromptTemplate } from './routes/ai.ts';
+import { setAssistantPromptTemplate, setLecturePrompt, setTitlePromptTemplate } from './routes/ai.ts';
 import { setTaxonomyJson } from './knowledge/taxonomy.ts';
 import { setRulesJson } from './knowledge/ruleEngine.ts';
 import { setBundledTypstBinary } from './templates/typst.ts';
@@ -67,6 +67,7 @@ export function startServer(boundHost: string = process.env.HOST ?? '127.0.0.1')
   setSchemaSql(readTextAsset('src/db/schema.sql'));
   setPromptTemplate(readTextAsset('src/ai/plan-prompt.md'));
   setAssistantPromptTemplate(readTextAsset('src/ai/assistant-prompt.md'));
+  setLecturePrompt(readTextAsset('src/ai/lecture-prompt.md'));
   // 会话标题提示词同样必须入包：漏了它，打包版每次 POST /api/ai/title 都读盘失败 → 502，
   // 前端静默回退成「首条消息截断」，用户永远拿不到生成的标题
   setTitlePromptTemplate(readTextAsset('src/ai/title-prompt.md'));

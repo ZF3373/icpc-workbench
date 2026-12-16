@@ -125,9 +125,25 @@ export interface PlanApplyResult {
 export const applyPlanModification = <T>(planId: number, raw: string): Promise<T> =>
   post<T>(`/api/plans/${planId}/apply`, { raw })
 
-export const chatWithAssistant = <T>(
-  body: { messages: PlanChatTurn[]; planId?: number; listId?: number; contestKey?: string },
-): Promise<T> => post<T>('/api/ai/chat', body)
+interface AssistantChatBody {
+  messages: PlanChatTurn[]
+  planId?: number
+  listId?: number
+  contestKey?: string
+  /** 交互讲解模式：AI 在正文中穿插 ```canvas 画图指令，前端画板同步演示 */
+  lectureMode?: boolean
+  /** 一步一问：讲解时在下一个关键决策处等待用户回答 */
+  guidedLecture?: boolean
+  /** 会话最新画板状态，供续画时沿用已有面板 */
+  canvasContext?: string
+  /** 本轮追问引用的步数、选中位置与当时的值及画板快照，不替换最新状态 */
+  canvasReference?: string
+  /** 直接指定一道题（题库页「AI 图解此题」入口）：服务端将其加入题面取证清单 */
+  problemPlatform?: string
+  problemKey?: string
+}
+
+export const chatWithAssistant = <T>(body: AssistantChatBody): Promise<T> => post<T>('/api/ai/chat', body)
 
 /** token 用量信息（服务端 SSE usage 事件） */
 export interface TokenUsage {
@@ -150,7 +166,7 @@ export interface TokenUsage {
  *   正文输出完而 AI 还在跑工具时，界面靠它显示「正在联网检索…」，否则只剩「停止生成」看起来像卡死。
  */
 export async function chatWithAssistantStream(
-  body: { messages: PlanChatTurn[]; planId?: number; listId?: number; contestKey?: string },
+  body: AssistantChatBody,
   onDelta: (chunk: string) => void,
   signal?: AbortSignal,
   onReasoning?: (chunk: string) => void,

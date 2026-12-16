@@ -11,7 +11,7 @@
  */
 import { memo, useMemo } from 'react'
 import { Button, Select, Space, Tag, Tooltip } from 'antd'
-import { CopyOutlined, EditOutlined, PaperClipOutlined } from '@ant-design/icons'
+import { CopyOutlined, EditOutlined, PaperClipOutlined, PlayCircleOutlined } from '@ant-design/icons'
 import Markdown from '../Markdown'
 import { draftTargetOf, parseMessageBlocks, tplKey } from './messageBlocks'
 import type { MessageActions } from './messageActions'
@@ -19,6 +19,8 @@ import { formatBytes as fmtBytes } from '../../ui'
 import { templateCategoryLabel, type TemplateCategoryOption } from '../../templateTarget'
 import type { TemplateAddDraft } from '../../aiBlocks'
 import type { ChatMsg } from '../../pages/chatStore'
+import { extractCanvasBlocks, stripCanvasBlocks } from '../../lectureCanvas/parse'
+import { lectureSegments, type StepRange } from '../../lectureCanvas/events'
 
 // ---------- 消息列表项 ----------
 //
@@ -128,6 +130,9 @@ export interface AssistantMessageItemProps {
   listCreating: boolean
   planCreating: boolean
   actions: MessageActions
+  canvasBase: number
+  activeStart?: number
+  onPlaySegment: (range: StepRange) => void
 }
 
 /** AI 回复气泡：思维链 + Markdown 正文 + 结构化块的操作按钮 + 用量 */
@@ -142,6 +147,9 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
   tplWriting,
   listCreating,
   planCreating,
+  canvasBase,
+  activeStart,
+  onPlaySegment,
   actions,
 }: AssistantMessageItemProps) {
   // 结构化块解析按正文 memo：只有正在增长的那条会重跑六组正则，
@@ -150,6 +158,14 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
     () => parseMessageBlocks(m.content),
     [m.content],
   )
+  // 其他结构化草稿可能已被移除，必须按清洗后的正文定位围栏。
+  const { segments, after, visibleText } = useMemo(() => {
+    const blocks = extractCanvasBlocks(text)
+    return {
+      ...lectureSegments(text, blocks, canvasBase),
+      visibleText: blocks.length ? stripCanvasBlocks(text, blocks) : text,
+    }
+  }, [text, canvasBase])
   const hasTpl = tplAdds.length > 0
   // 旧消息用 m.applied 表示模板已写入（向后兼容：无 appliedTpl 时视为该消息模板均已应用）
   const appliedTpl =
@@ -185,9 +201,36 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
         </details>
       )}
       <div className="assistant-message-text">
-        <Markdown text={text} breaks streaming={streaming} />
+        {segments.map(({ before, block, range, title }) => {
+          const pending = streaming && !block.closed
+          return (
+            <div key={block.start}>
+              {before.trim() && <Markdown text={before} breaks />}
+              <div className="canvas-chip-row">
+                {range && (
+                  <button
+                    type="button"
+                    className="canvas-chip"
+                    data-lecture-start={range.start}
+                    aria-current={activeStart === range.start ? 'step' : undefined}
+                    onClick={() => onPlaySegment(range)}
+                    title={title || '播放这段演示'}
+                  >
+                    <PlayCircleOutlined />
+                    <span>第 {range.start + 1}{range.end > range.start ? `–${range.end + 1}` : ''} 步</span>
+                    <span>{title || '查看演示'}</span>
+                  </button>
+                )}
+                {pending ? <span>正在绘制…</span> : !range ? <span>未能解析这段演示</span> : block.badLines > 0 && (
+                  <span>已跳过 {block.badLines} 条无效指令</span>
+                )}
+              </div>
+            </div>
+          )
+        })}
+        {after.trim() && <Markdown text={after} breaks streaming={streaming} />}
       </div>
-      {text.trim() && (
+      {visibleText.trim() && (
         <Button
           size="small"
           type="text"
@@ -195,7 +238,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
           icon={<CopyOutlined />}
           onClick={() => {
             navigator.clipboard
-              ?.writeText(text)
+              ?.writeText(visibleText)
               .then(() => actions.notify('success', '已复制'))
               .catch(() => actions.notify('warning', '复制失败，请手动选择复制'))
           }}

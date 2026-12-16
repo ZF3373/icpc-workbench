@@ -7,7 +7,6 @@ import Dashboard from './pages/Dashboard';
 // 其余页面路由级懒加载：recharts / katex / codemirror 等重依赖随之拆出主 chunk
 const Problems = lazy(() => import('./pages/Problems'));
 const Plans = lazy(() => import('./pages/Plans'));
-const Assistant = lazy(() => import('./pages/Assistant'));
 const Lists = lazy(() => import('./pages/Lists'));
 const CalendarPage = lazy(() => import('./pages/Calendar'));
 const Settings = lazy(() => import('./pages/Settings'));
@@ -19,6 +18,8 @@ const Contests = lazy(() => import('./pages/Contests'));
 const Templates = lazy(() => import('./pages/Templates'));
 const Mastery = lazy(() => import('./pages/Mastery'));
 const ProblemStudyDrawer = lazy(() => import('./components/ProblemStudyDrawer'));
+// AI 助手常驻悬浮窗：挂在路由之外，切到任何页面都不卸载（会话/流式回复持续可见）
+const AssistantDock = lazy(() => import('./components/AssistantDock'));
 import PageSkeleton from './components/PageSkeleton';
 import ErrorBoundary from './components/ErrorBoundary';
 import Reminder from './Reminder';
@@ -29,6 +30,7 @@ import { get } from './api';
 import SiderMenu from './components/SiderMenu';
 import CommandPalette from './components/CommandPalette';
 import { MENU } from './menuConfig';
+import { dockDeepLinkSearch, requestAssistantOpen } from './components/assistantDockState';
 import { pushRecentPage } from './recentPages';
 import ZoomControl from './components/ZoomControl';
 import MiniTimerWindow from './components/MiniTimerWindow';
@@ -77,7 +79,21 @@ export default function App() {
       <Suspense fallback={null}><ProblemStudyDrawer /></Suspense>
       {/* 全局同步悬浮卡：切到任何页面都能看到「还在同步」，避免用户误以为卡住而退出 */}
       <SyncProgressBadge />
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={nav} />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={(path) => {
+          // 与侧边栏同一语义：/ai 唤起常驻悬浮窗；带参深链把参数落到当前页 URL 供 Assistant 消费
+          if (path.split('?')[0] === '/ai') {
+            requestAssistantOpen();
+            const search = dockDeepLinkSearch(loc.search, path.split('?')[1] ?? '');
+            if (search !== null && loc.pathname !== '/ai') nav({ pathname: loc.pathname, search }, { replace: true });
+            return;
+          }
+          nav(path);
+        }}
+      />
+      <Suspense fallback={null}><AssistantDock /></Suspense>
       <Sider
         width={198}
         collapsedWidth={60}
@@ -103,7 +119,15 @@ export default function App() {
             <span className="sider-logo-sub">备赛工作台</span>
           </span>
         </div>
-        <SiderMenu selected={selected} collapsed={collapsed} onNavigate={nav} />
+        <SiderMenu
+          selected={selected}
+          collapsed={collapsed}
+          onNavigate={(key) => {
+            // AI 助手是常驻悬浮窗（AssistantDock）：菜单项唤起/聚焦，不再整页切换
+            if (key === '/ai') requestAssistantOpen();
+            else nav(key);
+          }}
+        />
         <div className="sider-zoom">
           <ZoomControl kind="global" compact={collapsed} />
         </div>
@@ -145,7 +169,7 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/today" element={<Today />} />
-                <Route path="/ai" element={<Assistant />} />
+                {/* /ai 不再是页面路由：Assistant 常驻悬浮窗（AssistantDock），深链 ?ask= 等由它消费 */}
                 <Route path="/templates" element={<Templates />} />
                 <Route path="/lists" element={<Lists />} />
                 <Route path="/problems" element={<Problems />} />

@@ -46,6 +46,19 @@ export interface ChatSession {
   listId: number | undefined
   /** 赛后复盘关联的比赛（ParticipatedContest.key，如 codeforces:1877），持久化在会话上 */
   contestKey?: string
+  /**
+   * 交互讲解模式：开启后 AI 在正文中穿插 ```canvas 画图指令，右侧画板同步演示。
+   * 持久化在会话上（与 planId/listId 同级）：切回会话恢复当时的讲解形态。
+   */
+  lectureMode?: boolean
+  /** 讲解时是否逐步提问，独立保留在各自的会话里。 */
+  guidedLecture?: boolean
+  /**
+   * 「AI 图解此题」深链带来的题目（platform:problemKey）：随会话持久化，
+   * 每轮请求直传服务端加入题面取证清单。与关联计划/题单可并存。
+   */
+  problemPlatform?: string
+  problemKey?: string
   createdAt: number
   updatedAt: number
   pinned: boolean
@@ -84,6 +97,10 @@ function loadFromStorage(): ChatSession[] {
       planId: typeof s.planId === 'number' ? s.planId : undefined,
       listId: typeof s.listId === 'number' ? s.listId : undefined,
       contestKey: typeof s.contestKey === 'string' && s.contestKey !== '' ? s.contestKey : undefined,
+      lectureMode: !!s.lectureMode || undefined,
+      guidedLecture: s.guidedLecture === true || undefined,
+      problemPlatform: typeof s.problemPlatform === 'string' && s.problemPlatform !== '' ? s.problemPlatform : undefined,
+      problemKey: typeof s.problemKey === 'string' && s.problemKey !== '' ? s.problemKey : undefined,
       createdAt: s.createdAt,
       updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : s.createdAt,
       pinned: !!s.pinned,
@@ -173,6 +190,14 @@ export function createSession(planId?: number, listId?: number, contestKey?: str
     updatedAt: now,
     pinned: false,
   }
+}
+
+/** 切换指定会话的交互讲解模式（写回 store 并落盘） */
+export function setSessionLectureMode(sessionId: string, on: boolean): void {
+  setChatState((prev) => ({
+    ...prev,
+    sessions: prev.sessions.map((s) => (s.id === sessionId ? { ...s, lectureMode: on || undefined, updatedAt: Date.now() } : s)),
+  }))
 }
 
 function initChatState(): ChatState {
@@ -340,6 +365,37 @@ export function updateActiveSessionContestKey(contestKey: string | undefined): v
   setChatState((prev) => ({
     ...prev,
     sessions: prev.sessions.map((s) => (s.id === prev.activeId ? { ...s, contestKey } : s)),
+  }))
+}
+
+/** 切换当前会话的交互讲解模式（lectureMode 挂在会话上，随会话持久化） */
+export function updateActiveSessionLectureMode(on: boolean): void {
+  setChatState((prev) => ({
+    ...prev,
+    sessions: prev.sessions.map((s) => (s.id === prev.activeId ? { ...s, lectureMode: on || undefined } : s)),
+  }))
+}
+
+export function updateGuidedLecture(on: boolean): void {
+  setChatState((prev) => ({
+    ...prev,
+    sessions: prev.sessions.map((s) => (s.id === prev.activeId ? { ...s, guidedLecture: on || undefined } : s)),
+  }))
+}
+
+/** 给当前会话绑定「AI 图解此题」深链带来的题目（null = 清除） */
+export function updateActiveSessionProblem(problem: { platform: string; problemKey: string } | null): void {
+  setChatState((prev) => ({
+    ...prev,
+    sessions: prev.sessions.map((s) =>
+      s.id === prev.activeId
+        ? {
+            ...s,
+            problemPlatform: problem?.platform,
+            problemKey: problem?.problemKey,
+          }
+        : s,
+    ),
   }))
 }
 

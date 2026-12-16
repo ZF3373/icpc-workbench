@@ -63,6 +63,7 @@ const DOCKER_RESOURCES = [
   'server/src/ai/plan-prompt.md',
   'server/src/ai/assistant-prompt.md',
   'server/src/ai/title-prompt.md',
+  'server/src/ai/lecture-prompt.md',
   'server/src/data/bank-builtin.json',
   'server/src/knowledge/taxonomy.json',
   'server/src/knowledge/rules.json',

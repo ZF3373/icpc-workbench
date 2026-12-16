@@ -177,6 +177,16 @@ export default function CommandPalette({ open, onClose, onNavigate }: CommandPal
       search: `${m.label} ${m.key} ${PAGE_KEYWORDS[m.key] ?? ''}`.toLowerCase(),
       run: () => go(m.key),
     }))
+    // AI 助手是常驻悬浮窗（不在 MENU/路由里）：命令面板保留唤起入口，与气泡同一语义
+    pageItems.unshift({
+      id: 'page:/ai',
+      group: '页面',
+      icon: <CompassOutlined />,
+      label: 'AI 助手',
+      hint: '常驻悬浮窗',
+      search: `ai 助手 ${PAGE_KEYWORDS['/ai'] ?? ''}`.toLowerCase(),
+      run: () => go('/ai'),
+    })
 
     const problemItems: PaletteItem[] = (problems ?? []).map((p) => ({
       id: `problem:${p.platform}:${p.problem_key}`,

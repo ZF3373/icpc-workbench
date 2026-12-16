@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react'
-import { Alert, App as AntdApp, Button, Card, Dropdown, Input, Modal, Select, Spin, Tag, Tooltip } from 'antd'
+import { Alert, App as AntdApp, Button, Card, Dropdown, Input, Modal, Select, Spin, Switch, Tag, Tooltip } from 'antd'
 import type { MenuProps } from 'antd'
 import type { TextAreaRef } from 'antd/es/input/TextArea'
 import {
@@ -12,6 +12,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   PaperClipOutlined,
+  PictureOutlined,
   PlusOutlined,
   RightOutlined,
   RobotOutlined,
@@ -22,7 +23,7 @@ import {
   UndoOutlined,
   UnorderedListOutlined,
 } from '@ant-design/icons'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   applyAbility,
   applyPlanModification,
@@ -41,8 +42,7 @@ import { readFlag, writeFlag } from '../persistence.ts'
 import type { ParticipatedContest, PlanListItem } from '../types'
 import type { AbilityLevelDetail, AiProviderView, ModelCaps } from '../../../shared/src/index.ts'
 import { getAppZoom } from '../appZoom'
-import ZoomControl from '../components/ZoomControl'
-import PageHeader from '../components/PageHeader'
+import { requestAssistantOpen } from '../components/assistantDockState'
 // SessionMiniPanel removed: collapsed sidebar now shows session avatars directly
 import {
   commandPrompt,
@@ -72,6 +72,9 @@ import {
   updateActiveSessionPlanId,
   updateActiveSessionListId,
   updateActiveSessionContestKey,
+  updateActiveSessionLectureMode,
+  updateGuidedLecture,
+  updateActiveSessionProblem,
   patchActiveSessionMessages,
   sessionAbortControllers,
   sessionSpeedTrackers,
@@ -80,6 +83,11 @@ import {
 import { UserMessageItem, AssistantMessageItem } from '../components/assistant/MessageItems'
 import { Composer } from '../components/assistant/Composer'
 import { SessionRow } from '../components/assistant/SessionRow'
+import LecturePane from '../components/assistant/LecturePane'
+import { lectureTimeline, type StepRange } from '../lectureCanvas/events'
+import type { CanvasReference } from '../lectureCanvas/pick'
+import { foldPanels } from '../lectureCanvas/fold'
+import { serializeCanvas } from '../lectureCanvas/serialize'
 import { tplKey, draftTargetOf } from '../components/assistant/messageBlocks'
 import { useMessageActions } from '../components/assistant/messageActions'
 import {
@@ -99,7 +107,7 @@ import {
 import type { ListCreateDraft, PlanCreateDraft, TemplateAddDraft } from '../aiBlocks'
 
 /**
- * AI 助手（issue #4）：全局 AI 交流窗口。
+ * AI 助手（issue #4）：常驻悬浮窗（AssistantDock 挂在路由之外，切页不卸载）。
  *
  * - 自动携带练习数据汇总（含问题分布统计）与弱项画像，可回答问题/调试代码
  * - 关联训练计划后支持直接修改计划（plan-modify 块 → 用户确认应用）
@@ -236,7 +244,7 @@ function ratingEvidenceLine(detail?: AbilityLevelDetail): string | null {
 export default function Assistant() {
   const { message, modal } = AntdApp.useApp()
   const nav = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
+  const loc = useLocation()
   const chat = useSyncExternalStore(subscribeChat, getChatViewSnapshot)
   const { sessions, activeId, sendingIds } = chat
   const activeSession = sessions.find((s) => s.id === activeId)
@@ -244,6 +252,8 @@ export default function Assistant() {
   const planId = activeSession?.planId
   const listId = activeSession?.listId
   const contestKey = activeSession?.contestKey
+  /** 交互讲解模式：画板分屏 + AI 穿插 canvas 指令（会话级，随会话持久化） */
+  const lectureMode = activeSession?.lectureMode === true
   const sending = sendingIds.has(activeId)
 
   // 置顶会话浮动到列表前部（组内保持手动顺序）；store 数组不动，拖拽/撤销仍按手动顺序运作
@@ -333,7 +343,20 @@ export default function Assistant() {
   const [dragId, setDragId] = useState<string | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   /** 左侧栏折叠：会话记录/上下文/能力值收成一条窄栏，把宽度让给对话区 */
-  const [sideCollapsed, setSideCollapsed] = useState(readSideCollapsed)
+  const [desktopCollapsed, setDesktopCollapsed] = useState(readSideCollapsed)
+  const [compactLayout, setCompactLayout] = useState(false)
+  const [mobileSideOpen, setMobileSideOpen] = useState(false)
+  const layoutRef = useRef<HTMLDivElement>(null)
+  const sideCollapsed = compactLayout ? !mobileSideOpen : desktopCollapsed
+  useLayoutEffect(() => {
+    const layout = layoutRef.current
+    if (!layout) return
+    // 按侧栏和对话实际可用的总宽度判断，随全局缩放变化。窄屏开合独立于桌面偏好。
+    const observer = new ResizeObserver(([entry]) => setCompactLayout(entry.contentRect.width < 600))
+    observer.observe(layout)
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(() => setMobileSideOpen(false), [activeId, compactLayout, lectureMode])
   /** 拖拽源 id（ref 即时读写，不依赖 state 异步更新） */
   const dragIdRef = useRef<string | null>(null)
   /** 消息列表可滚动容器：判断用户是否在底部附近，也是自动滚动的作用对象 */
@@ -540,12 +563,16 @@ export default function Assistant() {
   // ---------- 左侧栏折叠 ----------
   /** 折叠/展开左侧栏（fold/unfold 图标与全局侧边栏保持一致） */
   const toggleSideCollapsed = useCallback(() => {
-    setSideCollapsed((c) => {
+    if (compactLayout) {
+      setMobileSideOpen((open) => !open)
+      return
+    }
+    setDesktopCollapsed((c) => {
       // localStorage 不可用时仅本次会话生效
       writeFlag(SIDE_COLLAPSED_KEY, !c)
       return !c
     })
-  }, [])
+  }, [compactLayout])
 
   // ---------- 文件上传 ----------
 
@@ -949,18 +976,30 @@ export default function Assistant() {
    * contest 需要等清单加载完才能推导场次；清单未就绪时先不动，contests 变化会重跑本 effect。
    */
   useEffect(() => {
+    const searchParams = new URLSearchParams(loc.search)
     const urlPlan = searchParams.get('plan')
     // ?ask=<预填文本>：外部学习资源（cp-algorithms 等）的「让 AI 中文讲解」入口。
     // 不建会话、不绑上下文——它只是一段现成的提问，用户仍可改完再发。
     const urlAsk = searchParams.get('ask')
     const urlContest = searchParams.get('contest')
-    if (urlPlan === null && urlAsk === null && urlContest === null) return
+    // ?problem=<platform>:<problemKey>：题库页「AI 图解此题」深链——开启交互讲解 + 预填讲解请求。
+    // 题号本身不落 URL 状态：真正的题面由服务端按 platform/problemKey 取证（statementRefs）。
+    const urlProblem = searchParams.get('problem')
+    if (urlPlan === null && urlAsk === null && urlContest === null && urlProblem === null) return
     // contest 要等清单加载完才能推导场次：清单未就绪时**不能先清参数**，
     // 否则 contests 落定后本 effect 重跑时参数已经没了，深链被静默丢弃
     //（表现：从赛事中心点「去 AI 复盘」后输入框毫无反应）。
     if (shouldWaitForContestList(urlContest, contests)) return
-    // 参数确认能消费了才一次性清掉（plan / ask 都不依赖异步数据）
-    setSearchParams({}, { replace: true })
+    // 深链即「找 AI」：悬浮窗收着时先展开，预填的问题才看得见
+    requestAssistantOpen()
+    // 参数确认能消费了才一次性清掉（plan / ask 都不依赖异步数据）。
+    // 常驻悬浮窗形态下 URL 属于宿主页面：只删 AI 深链参数，保留宿主自己的 query。
+    const nextParams = new URLSearchParams(loc.search)
+    nextParams.delete('plan')
+    nextParams.delete('ask')
+    nextParams.delete('contest')
+    nextParams.delete('problem')
+    nav({ pathname: loc.pathname, search: nextParams.toString() }, { replace: true })
     if (urlPlan !== null) {
       const v = Number(urlPlan)
       if (Number.isInteger(v) && v > 0) updateActiveSessionPlanId(v)
@@ -969,6 +1008,16 @@ export default function Assistant() {
       const text = urlAsk.trim()
       // 输入框已有草稿时不覆盖：用户手写到一半的内容比深链预填更该保留
       if (text) setChatState((prev) => (prev.input.trim() ? prev : { ...prev, input: text }))
+    }
+    if (urlProblem !== null) {
+      // 平台合法性不作前端校验（服务端取证时自然兜底）；格式须为 platform:problemKey
+      const sep = urlProblem.indexOf(':')
+      if (sep > 0) {
+        updateActiveSessionProblem({ platform: urlProblem.slice(0, sep), problemKey: urlProblem.slice(sep + 1) })
+        updateActiveSessionLectureMode(true)
+        const text = `请用交互讲解模式，画图演示这道题的解法：${urlProblem.slice(0, sep)} ${urlProblem.slice(sep + 1)}`
+        setChatState((prev) => (prev.input.trim() ? prev : { ...prev, input: text }))
+      }
     }
     if (urlContest === null || contests === null) return
     const jumped = contests.find((c) => c.key === urlContest)
@@ -986,7 +1035,7 @@ export default function Assistant() {
     message.warning(contestJumpWarning(urlContest))
     setChatState((prev) => (prev.input.trim() ? prev : { ...prev, input: REVIEW_REQUEST_TEXT }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, contests])
+  }, [loc.search, loc.pathname, contests])
 
   const loadAbility = useCallback(() => {
     setAbilityError(false)
@@ -1199,6 +1248,62 @@ export default function Assistant() {
     .map((m, i) => (m.role === 'user' ? { idx: i, msg: m } : null))
     .filter((t): t is { idx: number; msg: ChatMsg } => t !== null)
 
+  const timeline = useMemo(() => lectureTimeline(activeSession?.messages ?? []), [activeSession])
+  const [segment, setSegment] = useState<(StepRange & { sessionId: string }) | null>(null)
+  const [reference, setReference] = useState<CanvasReference | null>(null)
+  const [showBoard, setShowBoard] = useState(false)
+  const [boardStep, setBoardStep] = useState(-1)
+  const currentOrigin = lectureMode ? timeline.origins[boardStep] : undefined
+  useLayoutEffect(() => {
+    setSegment(null)
+    setReference(null)
+    setShowBoard(false)
+  }, [activeId])
+  const toggleLecture = () => {
+    setReference(null)
+    setSegment(null)
+    setShowBoard(false)
+    updateActiveSessionLectureMode(!lectureMode)
+  }
+  const playSegment = useCallback((range: StepRange) => {
+    if (!lectureMode) updateActiveSessionLectureMode(true)
+    setSegment({ ...range, sessionId: activeId })
+    setShowBoard(true)
+  }, [activeId, lectureMode])
+  const quoteStep = useCallback((ref: CanvasReference) => {
+    setReference(ref)
+    setShowBoard(false)
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, [])
+  const prefillInput = useCallback((text: string) => {
+    setChatState((prev) => ({ ...prev, input: prev.input.trim() ? `${prev.input}\n${text}` : text }))
+    requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
+  }, [])
+  const requestDemo = useCallback(() => {
+    setShowBoard(false)
+    setChatState((prev) => ({
+      ...prev,
+      input: prev.input.trim()
+        ? prev.input
+        : '请把刚才的讲解用画板逐步演示：用题面样例或自拟小例子画出关键状态的变化，每步说明为什么。',
+    }))
+    requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
+  }, [])
+  const locateStep = useCallback((step: number) => {
+    const origin = timeline.origins[step]
+    if (!origin) return
+    setShowBoard(false)
+    // 窄屏切回对话后再测量。只滚动消息区，保留用户在页面中的位置。
+    requestAnimationFrame(() => {
+      const container = msgsRef.current
+      const chip = container?.querySelector<HTMLButtonElement>(`[data-lecture-start="${origin.start}"]`)
+      if (!container || !chip) return
+      const delta = (chip.getBoundingClientRect().top - container.getBoundingClientRect().top) / getAppZoom()
+      container.scrollTop += delta - container.clientHeight * 0.65
+      chip.focus({ preventScroll: true })
+    })
+  }, [timeline.origins])
+
   /**
    * 流式更新时只在用户已在底部附近时才跟随，不打断上滑查看历史。
    *
@@ -1239,7 +1344,9 @@ export default function Assistant() {
 
   const send = async () => {
     // 输入框在 Composer 里按 input 单独订阅；发送是事件时序，直接读 store 当前值
-    const text = chatState.input.trim()
+    const draft = chatState.input.trim()
+    const text = reference ? `${reference.label}
+${draft || '请解释这一步为什么这样做。'}` : draft
     const atts = pendingAtts
     if ((!text && atts.length === 0) || sendingIds.has(activeId)) return
     // 发新消息时恢复自动滚动到底部
@@ -1275,7 +1382,22 @@ export default function Assistant() {
     const sendPlanId = session.planId
     const sendListId = session.listId
     const sendContestKey = session.contestKey
+    const sendLectureMode = session.lectureMode === true
+    const sendProblemPlatform = session.problemPlatform
+    const sendProblemKey = session.problemKey
+    // 画板状态快照：交互讲解会话里把当前画板折叠成文本随请求带上，
+    // AI 才能在后续轮次沿用旧面板增量作画（而不是每轮重画一遍）
+    let sendCanvasContext: string | undefined
+    if (sendLectureMode) {
+      try {
+        const panels = foldPanels(timeline.events, timeline.events.length - 1)
+        sendCanvasContext = serializeCanvas(panels) || undefined
+      } catch {
+        /* 快照失败只影响 AI 对画板的感知，不阻断发送 */
+      }
+    }
 
+    setReference(null)
     // 写入用户消息 + 进入 sending 态（标题取首条消息前 30 字）
     setChatState((prev) => ({
       ...prev,
@@ -1366,6 +1488,15 @@ export default function Assistant() {
           ...(sendPlanId !== undefined ? { planId: sendPlanId } : {}),
           ...(sendListId !== undefined ? { listId: sendListId } : {}),
           ...(sendContestKey !== undefined ? { contestKey: sendContestKey } : {}),
+          ...(sendLectureMode ? {
+            lectureMode: true,
+            guidedLecture: session.guidedLecture,
+            canvasContext: sendCanvasContext,
+            canvasReference: reference?.snapshot,
+          } : {}),
+          ...(sendProblemPlatform !== undefined && sendProblemKey !== undefined
+            ? { problemPlatform: sendProblemPlatform, problemKey: sendProblemKey }
+            : {}),
         },
         (delta) => buf.pushDelta(delta),
         ac.signal,
@@ -1735,6 +1866,8 @@ export default function Assistant() {
       if (picked.length > 0) setPendingAtts((prev) => [...prev, ...picked])
     }
 
+    setReference(null)
+    setSegment(null)
     // 截断该用户消息及其后所有消息（含成功/失败回复）
     patchActiveSessionMessages(activeId, (msgs) => {
       if (msgIndex >= msgs.length) return msgs
@@ -1768,12 +1901,7 @@ export default function Assistant() {
   const abilityRatingLine = ratingEvidenceLine(ability?.detail)
 
   return (
-    <div data-ai-page>
-      <PageHeader
-        title="AI 助手"
-        description="与 AI 教练自由对话：解答算法问题、调试代码、解读刷题数据；关联计划 / 题单 / 比赛后 AI 可直接动手。"
-        extra={<ZoomControl kind="reply" />}
-      />
+    <div data-ai-page className="assistant-dock-page">
       {needConfig && (
         <Alert
           style={{ marginBottom: 12 }}
@@ -1788,7 +1916,7 @@ export default function Assistant() {
           }
         />
       )}
-      <div className={`assistant-layout${sideCollapsed ? ' is-side-collapsed' : ''}`}>
+      <div ref={layoutRef} className={`assistant-layout${sideCollapsed ? ' is-side-collapsed' : ''}${compactLayout ? ' is-compact' : ''}`}>
         <div className="assistant-side">
           {/* 折叠按钮：收起后本栏只留这条窄边，把宽度让给对话区 */}
           <div className="assistant-side-head">
@@ -1959,6 +2087,23 @@ export default function Assistant() {
                 </span>
               </Tooltip>
             </div>
+            {/* 交互讲解开关：开启后右侧出现画板分屏，AI 边讲边画（欧拉讲题式） */}
+            <div className="ctx-select-row">
+              <button
+                type="button"
+                className={`lecture-toggle${lectureMode ? ' is-on' : ''}`}
+                aria-pressed={lectureMode}
+                onClick={toggleLecture}
+              >
+                <PictureOutlined />
+                <span>交互讲解{lectureMode ? ' · 已开启' : ''}</span>
+              </button>
+              <Tooltip title="开启后 AI 讲解题目时会同步在右侧画板上逐步绘制数组、DP 表、图遍历等演示，可暂停/回跳任意步骤。">
+                <span className="ctx-help" aria-label="交互讲解说明">
+                  <InfoCircleOutlined />
+                </span>
+              </Tooltip>
+            </div>
           </Card>
 
           {/* 估算能力值 */}
@@ -2006,9 +2151,9 @@ export default function Assistant() {
           </Card>
         </div>
 
-        {/* 聊天主区 */}
+        {/* 聊天主区：lectureMode 时变横向布局——左列（消息+输入框）让位，画板纵贯右侧全高 */}
         <div
-          className="assistant-main"
+          className={`assistant-main${lectureMode ? ' has-lecture' : ''}${showBoard ? ' show-board' : ''}`}
           onDragEnter={handleDragEnter}
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
@@ -2036,6 +2181,17 @@ export default function Assistant() {
               <SelectOutlined /> 引用到输入框
             </button>
           )}
+          {/* 左列：对话导航 + 消息区（画板让位后收窄）；画板在下方纵贯右侧全高 */}
+          {lectureMode && (
+            <div className="lecture-switch">
+              <button type="button" aria-pressed={!showBoard} onClick={() => setShowBoard(false)}>对话</button>
+              <button type="button" aria-pressed={showBoard} onClick={() => setShowBoard(true)}>
+                画板{timeline.events.length > 0 && ` · ${timeline.events.length} 步`}
+              </button>
+              <button type="button" onClick={toggleLecture}>退出讲解</button>
+            </div>
+          )}
+          <div className="chat-left-col">
           <div className="assistant-msgs-row">
             <div
               className="plan-chat-msgs"
@@ -2049,26 +2205,32 @@ export default function Assistant() {
                 // 同步右侧对话导航的高亮（rAF 节流）
                 scheduleSpy()
               }}
-            >
-            {messages.length === 0 && !sending && (
+            >            {messages.length === 0 && !sending && (
               /* 空态建议做成可点的芯片：点击即填入输入框，不再只是装饰性文字 */
               <div className="chat-empty">
-                <RobotOutlined className="chat-empty-icon" />
-                <div className="chat-empty-title">试试这样问</div>
+                {lectureMode ? <PictureOutlined className="chat-empty-icon" /> : <RobotOutlined className="chat-empty-icon" />}
+                <div className="chat-empty-title">{lectureMode ? '想看哪个算法的演示？' : '试试这样问'}</div>
                 <div className="chat-empty-sugs">
-                  {[
+                  {(lectureMode ? [
+                    '用双指针演示如何在 [1, 3, 4, 6, 8] 中找出和为 10 的两个数',
+                    '用 DP 表演示走 3 × 4 网格的路径数，每次只能向右或向下',
+                    '画一张小图演示 BFS，让我猜下一个出队的节点',
+                  ] : [
                     '我哪个知识点最弱？该怎么补？',
                     '这段代码为什么 TLE：粘贴你的代码',
                     '根据我的刷题情况帮我重新估算能力值',
                     '把这段思路沉淀成模板记到模板库',
                     ...(planId !== undefined ? ['把计划里下周改成图论专题'] : []),
                     ...(listId !== undefined ? ['题单里哪道题最值得先做？'] : []),
-                  ].map((sug) => (
+                  ]).map((sug) => (
                     <button
                       key={sug}
                       type="button"
                       className="chat-empty-sug"
-                      onClick={() => setChatState((prev) => ({ ...prev, input: sug }))}
+                      onClick={() => {
+                        setChatState((prev) => ({ ...prev, input: lectureMode && prev.input.trim() ? `${prev.input}\n${sug}` : sug }))
+                        inputRef.current?.focus({ cursor: 'end' })
+                      }}
                     >
                       {sug}
                     </button>
@@ -2099,6 +2261,9 @@ export default function Assistant() {
                   tplWriting={tplWriting}
                   listCreating={listCreating}
                   planCreating={planCreating}
+                  canvasBase={timeline.bases.get(m.id) ?? 0}
+                  activeStart={currentOrigin?.messageId === m.id ? currentOrigin.start : undefined}
+                  onPlaySegment={playSegment}
                   actions={messageActions}
                 />
               )
@@ -2157,9 +2322,17 @@ export default function Assistant() {
               </aside>
             )}
           </div>
-          {showModelChip && (
-            /* 模型选择器（对齐 ZCode 输入框右上角的模型位）：点击切模型 / 切提供商，全局生效 */
+          {(lectureMode || showModelChip) && (
             <div className="chat-input-topbar">
+              {lectureMode && (
+                <Tooltip title="每轮只讲一个关键判断，等你回答后再继续。下次发送时生效。">
+                  <label className="lecture-guide">
+                    <Switch size="small" aria-label="一步一问" checked={!!activeSession?.guidedLecture} onChange={updateGuidedLecture} />
+                    一步一问
+                  </label>
+                </Tooltip>
+              )}
+              {showModelChip && (
               <Dropdown
                 trigger={['click']}
                 placement="topRight"
@@ -2187,9 +2360,24 @@ export default function Assistant() {
                   <DownOutlined className="chat-model-chip-caret" />
                 </button>
               </Dropdown>
+              )}
+            </div>
+          )}
+          {sideCollapsed && (
+            <button type="button" className="lecture-compact-toggle" aria-pressed={lectureMode} onClick={toggleLecture}>
+              <PictureOutlined /> {lectureMode ? '退出讲解' : '交互讲解'}
+            </button>
+          )}
+          {reference && (
+            <div className="lecture-reference">
+              <span title={reference.label}>{reference.label}</span>
+              <Button size="small" type="text" onClick={() => setReference(null)}>取消引用</Button>
             </div>
           )}
           <Composer
+            lectureMode={lectureMode}
+            hasReference={!!reference}
+            compact
             sending={sending}
             toolStatusText={toolStatus?.sessionId === activeId ? toolStatus.text : undefined}
             pendingAtts={pendingAtts}
@@ -2253,6 +2441,23 @@ export default function Assistant() {
                 </Tooltip>
               )}
             </div>
+          )}
+          </div>
+          {lectureMode && (
+            /* 交互讲解画板（欧拉讲题式分屏）：纵贯右侧全高（消息区+导航+输入框+状态栏都让位），
+               从会话全部 assistant 消息派生事件流，画板跨轮次累积；点选格子后可引用当前步骤。 */
+            <LecturePane
+              key={activeId}
+              sessionId={activeId}
+              events={timeline.events}
+              segment={segment?.sessionId === activeId ? segment : null}
+              streaming={sending}
+              onAsk={quoteStep}
+              onPrefill={prefillInput}
+              onStepChange={setBoardStep}
+              onLocate={locateStep}
+              onRequestDemo={requestDemo}
+            />
           )}
         </div>
       </div>

@@ -1367,7 +1367,7 @@ body {
   font-size: 11px;
 }
 
-/* 模板库侧栏底部是两个动作（新建标签 / 已删除分类）：190px 宽栏里竖排，别让按钮互相挤 */
+/* 模板库侧栏底部是两个动作（新建标签 / 已删除分类）：240px 宽栏里竖排，别让按钮互相挤 */
 .taxonomy-footer-actions {
   display: flex;
   flex-direction: column;
@@ -8689,4 +8689,1083 @@ body {
 /* 进度条：深底上实心高亮色比浅底更抓眼，统一走品牌填充色 */
 [data-theme='dark'] .ant-progress-bg {
   background: var(--brand-fill) !important;
+}
+
+/* ============================================================
+   交互讲解（画板分屏 + canvas 面板）
+   ------------------------------------------------------------
+   颜色全部走既有 Token（surface/text 系），另设 3 个面板状态色变量
+   （选中=品牌 / 高亮=琥珀 / 已完成=绿），暗亮主题各自给出值。
+   ============================================================ */
+:root {
+  --lecture-select: rgba(154, 161, 255, 0.35);
+  --lecture-highlight: rgba(240, 194, 116, 0.4);
+  --lecture-patch: rgba(79, 209, 139, 0.3);
+  --lecture-cell: var(--surface-3);
+}
+[data-theme='light'] {
+  --lecture-select: rgba(76, 85, 238, 0.22);
+  --lecture-highlight: rgba(158, 90, 42, 0.22);
+  --lecture-patch: rgba(47, 122, 88, 0.2);
+  --lecture-cell: #f6f6f7;
+}
+
+/* 上下文卡片里的「交互讲解」开关（对齐 ctx-select-row 的控件高度与排版） */
+.lecture-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.lecture-toggle:hover {
+  border-color: var(--brand-line);
+  color: var(--text);
+}
+.lecture-toggle.is-on {
+  border-color: var(--brand-line);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* 消息气泡里的「画布演示」芯片：可点击（跳到画板对应步骤） */
+.canvas-chip-row {
+  margin: 10px 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.canvas-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--brand-line);
+  border-radius: 8px;
+  color: var(--brand);
+  background: var(--brand-soft);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.canvas-chip:hover,
+.canvas-chip[aria-current='step'] {
+  border-color: var(--brand);
+}
+.canvas-chip[aria-current='step'] {
+  box-shadow: inset 3px 0 var(--brand);
+  background: color-mix(in srgb, var(--brand) 20%, var(--surface));
+}
+.canvas-chip > span:nth-child(2) {
+  flex-shrink: 0;
+}
+.canvas-chip > span:last-child {
+  border-left: 1px solid var(--brand-line);
+  padding-left: 8px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lecture-guide {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  padding-right: 8px;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.has-lecture .chat-model-chip {
+  min-width: 0;
+}
+.lecture-reference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+  padding: 6px 10px;
+  background: var(--brand-soft);
+  border-radius: 8px;
+}
+.lecture-reference > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 4.8em;
+  overflow: auto;
+}
+.lecture-questions {
+  flex-basis: 100%;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lecture-questions .chat-empty-sug {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+.has-lecture .chat-empty-sug {
+  border-radius: 8px;
+  line-height: 1.6;
+  text-align: left;
+}
+.lecture-canvas-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lecture-switch { display: none; }
+.lecture-switch button,
+.lecture-compact-toggle {
+  border: 0;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-2);
+  align-self: flex-start;
+}
+.lecture-switch button[aria-pressed='true'],
+.lecture-compact-toggle:hover,
+.lecture-compact-toggle[aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.lecture-switch button:last-child { margin-left: auto; }
+
+/* 画板分屏栏（与 .chat-toc 同级：flex 行内的第三栏）
+   宽度由 LecturePane 内联 style 控制（拖拽左边缘自由调节，240–760px 持久化） */
+/* 交互讲解模式下：左列（消息+导航+输入框+状态栏）与画板横向并排。
+   画板纵贯 .assistant-main 全高——输入框/状态栏不再延伸到画板下方（给画板让位）。 */
+.assistant-main.has-lecture {
+  container: lecture / inline-size;
+  gap: 12px;
+  flex-direction: row;
+  align-items: stretch;
+}
+.assistant-main .chat-left-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 左列里的消息行占满剩余高度（原先它自己就是 main 的 flex 子项） */
+.assistant-main.has-lecture .assistant-msgs-row {
+  flex: 1;
+  min-height: 0;
+}
+/* 画板在横向布局下自然拉伸到全高（含输入框区域） */
+.assistant-main.has-lecture .lecture-pane {
+  height: auto;
+  max-width: 55%;
+  align-self: stretch;
+}
+
+.lecture-pane {
+  position: relative;
+  flex-shrink: 0;
+  min-height: 0;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* 左边缘拖拽把手：6px 热区，悬停/拖拽时高亮 */
+.lecture-resize-handle {
+  touch-action: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 4;
+  background: transparent;
+  transition: background 120ms ease;
+}
+.lecture-resize-handle:hover,
+body.is-lecture-resizing .lecture-resize-handle {
+  background: var(--brand-line);
+}
+
+/* 拖拽中禁用全局文本选中（避免拖动时选中对话文字） */
+body.is-lecture-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+/* 撕出预览：到最窄后继续右拖越过阈值——拖手变品牌实色、画板虚线描边，
+   顶部浮出「松手撕出为悬浮窗」提示（data-tear-hint），松手即成窗 */
+.lecture-pane.is-tearing {
+  outline: 2px dashed var(--brand);
+  outline-offset: -2px;
+}
+.lecture-pane.is-tearing .lecture-resize-handle {
+  background: var(--brand);
+}
+.lecture-pane.is-tearing::after {
+  content: attr(data-tear-hint);
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--surface);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+body.is-lecture-resizing:has(.lecture-pane.is-tearing) {
+  cursor: grabbing;
+}
+
+/* 面板纵向滚动，标题栏、当前步说明和回放区始终可见。 */
+.lecture-zoom-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.lecture-canvas {
+  container: board / inline-size;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lecture-canvas-panels {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-content: start;
+}
+
+/* 侧栏单列：数组/图/文字都铺满栏宽（拖拽加宽后图更大）。
+   两列网格只在全屏展开时用——侧栏 480px 塞两列会把数组压成 24px 小格。 */
+.lecture-panel-card {
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 10px 12px;
+  min-width: 0;
+}
+.lecture-panel-content {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+.lecture-panel-card.is-collapsed {
+  flex-shrink: 0;
+}
+.lecture-panel-card.is-active {
+  border-color: var(--brand-line);
+}
+.lecture-panel-card.is-active .lecture-panel-caret {
+  color: var(--brand);
+}
+
+.lecture-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.lecture-panel-caret {
+  font-size: 10px;
+  color: var(--text-dim);
+  width: 12px;
+}
+
+.lecture-panel-title {
+  font-size: 13px;
+  color: var(--text-2);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 紧凑排版里被自动收起、但正在演示的面板：标题条上挂「演示中」徽标 */
+.lecture-panel-live {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  line-height: 1.6;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+/* 用户改过值的面板徽标（编辑模式叠加层，回放不丢） */
+.lecture-panel-edited {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  line-height: 1.6;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--green);
+  background: var(--brand-soft);
+}
+.lecture-panel-edited + .lecture-panel-live { margin-left: 4px; }
+.lecture-edit-hint {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.lecture-header-actions .ant-btn.is-on {
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.lecture-panel-note {
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.lecture-current-note {
+  /* 置顶说明条：步骤变化第一眼可见；与标题栏之间用细线分隔 */
+  margin: 0;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  max-height: 30%;
+  min-height: 2em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text);
+}
+
+/* 限制单元格实际尺寸，长数组可横向滚动，短数组不会被拉成整屏。 */
+.lecture-svg {
+  display: block;
+  width: calc(clamp(var(--lecture-width) * 0.72, 100%, var(--lecture-width) * 1.25) * var(--lecture-scale, 1));
+  margin-inline: auto;
+  height: auto;
+}
+.lecture-ptr {
+  pointer-events: none;
+}
+/* SVG 面板的定位容器：编辑输入框按 viewBox 百分比盖在格子上 */
+.lecture-svg-box { position: relative; }
+.lecture-cell-editor {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  padding: 0 2px;
+  border: 2px solid var(--brand);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 14px var(--font-mono, monospace);
+  text-align: center;
+  outline: none;
+}
+.lecture-text-editor {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--brand);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 6px 8px;
+  resize: vertical;
+  outline: none;
+}
+
+/* SVG 面板元素：文字颜色走主题，格子描边极淡 */
+.lecture-cell {
+  stroke: var(--chart-neutral-2);
+  stroke-width: 1;
+  transition: fill 200ms ease;
+}
+.lecture-cell-text {
+  fill: var(--text);
+  font-size: 20px;
+  font-family: var(--font-mono, monospace);
+}
+.lecture-cell-idx {
+  fill: var(--text-3);
+  font-size: 12px;
+}
+.lecture-ptr-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+.lecture-node {
+  stroke: var(--chart-neutral-2);
+  stroke-width: 1;
+  transition: fill 200ms ease;
+}
+.lecture-node-text {
+  fill: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
+.lecture-edge {
+  stroke: var(--text-3);
+  stroke-width: 2;
+}
+polygon.lecture-edge {
+  fill: var(--text-3);
+}
+polygon.lecture-edge.is-traversed {
+  fill: var(--green);
+}
+polygon.lecture-edge.is-algo {
+  fill: var(--brand);
+}
+.lecture-edge.is-traversed {
+  stroke: var(--green);
+  stroke-width: 3;
+}
+.lecture-edge.is-algo {
+  stroke: var(--brand);
+  stroke-width: 3.5;
+}
+.lecture-edge-weight {
+  fill: var(--text-3);
+  font-size: 13px;
+}
+.lecture-hull {
+  stroke: var(--brand);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+.lecture-node-badge {
+  fill: var(--brand);
+  font-size: 11px;
+  font-weight: 700;
+}
+.lecture-text-panel {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--text);
+  word-break: break-word;
+  overflow-x: auto;
+  max-width: 100%;
+  zoom: var(--lecture-scale, 1);
+}
+
+/* 可点选的格子/节点：悬停提示可点，选中套品牌描边（「问 AI 这一步」的定位标记） */
+.lecture-cell-g.is-clickable,
+.lecture-node-g.is-clickable {
+  cursor: pointer;
+}
+.lecture-cell-g.is-clickable:hover rect {
+  stroke: var(--brand-line);
+  stroke-width: 2;
+}
+.lecture-node-g.is-clickable:hover circle {
+  stroke: var(--brand-line);
+  stroke-width: 2;
+}
+.lecture-cell-g.is-picked rect,
+.lecture-node-g.is-picked circle {
+  stroke: var(--brand);
+  stroke-width: 3;
+}
+
+/* 画板视图控件与回放控件独立，换步时固定主要按钮的位置。 */
+.lecture-canvas-header,
+.lecture-ask-bar,
+.lecture-canvas-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+}
+.lecture-canvas-header {
+  border-bottom: 1px solid var(--line);
+}
+.lecture-canvas-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.lecture-canvas-title .anticon {
+  margin-right: 4px;
+  color: var(--brand);
+}
+.lecture-live {
+  color: var(--green);
+  font-size: 12px;
+  margin-left: 4px;
+}
+.lecture-scale-group {
+  display: inline-flex;
+  align-items: center;
+}
+/* 头部右侧动作组：缩放、拖出悬浮、全屏展开靠右成组（悬浮窗标题栏拖动的按钮豁免区） */
+.lecture-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.lecture-scale-indicator,
+.lecture-clear-selection {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 4px;
+}
+.lecture-scale-indicator {
+  min-width: 42px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.lecture-scale-indicator:hover {
+  color: var(--brand);
+}
+.lecture-clear-selection {
+  float: right;
+  margin-left: 6px;
+  line-height: 1.8;
+  color: var(--brand);
+}
+.lecture-ask-bar {
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.lecture-step-indicator {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--brand);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.lecture-progress {
+  flex: none;
+  margin: 4px 14px;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+.lecture-canvas-toolbar {
+  flex-wrap: wrap;
+  padding-top: 3px;
+}
+.lecture-canvas .ant-btn-text:not(:disabled),
+.lecture-reference .ant-btn-text:not(:disabled) {
+  color: var(--text-2);
+}
+.lecture-canvas .ant-btn-text:disabled {
+  color: var(--text-dim);
+}
+.lecture-canvas .ant-btn-link:not(:disabled) {
+  color: var(--brand);
+}
+.lecture-canvas .ant-btn-sm {
+  font-size: 12px;
+  gap: 4px;
+}
+.lecture-speed {
+  margin-left: auto;
+  padding: 3px 4px;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+@container board (max-width: 330px) {
+  .lecture-ask-bar,
+  .lecture-canvas-toolbar,
+  .lecture-canvas-header { gap: 0; padding-inline: 8px; }
+  .lecture-canvas .ant-btn-sm { padding-inline: 4px; }
+  .lecture-step-indicator { font-size: 12px; }
+  .lecture-canvas-toolbar .ant-btn-text { width: 26px; }
+}
+
+/* 紧凑排版（JS 按容器宽 < max(640, 0.9×视口高) 判定并挂 .is-compact）：
+   收紧留白与格子尺寸、图贴边裁空白，小面板（数组/矩阵/图/折叠条）两两并排
+   不独占整行，只有文字标注通栏；配合「非当前步面板自动收成标题条」，
+   一屏看全标题 + 正在变化的数据 + 置顶的当前步说明。 */
+.lecture-canvas.is-compact {
+  .lecture-canvas-panels {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    padding: 8px;
+    gap: 6px;
+  }
+  .lecture-panel-card { padding: 6px 8px; }
+  .lecture-panel-card.is-collapsed { padding-block: 4px; }
+  .lecture-panel-card.is-text { grid-column: 1 / -1; }
+  .lecture-panel-content { margin-top: 4px; }
+  .lecture-svg { width: calc(min(100%, var(--lecture-width)) * var(--lecture-scale, 1)); }
+  .lecture-cell-text { font-size: 16px; }
+  .lecture-cell-idx { font-size: 10px; }
+  .lecture-node-text { font-size: 15px; }
+  .lecture-edge-weight { font-size: 11px; }
+  .lecture-text-panel { font-size: 13px; }
+}
+
+.lecture-canvas-empty {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 14px;
+  padding: 24px;
+  text-align: center;
+}
+.lecture-canvas-empty .anticon {
+  font-size: 30px;
+  color: var(--brand);
+  margin-bottom: 4px;
+}
+.lecture-canvas-empty-hint {
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--text-3);
+}
+/* 空态右上角的「拖出为悬浮窗」：空画板也能先拖出去等演示 */
+.lecture-empty-actions {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+}
+
+/* 取主区实际宽度，兼容应用侧栏收放与窗口缩放。切页不卸载画板。 */
+.assistant-layout.is-compact {
+  position: relative;
+  gap: 4px;
+}
+.assistant-layout.is-compact:not(.is-side-collapsed) .assistant-side {
+  width: 100%;
+}
+.assistant-layout.is-compact:not(.is-side-collapsed) .assistant-main,
+.assistant-layout.is-compact .chat-toc {
+  display: none;
+}
+.assistant-layout.is-compact.is-side-collapsed .assistant-side {
+  width: 34px;
+  padding: 0;
+}
+.assistant-layout.is-compact.is-side-collapsed:has(.has-lecture) .assistant-side {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 0;
+}
+.assistant-layout.is-compact:has(.has-lecture) .assistant-mini-rail {
+  display: none;
+}
+.assistant-layout.is-compact .lecture-switch {
+  padding-left: 34px;
+  gap: 0;
+}
+.assistant-layout.is-compact .lecture-switch button {
+  padding-inline: 6px;
+}
+@container lecture (max-width: 1100px) {
+  .chat-left-col .chat-toc { display: none; }
+}
+@container lecture (max-width: 760px) {
+  .lecture-switch {
+    display: flex;
+    position: absolute;
+    inset: 0 0 auto;
+    gap: 4px;
+    align-items: center;
+  }
+  .assistant-main.has-lecture .lecture-pane,
+  .assistant-main.has-lecture .chat-left-col {
+    margin-top: 38px;
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .assistant-main.has-lecture:not(.show-board) .lecture-pane,
+  .assistant-main.has-lecture.show-board .chat-left-col,
+  .lecture-compact-toggle,
+  .lecture-resize-handle { display: none; }
+}
+
+/* ---------- 全屏展开浮层（挂 body，不受 --app-zoom transform 困住） ---------- */
+.lecture-pane-placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+
+.lecture-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+/* 展开后画板用整个视口宽度：自适应换行网格——窄卡片（数组/矩阵）自动并排，
+   宽卡片（图/文字/折叠行）独占整行，minmax 下限保证格子不会被压扁。
+   缩放同样只作用在 svg/公式上（见 .lecture-zoom-wrap 注释）。 */
+.lecture-fullscreen .lecture-canvas-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  align-items: start;
+  padding: 16px;
+  gap: 12px;
+}
+.lecture-fullscreen .lecture-panel-card:has(.lecture-node-g),
+.lecture-fullscreen .lecture-panel-card:has(.lecture-text-panel),
+.lecture-fullscreen .lecture-panel-card.is-collapsed {
+  grid-column: 1 / -1;
+}
+
+/* ---------- 拖出悬浮窗（挂 body，几何由 LectureCanvas 内联 left/top/width/height 控制） ---------- */
+.lecture-float {
+  position: fixed;
+  z-index: 1040;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  /* 设计系统零投影，但悬浮层需要与页面拉开层级：外圈淡描边代替投影 */
+  box-shadow: 0 0 0 4px var(--line-soft);
+  overflow: hidden;
+}
+/* 标题栏即拖手：按住空白处拖动整个悬浮窗（右侧按钮组除外） */
+.lecture-float .lecture-canvas-header {
+  background: var(--surface-2);
+}
+.lecture-canvas-header.is-float-drag {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.lecture-float .lecture-canvas-header button,
+.lecture-float .lecture-canvas-header .lecture-scale-indicator {
+  cursor: pointer;
+}
+/* 四边四角缩放把手：样式与助手悬浮窗共用（见「边缘缩放把手」公共段） */
+/* 拖动/缩放悬浮窗时禁用全局文本选中（与分屏拖宽同一套思路） */
+body.is-lecture-floating {
+  user-select: none;
+}
+
+/* ============================================================
+   AI 助手常驻悬浮窗（AssistantDock）
+   ------------------------------------------------------------
+   Assistant 挂在路由之外：切页不卸载，边看题/看数据边问 AI。
+   几何（left/top/width/height）由 AssistantDock 内联控制，
+   与讲解画板悬浮窗同一套「描边代替投影」的悬浮层语言。
+   ============================================================ */
+.assistant-dock {
+  position: fixed;
+  z-index: 1030;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 0 0 4px var(--line-soft);
+  overflow: hidden;
+}
+/* 全屏展开：铺满视口（与讲解画板 .lecture-fullscreen 同层级语言），
+   几何不再走内联样式，拖动/缩放把手同时停用 */
+.assistant-dock.is-expanded {
+  inset: 0;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  z-index: 1050;
+}
+.assistant-dock.is-expanded .assistant-dock-header {
+  /* 全屏时标题栏仍可拖：拖动即撕出为悬浮窗（跟手移动） */
+  cursor: move;
+}
+/* 标题栏即拖手（右侧按钮区豁免，见 AssistantDock.startDrag） */
+.assistant-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+  flex-shrink: 0;
+}
+.assistant-dock-header button,
+.assistant-dock-header .zoom-trigger {
+  cursor: pointer;
+}
+.assistant-dock-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.assistant-dock-stream {
+  color: var(--brand);
+  font-size: 12px;
+}
+.assistant-dock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+/* 内容区：Assistant 自带侧栏/消息流/输入框，整体在这里纵向撑满 */
+.assistant-dock-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px 10px;
+  overflow: hidden;
+}
+.assistant-dock-body > [data-ai-page] {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 悬浮窗内高度不再按整页视口扣页头：撑满 dock 剩余空间即可 */
+.assistant-dock-body .assistant-layout {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+/* ---------- 悬浮窗紧凑排版：把高度还给消息区 ----------
+   整页形态里输入区/状态栏按宽松间距排；悬浮窗本来就小，
+   输入框、顶栏、状态栏统一收紧，不再让 chrome 占掉小半窗。 */
+.assistant-dock .plan-chat-input {
+  margin-top: 4px;
+  padding: 6px 8px;
+  gap: 6px;
+}
+/* 输入框单行起步：长 placeholder 已精简（Composer compact），不再默认撑出三行高 */
+.assistant-dock .plan-chat-input .ant-input {
+  min-height: 30px;
+}
+/* 附加/发送按钮与输入框同行：输入框弹性收缩（默认 min-width:auto 会按
+   textarea 固有宽把按钮挤到下一行），窄窗里不再各占一行 */
+.assistant-dock .plan-chat-input > .ant-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+.assistant-dock .plan-chat-input > .ant-btn {
+  flex-shrink: 0;
+}
+.assistant-dock .chat-input-topbar {
+  margin-bottom: 4px;
+}
+.assistant-dock .chat-statusbar {
+  margin-top: 4px;
+  padding: 3px 2px 0;
+  gap: 4px 10px;
+  font-size: 11px;
+}
+.assistant-dock .chat-status-speed {
+  margin-left: 6px;
+}
+.assistant-dock .lecture-questions {
+  gap: 4px;
+}
+.assistant-dock .lecture-reference {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+/* 全屏时内容不再挤在小窗里：限个阅读宽度居中，四周留白由 dock-body 提供 */
+.assistant-dock.is-expanded .assistant-dock-body {
+  padding: 12px 20px 16px;
+}
+.assistant-dock.is-expanded .assistant-dock-body > [data-ai-page] {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+/* ---------- 边缘缩放把手（助手悬浮窗 / 讲解画板悬浮窗共用） ----------
+   四边 6px 命中条 + 四角 14px 命中块，叠在窗体边缘（窗体 overflow:hidden
+   裁掉外溢部分）；角块 DOM 靠后天然压住边条。右下角保留斜纹角标提示可拖。 */
+.assistant-dock-resize,
+.lecture-float-resize {
+  position: absolute;
+  z-index: 6;
+  touch-action: none;
+}
+.assistant-dock-resize-n,
+.lecture-float-resize-n {
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.assistant-dock-resize-s,
+.lecture-float-resize-s {
+  bottom: 0;
+  left: 14px;
+  right: 14px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.assistant-dock-resize-e,
+.lecture-float-resize-e {
+  right: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 6px;
+  cursor: ew-resize;
+}
+.assistant-dock-resize-w,
+.lecture-float-resize-w {
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 6px;
+  cursor: ew-resize;
+}
+.assistant-dock-resize-ne,
+.assistant-dock-resize-nw,
+.assistant-dock-resize-se,
+.assistant-dock-resize-sw,
+.lecture-float-resize-ne,
+.lecture-float-resize-nw,
+.lecture-float-resize-se,
+.lecture-float-resize-sw {
+  width: 14px;
+  height: 14px;
+}
+.assistant-dock-resize-ne,
+.lecture-float-resize-ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+.assistant-dock-resize-nw,
+.lecture-float-resize-nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+.assistant-dock-resize-se,
+.lecture-float-resize-se {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+  background: linear-gradient(
+    135deg,
+    transparent 0 50%,
+    var(--text-dim) 50% 56%,
+    transparent 56% 68%,
+    var(--text-dim) 68% 74%,
+    transparent 74% 86%,
+    var(--text-dim) 86% 92%,
+    transparent 92%
+  );
+  opacity: 0.7;
+}
+.assistant-dock-resize-se:hover,
+.lecture-float-resize-se:hover {
+  opacity: 1;
+}
+.assistant-dock-resize-sw,
+.lecture-float-resize-sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+body.is-assistant-dragging {
+  user-select: none;
+}
+/* 收起态气泡：右下角常驻，生成中带旋转角标提示「还在回复」 */
+.assistant-dock-bubble {
+  position: fixed;
+  right: 20px;
+  bottom: 84px;
+  z-index: 1030;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--brand-line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--brand);
+  font-size: 20px;
+  cursor: grab;
+  touch-action: none;
+  box-shadow: 0 0 0 4px var(--line-soft);
+  transition: transform var(--dur-2) var(--ease-standard);
+}
+.assistant-dock-bubble:hover {
+  transform: translateY(-2px);
+}
+.assistant-dock-bubble:active {
+  cursor: grabbing;
+}
+.assistant-dock-bubble-stream {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  font-size: 13px;
+  color: var(--brand);
+  background: var(--surface);
+  border-radius: 50%;
 }

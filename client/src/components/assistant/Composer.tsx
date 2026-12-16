@@ -19,6 +19,10 @@ import { getInputSnapshot, setChatState, subscribeChat, type PendingAtt } from '
 import type { RefObject } from 'react'
 
 export interface ComposerProps {
+  lectureMode?: boolean
+  hasReference?: boolean
+  /** 常驻悬浮窗紧凑形态：placeholder 精简成一行，避免长提示换行撑高输入区 */
+  compact?: boolean
   sending: boolean
   /** 正文输出完但 AI 仍在跑工具时的进度文案（不属于当前会话则不传） */
   toolStatusText?: string
@@ -40,6 +44,9 @@ export interface ComposerProps {
  * input 的视图快照（见 chatView），因此每次击键只有这里重渲染，而不是整页。
  */
 export function Composer({
+  lectureMode,
+  hasReference,
+  compact,
   sending,
   toolStatusText,
   pendingAtts,
@@ -54,6 +61,17 @@ export function Composer({
   runCommand,
 }: ComposerProps) {
   const input = useSyncExternalStore(subscribeChat, getInputSnapshot)
+  const placeholder = hasReference
+    ? compact
+      ? '解释这一步，或输入自己的问题…'
+      : '请解释这一步为什么这样做。（可输入自己的问题）'
+    : lectureMode
+      ? compact
+        ? '输入题目/代码/算法，让 AI 分步演示…'
+        : '输入题目、代码或算法，试试让 AI 分步演示…'
+      : compact
+        ? '向 AI 教练提问…（可粘贴/拖入文件，/ 快捷指令）'
+        : '向 AI 教练提问…（可粘贴截图/代码，拖入或附加图片/代码文件；输入 / 查看快捷指令）Enter 发送，Shift+Enter 换行'
   /**
    * `/` 快捷指令（P3-5）：输入框以 `/` 开头时在它上方浮出候选，↑↓ 选择、Enter 执行、Esc 忽略。
    * 菜单只在「确实是命令」时出现 —— 解析不出来就照常当普通消息发出去，绝不静默吞掉输入。
@@ -129,11 +147,25 @@ export function Composer({
           )}
         </div>
       )}
+      {hasReference && !input.trim() && (
+        <div className="lecture-questions">
+          {[
+            ['解释原因', '这一步为什么这样做？请结合当时的条件解释。'],
+            ['提示下一步', '请只给我一个推导下一步的提示，让我自己算。'],
+            ['考考我', '请根据这一步出一道小问题，等我回答后再点评。'],
+          ].map(([label, question]) => (
+            <button key={label} type="button" className="chat-empty-sug" onClick={() => {
+              setChatState((prev) => ({ ...prev, input: question }))
+              inputRef.current?.focus({ cursor: 'end' })
+            }}>{label}</button>
+          ))}
+        </div>
+      )}
       <Input.TextArea
         ref={inputRef}
         value={input}
         onChange={(e) => setChatState((prev) => ({ ...prev, input: e.target.value }))}
-        placeholder="向 AI 教练提问…（可粘贴截图/代码，拖入或附加图片/代码文件；输入 / 查看快捷指令）Enter 发送，Shift+Enter 换行"
+        placeholder={placeholder}
         onPaste={onPaste}
         autoSize={{ minRows: 1, maxRows: 6 }}
         onKeyDown={(e) => {
@@ -195,7 +227,8 @@ export function Composer({
         <Button
           type="primary"
           icon={<SendOutlined />}
-          disabled={(!input.trim() && pendingAtts.length === 0) || uploadingAtts}
+          aria-label="发送"
+          disabled={(!hasReference && !input.trim() && pendingAtts.length === 0) || uploadingAtts}
           onClick={() => onSend()}
           tabIndex={-1}
         />

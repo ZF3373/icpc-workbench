@@ -83,7 +83,7 @@ COPY LICENSE CREDITS.md ./
 COPY server/package.json server/config.example.json ./server/
 COPY --from=server-bundle /app/server/dist/sea.cjs ./server/dist/sea.cjs
 COPY server/src/db/schema.sql ./server/src/db/schema.sql
-COPY server/src/ai/plan-prompt.md server/src/ai/assistant-prompt.md server/src/ai/title-prompt.md ./server/src/ai/
+COPY server/src/ai/plan-prompt.md server/src/ai/assistant-prompt.md server/src/ai/title-prompt.md server/src/ai/lecture-prompt.md ./server/src/ai/
 COPY server/src/data/bank-builtin.json ./server/src/data/bank-builtin.json
 COPY server/src/knowledge/taxonomy.json server/src/knowledge/rules.json ./server/src/knowledge/
 COPY server/src/public/widget.html ./server/src/public/widget.html

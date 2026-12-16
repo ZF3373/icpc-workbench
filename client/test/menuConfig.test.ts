@@ -37,3 +37,9 @@ test('menu: 插件独立成组「扩展」，不挂在设置里', () => {
   assert.ok(!MENU_FIXED_BOTTOM.includes('/plugins'), '插件入口不应与设置/关于并列为固定项')
   assert.equal(menuLabel('/plugins'), '插件')
 })
+
+test('menu: AI 助手不在侧边栏（常驻悬浮窗，入口是气泡与命令面板）', () => {
+  assert.ok(!MENU.some((m) => m.key === '/ai'), 'AI 助手不应出现在侧边栏菜单元数据里')
+  const rendered = [...MENU_FIXED_TOP, ...MENU_FIXED_BOTTOM, ...MENU_GROUPS.flatMap((g) => g.items)]
+  assert.ok(!rendered.includes('/ai'), 'AI 助手不应出现在任何侧边栏渲染位置')
+})

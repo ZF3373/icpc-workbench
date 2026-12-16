@@ -966,7 +966,7 @@ export default function Templates() {
         </div>
       )}
 
-      <div className="workbench" style={{ marginTop: 16, gridTemplateColumns: narrowTaxonomy ? 'minmax(0, 1fr)' : '190px minmax(0, 1fr)' }}>
+      <div className="workbench" style={{ marginTop: 16, gridTemplateColumns: narrowTaxonomy ? 'minmax(0, 1fr)' : '240px minmax(0, 1fr)' }}>
         {/* 左栏：分类导航 + 进度（≤920px 由上面的 Select 代替） */}
         {!narrowTaxonomy && (
           <aside className="taxonomy-panel">

@@ -22,6 +22,7 @@ import type { AiConfig } from '../src/config.ts';
 const CFG: AiConfig = { enabled: true, baseURL: 'https://x/v1', apiKey: 'k', model: 'm' };
 
 interface Capture {
+  systems: string[];
   /** 每次上游调用收到的轮次（去掉 system） */
   turns: Array<Array<{ role: string; content: string }>>;
 }
@@ -32,7 +33,7 @@ async function withServer(
   opts: { reply?: string } = {},
 ): Promise<void> {
   const db = createDb(':memory:');
-  const capture: Capture = { turns: [] };
+  const capture: Capture = { turns: [], systems: [] };
   const app = express();
   app.use(express.json({ limit: '2mb' }));
   app.use(
@@ -46,6 +47,7 @@ async function withServer(
         chatStream: async function* (
           messages: Array<{ role: string; content: string | unknown[] }>,
         ): AsyncGenerator<string, void, void> {
+          capture.systems.push(String(messages[0]?.content));
           capture.turns.push(
             messages.slice(1).map((m) => ({ role: m.role, content: typeof m.content === 'string' ? m.content : '[blocks]' })),
           );
@@ -72,6 +74,48 @@ async function postChat(base: string, messages: unknown): Promise<{ status: numb
   });
   return { status: res.status, body: await res.text() };
 }
+
+test('交互讲解：历史引用与续画快照只随本轮问题传递，普通模式忽略两者', async () => {
+  await withServer(async ({ base, capture }) => {
+    const messages = [{ role: 'user', content: '演示' }, { role: 'assistant', content: '样例' }, { role: 'user', content: '为什么？' }];
+    const snapshots = { canvasReference: '第 2 步 a[0]=5\n旧值', canvasContext: 'a[0]=9' };
+    for (const lectureMode of [true, false]) {
+      const res = await fetch(`${base}/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages, lectureMode, ...snapshots }),
+      });
+      assert.equal(res.status, 200, await res.text());
+    }
+    const turns = capture.turns[0]!;
+    assert.deepEqual(turns.slice(0, 2), messages.slice(0, 2));
+    const question = turns.at(-1)!;
+    assert.equal(question.role, 'user');
+    assert.deepEqual(JSON.parse(question.content.split('\n')[1]!), snapshots);
+    assert.ok(question.content.endsWith('为什么？'));
+    assert.deepEqual(capture.turns[1], messages);
+  });
+});
+
+test('一步一问只对主动开启引导的讲解请求生效', async () => {
+  await withServer(async ({ base, capture }) => {
+    const messages = [{ role: 'user', content: '画图演示二分查找' }];
+    for (const flags of [
+      { lectureMode: true, guidedLecture: true },
+      { lectureMode: true },
+      { lectureMode: false, guidedLecture: true },
+    ]) {
+      const res = await fetch(`${base}/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages, ...flags }),
+      });
+      assert.equal(res.status, 200, await res.text());
+    }
+    assert.deepEqual(capture.systems.map((s) => s.includes('本轮已开启「一步一问」')), [true, false, false]);
+    assert.deepEqual(capture.turns, [messages, messages, messages]);
+  });
+});
 
 test('issue36: 历史里的空 assistant 轮次被丢弃，不再整单 400', async () => {
   await withServer(async ({ base, capture }) => {

@@ -20,9 +20,9 @@ import {
   Upload,
 } from 'antd'
 import type { TableProps, TreeSelectProps } from 'antd'
-import { ApartmentOutlined, CheckOutlined, ClearOutlined, DeleteOutlined, DownOutlined, EditOutlined, InboxOutlined, MoreOutlined, PlusOutlined, ReadOutlined, RestOutlined, TagsOutlined, UpOutlined } from '@ant-design/icons'
+import { ApartmentOutlined, CheckOutlined, ClearOutlined, DeleteOutlined, DownOutlined, EditOutlined, InboxOutlined, MoreOutlined, PictureOutlined, PlusOutlined, ReadOutlined, RestOutlined, TagsOutlined, UpOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { KnowledgeCoverage, KnowledgePointEntry, PlatformId } from '../../../shared/src/index.ts'
 import { platformDisplayOf } from '../platformCatalog'
 import { platformOptionLabel, useVisiblePlatforms } from '../platformCatalog'
@@ -167,6 +167,7 @@ const PAGE_SIZE = 50
 export default function Problems() {
   // React 19 下 antd 静态 message/Modal.confirm 静默失效，必须用 App 上下文实例
   const { message, modal } = AntdApp.useApp()
+  const nav = useNavigate()
   const [searchParams] = useSearchParams()
   /**
    * 平台按需启用：筛选只列已启用（或库里还有数据）的平台，导入类入口只列已启用的平台。
@@ -1239,6 +1240,19 @@ export default function Problems() {
             subject={`[${r.problem_key}] ${r.title}`}
           />
           <ProblemStudyButton platform={r.platform} problemKey={r.problem_key} />
+          {/* AI 图解此题：跳到 AI 助手并开启交互讲解（右侧画板逐步演示） */}
+          <Tooltip title="AI 图解此题（交互讲解画板）">
+            <Button
+              size="small"
+              type="text"
+              aria-label={`${r.problem_key} AI 图解`}
+              icon={<PictureOutlined />}
+              onClick={(e) => {
+                e.stopPropagation()
+                nav(`/ai?problem=${encodeURIComponent(`${r.platform}:${r.problem_key}`)}`)
+              }}
+            />
+          </Tooltip>
           {r.status !== 'ac' && (
             // 防误触（2026-10-06）：标记会写入一条真实生效的本地 AC 记录（影响 AC 率 /
             // 已解题数 / 能力值估计，且界面没有撤销入口），气泡确认拦一下手滑
@@ -1311,7 +1325,7 @@ export default function Problems() {
         </Space>
       ),
     },
-  ], [sort, menuRowId, message, markAc, addToReview, removeFromReview, removeProblem, openKpEditor, openDiffEditor, visibility])
+  ], [sort, menuRowId, message, markAc, addToReview, removeFromReview, removeProblem, openKpEditor, openDiffEditor, visibility, nav])
 
   const diffDistMax = Math.max(1, ...diffDist.map((d) => d.count))
   const platMax = Math.max(1, ...platDist.map((d) => d.count))

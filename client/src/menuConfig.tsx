@@ -17,7 +17,6 @@ import {
   IconInfo,
   IconPlugin,
   IconSliders,
-  IconSparkChat,
   IconTag,
 } from './components/icons'
 
@@ -27,11 +26,12 @@ export interface MenuMeta {
   label: string
 }
 
-/** 全部菜单项的元数据（key = 路由路径） */
+/** 全部菜单项的元数据（key = 路由路径）。
+ *  AI 助手不在其中：它是常驻悬浮窗（AssistantDock），入口是右下角气泡与命令面板，
+ *  不再占侧边栏一行（旧存储里的 '/ai' 由 reconcile 自动过滤）。 */
 export const MENU: MenuMeta[] = [
   { key: '/', icon: <IconDashboard size={17} />, label: '数据概览' },
   { key: '/today', icon: <IconBolt size={17} />, label: '今日训练' },
-  { key: '/ai', icon: <IconSparkChat size={17} />, label: 'AI 助手' },
   { key: '/templates', icon: <IconCode size={17} />, label: '模板库' },
   { key: '/lists', icon: <IconTag size={17} />, label: '题单整理' },
   { key: '/problems', icon: <IconDocument size={17} />, label: '题目管理' },
@@ -77,7 +77,7 @@ export interface MenuGroup {
  *    不属于任何一条训练流程，也不该混在设置页里（原先挂在设置页最后一个分区）。
  */
 export const MENU_GROUPS: MenuGroup[] = [
-  { key: 'training', label: '训练', items: ['/today', '/ai', '/templates', '/plans'] },
+  { key: 'training', label: '训练', items: ['/today', '/templates', '/plans'] },
   { key: 'bank', label: '题库', items: ['/problems', '/lists', '/reviews', '/mastery'] },
   { key: 'contest', label: '赛事', items: ['/contests'] },
   { key: 'extensions', label: '扩展', items: ['/plugins'] },
