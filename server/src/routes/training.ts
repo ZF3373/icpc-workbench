@@ -7,7 +7,8 @@ import { cfContestProblems } from '../contests/cfProblemset.ts';
 import { fetchContestProblemSet } from '../contests/participationSources.ts';
 import { readContestProblemSet } from '../contests/problemSetCache.ts';
 import { activeTraining, finishTraining, listTraining, startTraining, TrainingError } from '../training/sessions.ts';
-import { cfCachedSets, contestFit, timedContestId, virtualChoices } from '../training/contestSelection.ts';
+import { cfCachedSets, contestFit, timedContestId } from '../training/contestSelection.ts';
+import { loadVirtualChoices } from '../training/virtualChoices.ts';
 import { previewMock, retryTimedSession, setTimedFocus, startMock, startVirtual, timedSummary, upcomingWarmup } from '../training/timed.ts';
 import { localToday } from '../dates.ts';
 import { savePlan } from '../plans/planService.ts';
@@ -78,19 +79,7 @@ export function trainingRoutes(db: Db): Router {
   r.get('/virtual', handle(async () => {
     const enabled = new Set(enabledPlatformIds(db));
     const calendar = (await calendarCache.load(db) ?? []).filter(c => enabled.has(c.platform));
-    const ended = calendar.filter(c => c.startTimeIso && Date.parse(c.startTimeIso) + c.durationMinutes * 60_000 < Date.now())
-      .sort((a, b) => b.startTimeIso!.localeCompare(a.startTimeIso!));
-    const cf = ended.find(c => c.platform === 'codeforces');
-    const missing = (platform: 'atcoder' | 'nowcoder' | 'luogu') => ended
-      .filter(c => c.platform === platform && readContestProblemSet(db, c.platform, timedContestId(c)) === null).slice(0, 2);
-    const at = missing('atcoder'), nc = missing('nowcoder'), lg = missing('luogu');
-    await Promise.allSettled([
-      ...(cf ? [cfContestProblems(db, timedContestId(cf))] : []),
-      ...at.map(c => fetchContestProblemSet(db, c.platform, timedContestId(c))),
-      ...nc.map(c => fetchContestProblemSet(db, c.platform, timedContestId(c))),
-      ...lg.map(c => fetchContestProblemSet(db, c.platform, timedContestId(c))),
-    ]);
-    return virtualChoices(db, calendar);
+    return loadVirtualChoices(db, calendar);
   }));
   r.get('/contest-fit', handle(async req => {
     const enabled = new Set(enabledPlatformIds(db));

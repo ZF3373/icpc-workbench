@@ -18,8 +18,9 @@
  * 私钥只存在于发布方机器（--key 指定的 PEM 文件，或环境变量 ICPC_PLUGIN_SIGNING_KEY），
  * **不要**写进仓库。签完会用主程序同一套验签逻辑复核：验不过直接失败，不产出索引。
  *
- * 自检（不联网）：清单校验 → 验签 → 动态加载 plugin.mjs 调 createPlatform() → 逐项断言能力形状
- * 与平台特定行为（题面提取、题号→比赛号）。联网的真实拉取不在这里做。
+ * 自检（不联网）：清单校验 → 验签 → 动态加载 plugin.mjs 调对应工厂
+ * （createPlatform / createFeature）→ 平台插件逐项断言能力形状与平台特定行为，
+ * 功能插件断言 handle 与浏览器端 UI 文件。联网的真实拉取不在这里做。
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -273,10 +274,10 @@ const entries: IndexEntry[] = [];
 fs.mkdirSync(outRoot, { recursive: true });
 
 for (const dir of pluginDirs) {
-  const platformKey = path.basename(dir);
+  const pluginKey = path.basename(dir);
   const manifestRaw: unknown = JSON.parse(fs.readFileSync(path.join(dir, MANIFEST_FILE), 'utf8'));
   const check = validatePluginManifest(manifestRaw);
-  if (!check.ok) fail(`${platformKey}：清单未通过校验：\n  ${check.errors.join('\n  ')}`);
+  if (!check.ok) fail(`${pluginKey}：清单未通过校验：\n  ${check.errors.join('\n  ')}`);
   const manifest = manifestRaw as {
     id: string;
     name: string;
@@ -286,7 +287,11 @@ for (const dir of pluginDirs) {
     description?: string;
     author?: string;
     main: string;
+    feature?: { id: string; ui: string };
   };
+  if (manifest.kind !== 'platform' && manifest.kind !== 'feature') {
+    fail(`${pluginKey}：构建脚本目前只支持 platform 与 feature 两类插件（收到 kind=${manifest.kind}）`);
+  }
 
   const outDir = path.join(outRoot, manifest.id);
   fs.rmSync(outDir, { recursive: true, force: true });
@@ -309,6 +314,30 @@ for (const dir of pluginDirs) {
     },
   });
 
+  // 1b) 功能插件的浏览器端 UI：独立打包为 ESM（不依赖主程序的构建管线）
+  if (manifest.kind === 'feature') {
+    const feature = manifest.feature!;
+    const uiSource = ['ui.tsx', 'ui.ts', 'ui.mts', 'ui.mjs']
+      .map((name) => path.join(dir, name))
+      .find((file) => fs.existsSync(file));
+    if (!uiSource) fail(`${manifest.id}：feature.ui 声明为 ${feature.ui}，但源码目录缺少 ui.ts/ui.tsx`);
+    await esbuild.build({
+      entryPoints: [uiSource],
+      outfile: path.join(outDir, feature.ui),
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      target: ['chrome110', 'firefox110', 'safari16'],
+      charset: 'utf8',
+      legalComments: 'eof',
+      logLevel: 'warning',
+      define: { 'process.env.NODE_ENV': '"production"' },
+      banner: {
+        js: `// ${manifest.id} v${manifest.version} —— ICPC Workbench 官方功能插件界面（签名校验后安装）\n`,
+      },
+    });
+  }
+
   // 2) 清单原样落地（签名摘要按目录内容算，清单必须逐字一致）
   fs.copyFileSync(path.join(dir, MANIFEST_FILE), path.join(outDir, MANIFEST_FILE));
 
@@ -321,26 +350,54 @@ for (const dir of pluginDirs) {
     fail(`${manifest.id}：签名密钥 ${signature.keyId} 不在主程序的信任表里（官方安装会被拒）`);
   }
 
-  // 4) 自检：加载产物 → 调 createPlatform → 断言能力形状与平台行为
+  // 4) 自检：加载产物 → 调对应工厂 → 断言插件声明的能力确实存在
   const mod = (await import(pathToFileURL(path.join(outDir, manifest.main)).href)) as {
     createPlatform?: (ctx: unknown) => unknown;
+    createFeature?: (ctx: unknown) => unknown;
   };
-  if (typeof mod.createPlatform !== 'function') fail(`${manifest.id}：plugin.mjs 没有导出 createPlatform()`);
-  const produced = (await mod.createPlatform({
+  const smokeCtx = {
     apiVersion: manifest.apiVersion,
     pluginId: manifest.id,
     pluginDir: outDir,
     dataDir: path.join(outRoot, '.smoke-data'),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
-    // 运行时注入的两项（QOJ / VJudge 插件会用到）：自检里给最小桩，不联网
+    // 运行时注入的能力（QOJ / VJudge / 功能插件会用到）：自检里给最小桩，不联网
     listPlatforms: () => [{ id: 'codeforces', vjudgeOj: 'CodeForces' }],
     shell: {
       fetchPage: async () => ({ status: 200, body: '' }),
       agentAlive: () => false,
     },
-  })) as Record<string, unknown>;
-  assertCaps(manifest.id, platformKey, produced);
-  BEHAVIOR_CHECKS[platformKey]?.(produced);
+    services: {
+      training: {
+        enabledCalendar: async () => [],
+        virtualChoices: async () => ({ choices: [], min: 0, max: 0 }),
+        startVirtual: async () => ({}),
+        enabledAccounts: () => [],
+        sessions: () => [],
+        session: () => ({}),
+        finishSession: () => ({}),
+        retrySession: () => ({}),
+        setSessionFocus: () => ({}),
+      },
+    },
+  };
+  if (manifest.kind === 'feature') {
+    if (typeof mod.createFeature !== 'function') fail(`${manifest.id}：plugin.mjs 没有导出 createFeature()`);
+    const produced = (await mod.createFeature(smokeCtx)) as Record<string, unknown>;
+    if (!produced || typeof produced !== 'object') fail(`${manifest.id}：createFeature() 必须返回对象`);
+    if (produced.handle !== undefined && typeof produced.handle !== 'function') {
+      fail(`${manifest.id}：createFeature().handle 必须是函数`);
+    }
+    const uiFile = path.join(outDir, ...manifest.feature!.ui.split('/'));
+    if (!fs.existsSync(uiFile) || fs.statSync(uiFile).size === 0) {
+      fail(`${manifest.id}：浏览器端 UI 文件 ${manifest.feature!.ui} 缺失或为空`);
+    }
+  } else {
+    if (typeof mod.createPlatform !== 'function') fail(`${manifest.id}：plugin.mjs 没有导出 createPlatform()`);
+    const produced = (await mod.createPlatform(smokeCtx)) as Record<string, unknown>;
+    assertCaps(manifest.id, pluginKey, produced);
+    BEHAVIOR_CHECKS[pluginKey]?.(produced);
+  }
 
   // 5) zip：文件放在包根（安装器两种布局都认，但根布局最省事）
   const zip = new JSZip();
@@ -367,8 +424,11 @@ for (const dir of pluginDirs) {
   });
 
   const mjsSize = fs.statSync(path.join(outDir, manifest.main)).size;
+  const kindLabel = manifest.kind === 'feature' ? `功能=${manifest.feature!.id}` : `平台=${pluginKey}`;
+  const uiSize = manifest.kind === 'feature' ? fs.statSync(path.join(outDir, ...manifest.feature!.ui.split('/'))).size : 0;
   console.log(
-    `✔ ${manifest.id} v${manifest.version}  平台=${platformKey}  plugin.mjs=${(mjsSize / 1024).toFixed(1)}KB  ` +
+    `✔ ${manifest.id} v${manifest.version}  ${kindLabel}  plugin.mjs=${(mjsSize / 1024).toFixed(1)}KB  ` +
+      `${manifest.kind === 'feature' ? `ui.js=${(uiSize / 1024).toFixed(1)}KB  ` : ''}` +
       `zip=${(zipBuf.length / 1024).toFixed(1)}KB  keyId=${signature.keyId}`,
   );
 }
@@ -400,13 +460,13 @@ if (process.argv.includes('--bundle')) {
   const bundleDir = path.join(REPO_ROOT, 'server', 'assets', 'bundled-plugins');
   fs.rmSync(bundleDir, { recursive: true, force: true });
   fs.mkdirSync(bundleDir, { recursive: true });
-  const bundled: Array<{ id: string; name: string; version: string; file: string; sha256: string; size: number }> = [];
+  const bundled: Array<{ id: string; name: string; version: string; kind: string; file: string; sha256: string; size: number }> = [];
   for (const e of merged) {
     const file = path.basename(new URL(e.downloadUrl).pathname);
     const src = path.join(outRoot, file);
     if (!fs.existsSync(src)) fail(`--bundle：缺少插件包 ${src}（先全量构建，或去掉 --only）`);
     fs.copyFileSync(src, path.join(bundleDir, file));
-    bundled.push({ id: e.id, name: e.name, version: e.version, file, sha256: e.sha256, size: e.size });
+    bundled.push({ id: e.id, name: e.name, version: e.version, kind: e.kind, file, sha256: e.sha256, size: e.size });
   }
   fs.writeFileSync(
     path.join(bundleDir, 'index.json'),

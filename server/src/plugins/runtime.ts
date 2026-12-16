@@ -1,11 +1,12 @@
 /**
  * 插件运行时：加载 / 卸载 / 启用停用，把插件的能力注册到系统各处。
  *
- * 三类插件共用一套生命周期（安装 → 校验 → 加载 → 注册 → 卸载），但**接口分开定义**：
+ * 四类插件共用一套生命周期（安装 → 校验 → 加载 → 注册 → 卸载），但**接口分开定义**：
  *
  * - `kind: 'platform'`    → 注册 PlatformEntry（适配器/题库/难度回填/日历/参赛/题面/凭据字段）
  * - `kind: 'ai-provider'` → 注册 LLM 提供商（会接触 API Key，安装前必须有签名或用户确认）
  * - `kind: 'review-scheduler'` → 注册复习排期算法（必须是纯函数：同输入同输出）
+ * - `kind: 'feature'`     → 注册一块独立功能（入口插槽 + 浏览器端 UI + 插件自己的接口）
  *
  * ## 失败隔离
  *
@@ -13,11 +14,13 @@
  * 其余插件与内置平台照常工作，应用启动不受影响（见设计文档 §9）。
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import type { Db } from '../db/index.ts';
 import {
   PLUGIN_API_VERSION,
   validatePluginManifest,
   type PluginAiProviderSpec,
+  type PluginFeatureSpec,
   type PluginManifest,
   type PluginReviewSchedulerSpec,
 } from '../../../shared/src/index.ts';
@@ -43,6 +46,12 @@ import {
 import type { PlatformCapabilities } from '../platform/types.ts';
 import { unregisterAdapter } from '../adapters/registry.ts';
 import { agentAlive, fetchPageViaAgent } from '../adapters/qojAgent.ts';
+import { enabledPlatformIds } from '../db/settings.ts';
+import { calendarCache } from '../contests/calendarCache.ts';
+import { loadVirtualChoices } from '../training/virtualChoices.ts';
+import { finishTraining, listTraining } from '../training/sessions.ts';
+import { retryTimedSession, setTimedFocus, startVirtual, timedSummary } from '../training/timed.ts';
+import { DEFAULT_USER_ID } from '../constants.ts';
 
 /**
  * 插件工厂拿到的上下文。
@@ -71,6 +80,23 @@ export interface PluginContext {
     ) => Promise<{ status: number; body: string; finalUrl?: string }>;
     agentAlive: (agent: 'qoj' | 'vjudge') => boolean;
   };
+  /** 宿主通用服务：功能插件用它调用训练/赛事基础设施 */
+  services: PluginHostServices;
+}
+
+/** 宿主通用服务（与 shared/src/plugin/sdk.ts 的声明保持结构一致） */
+export interface PluginHostServices {
+  training: {
+    enabledCalendar: () => Promise<import('../../../shared/src/index.ts').ContestInfo[]>;
+    virtualChoices: () => Promise<unknown>;
+    startVirtual: (input: { id?: unknown; accounts?: unknown }) => Promise<unknown>;
+    enabledAccounts: () => Array<{ platform: string; handle: string }>;
+    sessions: () => unknown[];
+    session: (id: number) => unknown;
+    finishSession: (id: number) => unknown;
+    retrySession: (id: number) => unknown;
+    setSessionFocus: (id: number, identity: unknown) => unknown;
+  };
 }
 
 /** 平台插件工厂返回的东西（全部能力可选） */
@@ -91,17 +117,41 @@ export interface PluginPlatformModule {
   userAgentField?: unknown;
 }
 
+/** 功能插件处理请求时的入参 */
+export interface PluginFeatureRequest {
+  method: string;
+  path: string;
+  query: Record<string, string | string[] | undefined>;
+  body: unknown;
+}
+
+/** 功能插件工厂返回的东西 */
+export interface PluginFeatureModule {
+  handle?: (request: PluginFeatureRequest) => unknown;
+}
+
+/** 运行期已登记的功能 */
+export interface RegisteredFeature {
+  pluginId: string;
+  pluginDir: string;
+  spec: PluginFeatureSpec;
+  handle?: (request: PluginFeatureRequest) => unknown;
+}
+
 /** 已加载的插件（运行期状态） */
 export interface LoadedPlugin {
   record: InstalledPluginRecord;
   manifest: PluginManifest;
   /** 平台插件注册的平台 id */
   platformIds: string[];
+  /** 功能插件注册的功能 id */
+  featureIds: string[];
   /** 该插件登记的站点限速（卸载时撤销） */
   hosts: Record<string, number>;
 }
 
 const loaded = new Map<string, LoadedPlugin>();
+const features = new Map<string, RegisteredFeature>();
 
 /**
  * AI 提供商（插件注册的）。
@@ -173,6 +223,44 @@ export function getLoadedPlugin(id: string): LoadedPlugin | undefined {
   return loaded.get(id);
 }
 
+/** 全部已加载的功能（按加载顺序） */
+export function listFeatures(): RegisteredFeature[] {
+  return [...features.values()];
+}
+
+/** 按功能 id 取运行期条目 */
+export function getFeature(id: string): RegisteredFeature | undefined {
+  return features.get(id);
+}
+
+/** 下发给前端的精简描述（不含插件目录等本机细节） */
+export function listFeatureDescriptors(): Array<{
+  id: string;
+  pluginId: string;
+  label: string;
+  description?: string;
+  surfaces: string[];
+  platforms?: string[];
+  uiUrl: string;
+}> {
+  return [...loaded.values()].flatMap((plugin) =>
+    plugin.featureIds.flatMap((featureId) => {
+      const feature = features.get(featureId);
+      if (!feature) return [];
+      return [{
+        id: feature.spec.id,
+        pluginId: feature.pluginId,
+        label: feature.spec.label,
+        ...(feature.spec.description ? { description: feature.spec.description } : {}),
+        surfaces: [...feature.spec.surfaces],
+        ...(feature.spec.platforms ? { platforms: [...feature.spec.platforms] } : {}),
+        // 版本查询串让升级插件后浏览器不会命中旧的 UI 模块缓存
+        uiUrl: `/api/features/${encodeURIComponent(feature.spec.id)}/ui.js?v=${encodeURIComponent(plugin.record.version)}`,
+      }];
+    }),
+  );
+}
+
 function logInfo(msg: string): void {
   console.log(`[plugins] ${msg}`);
 }
@@ -181,7 +269,11 @@ function logWarn(msg: string): void {
 }
 
 /** 组装插件上下文 */
-function contextFor(record: InstalledPluginRecord, dataDir: string): PluginContext {
+function contextFor(record: InstalledPluginRecord, dataDir: string, db: Db): PluginContext {
+  const enabledCalendar = async () => {
+    const enabled = new Set(enabledPlatformIds(db));
+    return (await calendarCache.load(db) ?? []).filter((contest) => enabled.has(contest.platform));
+  };
   return {
     apiVersion: PLUGIN_API_VERSION,
     pluginId: record.id,
@@ -198,6 +290,24 @@ function contextFor(record: InstalledPluginRecord, dataDir: string): PluginConte
     shell: {
       fetchPage: (agent, url, timeoutMs) => fetchPageViaAgent(url, timeoutMs, agent),
       agentAlive: (agent) => agentAlive(agent),
+    },
+    services: {
+      training: {
+        enabledCalendar,
+        virtualChoices: async () => loadVirtualChoices(db, await enabledCalendar()),
+        startVirtual: async (input) => startVirtual(db, await enabledCalendar(), input),
+        enabledAccounts: () =>
+          db.prepare('SELECT platform, handle FROM platform_accounts WHERE user_id=? AND enabled=1 ORDER BY platform, id')
+            .all(DEFAULT_USER_ID) as Array<{ platform: string; handle: string }>,
+        sessions: () => listTraining(db),
+        session: (id) => timedSummary(db, id),
+        finishSession: (id) => {
+          finishTraining(db, id);
+          return timedSummary(db, id);
+        },
+        retrySession: (id) => retryTimedSession(db, id),
+        setSessionFocus: (id, identity) => setTimedFocus(db, id, identity),
+      },
     },
   };
 }
@@ -245,11 +355,12 @@ export async function loadPlugin(
     return fail('PLUGIN_LOAD_FAILED', err.message);
   }
 
-  const ctx = contextFor(record, dataDir);
+  const ctx = contextFor(record, dataDir, db);
   const result: LoadedPlugin = {
     record,
     manifest,
     platformIds: [],
+    featureIds: [],
     hosts: manifest.platform?.hosts ?? {},
   };
 
@@ -280,7 +391,7 @@ export async function loadPlugin(
       if (aiProviders.has(spec.id)) throw new Error(`提供商 id "${spec.id}" 已被占用`);
       aiProviders.set(spec.id, { ...spec, pluginId: record.id });
       logInfo(`已注册 AI 提供商插件 ${record.id} → ${spec.id}`);
-    } else {
+    } else if (manifest.kind === 'review-scheduler') {
       const factory = requireExport(mod, 'createScheduler');
       const produced = (await factory(ctx)) as Record<string, unknown> | undefined;
       if (!produced || typeof produced !== 'object') throw new Error('createScheduler() 必须返回对象');
@@ -293,6 +404,27 @@ export async function loadPlugin(
       assertDeterministic(fn, spec.id);
       schedulers.set(spec.id, { ...spec, pluginId: record.id, schedule: fn });
       logInfo(`已注册复习排期插件 ${record.id} → ${spec.id}`);
+    } else {
+      const factory = requireExport(mod, 'createFeature');
+      const produced = (await factory(ctx)) as PluginFeatureModule | undefined;
+      if (!produced || typeof produced !== 'object') throw new Error('createFeature() 必须返回对象');
+      const spec = manifest.feature!;
+      if (features.has(spec.id)) throw new Error(`功能 id "${spec.id}" 已被占用`);
+      if (produced.handle !== undefined && typeof produced.handle !== 'function') {
+        throw new Error('功能插件的 handle 必须是函数（不提供接口时省略即可）');
+      }
+      const uiPath = path.resolve(record.dir, ...spec.ui.split('/'));
+      const rel = path.relative(path.resolve(record.dir), uiPath);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`功能 UI 不在插件目录内: ${spec.ui}`);
+      if (!fs.existsSync(uiPath)) throw new Error(`功能 UI 文件不存在: ${spec.ui}`);
+      features.set(spec.id, {
+        pluginId: record.id,
+        pluginDir: record.dir,
+        spec,
+        ...(typeof produced.handle === 'function' ? { handle: produced.handle } : {}),
+      });
+      result.featureIds.push(spec.id);
+      logInfo(`已注册功能插件 ${record.id} → ${spec.id}`);
     }
   } catch (e) {
     // 回滚可能已经注册的东西
@@ -457,6 +589,9 @@ function rollbackPlugin(p: LoadedPlugin): void {
   for (const [id, sch] of [...schedulers.entries()]) {
     if (sch.pluginId === p.manifest.id) schedulers.delete(id);
   }
+  for (const [id, feature] of [...features.entries()]) {
+    if (feature.pluginId === p.manifest.id) features.delete(id);
+  }
   loaded.delete(p.manifest.id);
 }
 
@@ -548,4 +683,5 @@ export function __resetPluginRuntime(): void {
   for (const id of [...loaded.keys()]) unloadPlugin(id);
   aiProviders.clear();
   schedulers.clear();
+  features.clear();
 }

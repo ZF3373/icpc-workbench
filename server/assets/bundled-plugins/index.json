@@ -5,6 +5,7 @@
       "id": "icpc-oj-daimayuan",
       "name": "代码源",
       "version": "1.0.0",
+      "kind": "platform",
       "file": "icpc-oj-daimayuan-1.0.0.zip",
       "sha256": "b2b087998e86911568790483cdc1734ca35b597671c8c9b1349cf7121a7f7613",
       "size": 25272
@@ -13,6 +14,7 @@
       "id": "icpc-oj-dashoj",
       "name": "DashOJ",
       "version": "1.0.0",
+      "kind": "platform",
       "file": "icpc-oj-dashoj-1.0.0.zip",
       "sha256": "7ab6c788abb1fe13f790b2d7cb065e232efaa280b35863d179c28fc1f0aa258b",
       "size": 22767
@@ -21,6 +23,7 @@
       "id": "icpc-oj-jisuanke",
       "name": "计蒜客",
       "version": "1.0.0",
+      "kind": "platform",
       "file": "icpc-oj-jisuanke-1.0.0.zip",
       "sha256": "83522b4e0bfc1d8e2f25f171e92378534dac7ad60c49a0301db9fab696554b47",
       "size": 27559
@@ -29,6 +32,7 @@
       "id": "icpc-oj-leetcode",
       "name": "LeetCode",
       "version": "1.0.0",
+      "kind": "platform",
       "file": "icpc-oj-leetcode-1.0.0.zip",
       "sha256": "d5743170bbcbf795c110f652795a7f9b2f5c62062cd627a4ecc87a5d0c9db340",
       "size": 26225
@@ -37,6 +41,7 @@
       "id": "icpc-oj-pta",
       "name": "PTA",
       "version": "1.0.0",
+      "kind": "platform",
       "file": "icpc-oj-pta-1.0.0.zip",
       "sha256": "80dd38262fdef44b58b760074686a5a2679ffe76acf2fa890cf07ad3dc70912e",
       "size": 15424
@@ -45,6 +50,7 @@
       "id": "icpc-oj-qoj",
       "name": "QOJ",
       "version": "1.0.0",
+      "kind": "platform",
       "file": "icpc-oj-qoj-1.0.0.zip",
       "sha256": "5ac1c10114504da50a71f39f7ab20b87e2d7a154b75bfb8d4bbbff3227956f32",
       "size": 27748
@@ -53,6 +59,7 @@
       "id": "icpc-oj-shumeng",
       "name": "曙梦OJ",
       "version": "1.0.0",
+      "kind": "platform",
       "file": "icpc-oj-shumeng-1.0.0.zip",
       "sha256": "5b8c568616e2ea9a486cb7060a6b7e91408cc8b57a02af916140e839355d0003",
       "size": 25301
@@ -61,6 +68,7 @@
       "id": "icpc-oj-vjudge",
       "name": "VJudge",
       "version": "1.0.0",
+      "kind": "platform",
       "file": "icpc-oj-vjudge-1.0.0.zip",
       "sha256": "18c0522e238829f967068e6e1301b54405797fa0daf933e07f6076e11edf745f",
       "size": 9485
@@ -69,6 +77,7 @@
       "id": "icpc-oj-codeforces",
       "name": "Codeforces",
       "version": "1.0.1",
+      "kind": "platform",
       "file": "icpc-oj-codeforces-1.0.1.zip",
       "sha256": "d56d3fe5734ac17667e6d5e03f20acb1103c135bdf3cf1879716a8d755c04436",
       "size": 13558
@@ -77,6 +86,7 @@
       "id": "icpc-oj-luogu",
       "name": "洛谷",
       "version": "1.0.1",
+      "kind": "platform",
       "file": "icpc-oj-luogu-1.0.1.zip",
       "sha256": "9851793d98a9798a1f682288e3951371224ba62cebb5d1eafbc12466b496bd70",
       "size": 18541
@@ -85,6 +95,7 @@
       "id": "icpc-oj-nowcoder",
       "name": "牛客",
       "version": "1.0.1",
+      "kind": "platform",
       "file": "icpc-oj-nowcoder-1.0.1.zip",
       "sha256": "7426ea555b3bb2f87812ae4bc3ce84b70163e64a528076a024b9a512c0b4d879",
       "size": 15958
@@ -93,9 +104,19 @@
       "id": "icpc-oj-atcoder",
       "name": "AtCoder",
       "version": "1.0.2",
+      "kind": "platform",
       "file": "icpc-oj-atcoder-1.0.2.zip",
       "sha256": "cd3ab0aef1e621b5605230c04ff1a0049bba7697e59f508c4e604dbe7cc39f87",
       "size": 19993
+    },
+    {
+      "id": "icpc-feature-virtual-contest",
+      "name": "虚拟参赛",
+      "version": "1.0.1",
+      "kind": "feature",
+      "file": "icpc-feature-virtual-contest-1.0.1.zip",
+      "sha256": "c802ae99c01651ed7d162134e759d1b612fa9966a81d443c9176f481690920cc",
+      "size": 12695
     }
   ]
 }

@@ -21,6 +21,7 @@ export interface InstalledPlugin {
   lastError: string | null
   manifestOk: boolean
   platformIds: string[]
+  featureIds: string[]
 }
 
 export interface InstalledPluginsResponse {
@@ -42,6 +43,8 @@ export interface BundledPluginStatus {
   id: string
   name: string
   version: string
+  /** 插件类型（OJ 平台 / 功能模块 / AI 提供商 / 复习排期算法） */
+  kind?: string
   file: string
   sha256: string
   size: number

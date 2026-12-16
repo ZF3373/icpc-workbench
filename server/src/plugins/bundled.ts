@@ -31,6 +31,8 @@ export interface BundledPluginEntry {
   id: string;
   name: string;
   version: string;
+  /** 插件类型（旧版 index.json 可能没有；有则用于插件页分类展示） */
+  kind?: string;
   /** zip 文件名（相对 bundled-plugins 目录） */
   file: string;
   sha256: string;
@@ -80,6 +82,7 @@ export function readBundledIndex(dir: string = bundledPluginsDir()): BundledPlug
       id: p.id,
       name: typeof p.name === 'string' && p.name !== '' ? p.name : p.id,
       version: p.version,
+      ...(typeof p.kind === 'string' && p.kind !== '' ? { kind: p.kind } : {}),
       file: p.file,
       sha256: typeof p.sha256 === 'string' ? p.sha256 : '',
       size: typeof p.size === 'number' ? p.size : 0,

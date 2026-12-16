@@ -5,22 +5,26 @@
  * 2. **官方插件**：应用内列出的可安装官方插件（验签通过才可安装），离线时展示上次缓存并提示；
  * 3. **非官方插件**：本机路径或第三方下载链接，来源不受限制，但**必须确认风险自负**
  *    （明示敏感数据风险）。
+ * 4. **分类**：顶部按插件类型筛选；已安装 / 官方两个列表内部按类型分组展示。
  *
  * 卸载的语义在界面上要讲清楚：只删插件文件，**已有数据保留**，重新安装即恢复 ——
  * 否则用户会担心「卸了插件我的提交记录没了」而不敢卸。
  *
  * 这里只负责内容；页头（标题 / 描述）由 pages/Plugins.tsx 提供。
  */
-import { useCallback, useEffect, useState } from 'react'
-import { App as AntdApp, Alert, Button, Card, Empty, Input, List, Space, Switch, Tag, Typography } from 'antd'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { App as AntdApp, Alert, Button, Card, Empty, Input, List, Segmented, Space, Switch, Tag, Typography } from 'antd'
 import {
   AppstoreOutlined,
+  CalendarOutlined,
   CloudDownloadOutlined,
   DeleteOutlined,
   DownloadOutlined,
   FolderOpenOutlined,
-  InboxOutlined,
+  GlobalOutlined,
   ReloadOutlined,
+  RobotOutlined,
+  ThunderboltOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
 import {
@@ -31,18 +35,105 @@ import {
   installLocalPlugin,
   installOfficialPlugin,
   installUrlPlugin,
-  restoreBundledPlugins,
   uninstallPlugin,
-  type BundledPluginStatus,
   type InstalledPlugin,
   type OfficialPlugin,
 } from '../../plugins'
 import { refreshPlatformCatalog } from '../../platformCatalog'
+import { refreshFeatureCatalog } from '../../features'
 
-const KIND_LABEL: Record<string, string> = {
-  platform: 'OJ 平台',
-  'ai-provider': 'AI 提供商',
-  'review-scheduler': '复习排期算法',
+const KIND_ORDER = ['platform', 'feature', 'ai-provider', 'review-scheduler'] as const
+type PluginKindKey = (typeof KIND_ORDER)[number]
+
+interface KindMeta {
+  label: string
+  color: string
+  description: string
+  icon: ReactNode
+}
+
+const KIND_META: Record<PluginKindKey, KindMeta> = {
+  platform: {
+    label: 'OJ 平台',
+    color: 'blue',
+    description: '提交同步、题库与赛事日历',
+    icon: <GlobalOutlined />,
+  },
+  feature: {
+    label: '功能模块',
+    color: 'purple',
+    description: '独立功能与页面入口',
+    icon: <ThunderboltOutlined />,
+  },
+  'ai-provider': {
+    label: 'AI 提供商',
+    color: 'cyan',
+    description: '模型服务接入',
+    icon: <RobotOutlined />,
+  },
+  'review-scheduler': {
+    label: '复习排期算法',
+    color: 'gold',
+    description: '自定义复习计划算法',
+    icon: <CalendarOutlined />,
+  },
+}
+
+const FALLBACK_KIND_META: KindMeta = {
+  label: '其他插件',
+  color: 'default',
+  description: '未识别的插件类型',
+  icon: <AppstoreOutlined />,
+}
+
+function kindMeta(kind?: string): KindMeta {
+  return KIND_META[kind as PluginKindKey] ?? (kind ? { ...FALLBACK_KIND_META, label: kind } : FALLBACK_KIND_META)
+}
+
+function kindRank(kind?: string): number {
+  const index = KIND_ORDER.indexOf((kind ?? '') as PluginKindKey)
+  return index === -1 ? KIND_ORDER.length : index
+}
+
+function groupByKind<T extends { kind?: string }>(items: T[]): Array<{ kind: string; items: T[] }> {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const kind = item.kind || 'unknown'
+    const list = groups.get(kind)
+    if (list) list.push(item)
+    else groups.set(kind, [item])
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => kindRank(a) - kindRank(b))
+    .map(([kind, groupItems]) => ({ kind, items: groupItems }))
+}
+
+function PluginKindGroups<T extends { kind?: string }>({ items, renderItem, emptyText }: {
+  items: T[]
+  renderItem: (item: T) => ReactNode
+  emptyText: ReactNode
+}) {
+  const groups = groupByKind(items)
+  if (groups.length === 0) {
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
+  }
+  return (
+    <div className="plugin-kind-groups">
+      {groups.map(({ kind, items: groupItems }) => {
+        const meta = kindMeta(kind)
+        return (
+          <section className="plugin-kind-group" key={kind}>
+            <div className="plugin-kind-group-head">
+              <Tag color={meta.color} icon={meta.icon}>{meta.label}</Tag>
+              <span className="plugin-kind-group-count">{groupItems.length} 个</span>
+              {meta.description && <span className="plugin-kind-group-desc">{meta.description}</span>}
+            </div>
+            <List size="small" dataSource={groupItems} renderItem={(item) => renderItem(item)} />
+          </section>
+        )
+      })}
+    </div>
+  )
 }
 
 /** 来源标签：官方 = 验签通过；其余两种来源都无法证明发布方身份 */
@@ -57,7 +148,6 @@ const { Text, Paragraph } = Typography
 export default function PluginsPanel() {
   const { message, modal } = AntdApp.useApp()
   const [installed, setInstalled] = useState<InstalledPlugin[]>([])
-  const [bundled, setBundled] = useState<BundledPluginStatus[]>([])
   const [loaded, setLoaded] = useState<string[]>([])
   const [apiVersion, setApiVersion] = useState<number | null>(null)
   const [official, setOfficial] = useState<OfficialPlugin[]>([])
@@ -67,12 +157,12 @@ export default function PluginsPanel() {
   const [busy, setBusy] = useState<string | null>(null)
   const [localPath, setLocalPath] = useState('')
   const [zipUrl, setZipUrl] = useState('')
+  const [kindFilter, setKindFilter] = useState<'all' | PluginKindKey>('all')
 
   const loadInstalled = useCallback(async () => {
     try {
       const r = await fetchInstalledPlugins()
       setInstalled(r.plugins)
-      setBundled(r.bundled ?? [])
       setLoaded(r.loaded ?? [])
       setApiVersion(r.apiVersion)
     } catch (e) {
@@ -108,6 +198,8 @@ export default function PluginsPanel() {
   const afterChange = async () => {
     await loadInstalled()
     await refreshPlatformCatalog()
+    // 功能插件装 / 卸 / 启停后，赛事中心等功能入口要立即出现或消失
+    await refreshFeatureCatalog()
   }
 
   const doInstallOfficial = async (p: OfficialPlugin) => {
@@ -222,21 +314,6 @@ export default function PluginsPanel() {
     }
   }
 
-  const doRestoreBundled = async () => {
-    setBusy('bundled')
-    try {
-      const r = await restoreBundledPlugins()
-      if (r.installed.length > 0) message.success(`已恢复 ${r.installed.length} 个随应用插件`)
-      else message.info('随应用插件都已在位，无需恢复')
-      for (const f of r.failed) message.error(`${f.id} 恢复失败：${f.error}`)
-      await afterChange()
-    } catch (e) {
-      message.error((e as Error).message)
-    } finally {
-      setBusy(null)
-    }
-  }
-
   const doUninstall = (p: InstalledPlugin) => {
     modal.confirm({
       title: `卸载 ${p.name}？`,
@@ -310,17 +387,18 @@ export default function PluginsPanel() {
           }
           description={
             /*
-             * 分类 / 来源 / 签名 / 平台 / 接口版本等次要信息统一放在第二行：
-             * 之前它们与标题挤在同一行，卡片收窄后这行标签换行，行与行之间
-             * 高低不齐（有的第二行是平台，有的第二行是标签）。分层后每行固定两行，
-             * 第一行只留名字与状态（需要警惕的状态用红色/醒目标记），第二行是说明。
+             * 来源 / 签名 / 平台 / 接口版本等次要信息统一放在第二行；
+             * 插件类型由列表分组标题展示，行内不再重复。
              */
             <Space size={6} wrap className="plugin-row-meta">
-              <span>{KIND_LABEL[p.kind] ?? p.kind}</span>
-              <span>{SOURCE_LABEL[p.source].text}</span>
-              {p.signed && <span>已签名</span>}
+              <Tag color={SOURCE_LABEL[p.source].color}>{SOURCE_LABEL[p.source].text}</Tag>
+              {p.signed && <Tag color="green">已签名</Tag>}
               <span>
-                平台：{p.platformIds.length > 0 ? p.platformIds.join('、') : '非平台插件'}
+                {p.platformIds.length > 0
+                  ? `平台：${p.platformIds.join('、')}`
+                  : p.featureIds.length > 0
+                    ? `功能：${p.featureIds.join('、')}`
+                    : '非平台插件'}
               </span>
               <span>接口 v{p.apiVersion}</span>
               {versionMismatch && (
@@ -336,13 +414,89 @@ export default function PluginsPanel() {
     )
   }
 
+  const renderOfficial = (p: OfficialPlugin) => (
+    <List.Item
+      key={p.id}
+      actions={[
+        <Button
+          key="install"
+          size="small"
+          type="primary"
+          icon={<DownloadOutlined />}
+          loading={busy === p.id}
+          onClick={() => void doInstallOfficial(p)}
+        >
+          {p.installed ? '重新安装' : '安装'}
+        </Button>,
+      ]}
+    >
+      <List.Item.Meta
+        title={
+          <Space size={6} wrap>
+            <Text strong>{p.name}</Text>
+            <Tag color="blue">{p.version}</Tag>
+            {p.installed && <Tag color="green">已安装 {p.installedVersion}</Tag>}
+          </Space>
+        }
+        description={<span style={{ fontSize: 12 }}>{p.description ?? ''}</span>}
+      />
+    </List.Item>
+  )
+
+  function filterItems<T extends { kind?: string }>(items: T[]): T[] {
+    return kindFilter === 'all' ? items : items.filter((item) => item.kind === kindFilter)
+  }
+
+  /** 类型筛选的数字取「已安装 + 官方列表」的并集，避免离线时显示 0。 */
+  const knownKinds = new Map<string, string>()
+  for (const plugin of installed) if (plugin.kind) knownKinds.set(plugin.id, plugin.kind)
+  for (const plugin of official) if (plugin.kind && !knownKinds.has(plugin.id)) knownKinds.set(plugin.id, plugin.kind)
+  const kindCounts = Object.fromEntries(
+    KIND_ORDER.map((kind) => [kind, [...knownKinds.values()].filter((value) => value === kind).length]),
+  ) as Record<PluginKindKey, number>
+
+  const filteredInstalled = filterItems(installed)
+  const filteredOfficial = filterItems(official)
+  const countText = (shown: number, total: number) => (kindFilter === 'all' ? total : `${shown} / ${total}`)
+  const currentKindLabel = kindFilter === 'all' ? '' : kindMeta(kindFilter).label
+  const kindFilterOptions = [
+    {
+      value: 'all',
+      label: (
+        <span className="plugin-kind-filter-label">
+          <AppstoreOutlined />全部<span className="plugin-kind-filter-count">{knownKinds.size}</span>
+        </span>
+      ),
+    },
+    ...KIND_ORDER.map((kind) => ({
+      value: kind,
+      label: (
+        <span className="plugin-kind-filter-label">
+          {KIND_META[kind].icon}{KIND_META[kind].label}
+          <span className="plugin-kind-filter-count">{kindCounts[kind]}</span>
+        </span>
+      ),
+    })),
+  ]
+
   return (
-    <div className="plugins-panel">
+    <div className="plugins-page">
+      <div className="plugins-category-bar">
+        <Segmented
+          className="plugin-kind-filter"
+          value={kindFilter}
+          options={kindFilterOptions}
+          onChange={(value) => setKindFilter(value as 'all' | PluginKindKey)}
+        />
+        <span className="plugins-category-hint">按插件类型筛选</span>
+      </div>
+
+      <div className="plugins-panel">
       <div className="plugins-col">
       <Card
         title={
           <span className="settings-section-title">
-            <AppstoreOutlined />已安装（{installed.length}）
+            <AppstoreOutlined />已安装（{countText(filteredInstalled.length, installed.length)}）
           </span>
         }
       >
@@ -351,72 +505,17 @@ export default function PluginsPanel() {
           插件与主程序在同一进程内运行（没有沙箱）。官方插件经过签名验证；安装其它来源的插件前，需要你确认风险自负。
         </Paragraph>
 
-        {installed.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有安装任何外置插件" />
-        ) : (
-          <List size="small" dataSource={installed} renderItem={renderInstalled} />
-        )}
+        <PluginKindGroups
+          items={filteredInstalled}
+          renderItem={renderInstalled}
+          emptyText={installed.length === 0 ? '还没有安装任何外置插件' : `当前分类没有已安装的${currentKindLabel}插件`}
+        />
         <div className="muted-note">
           停用插件 = 这个插件的功能（含它带来的 OJ 平台）暂时不加载，<b>数据一律保留</b>：
           平台仍会出现在已有数据的筛选里，重新启用即恢复同步。
         </div>
       </Card>
 
-      {bundled.length > 0 && (
-        <Card
-          title={
-            <span className="settings-section-title">
-              <InboxOutlined />随应用附带（{bundled.length}）
-            </span>
-          }
-          extra={
-            <Button
-              size="small"
-              loading={busy === 'bundled'}
-              disabled={bundled.every((p) => p.installed)}
-              onClick={() => void doRestoreBundled()}
-            >
-              {bundled.every((p) => p.installed) ? '全部在位' : '恢复缺失的'}
-            </Button>
-          }
-        >
-          <Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
-            这些官方插件包随安装包一起分发（已签名，安装时照常验签），首次启动会自动装好，
-            所以更新之后平台不会「凭空消失」。随包版本比你在用的新时会自动升级（数据与启停状态不变）；
-            卸载过的插件不会被自动装回来，需要时点右上角恢复。
-          </Paragraph>
-          <List
-            size="small"
-            dataSource={bundled}
-            renderItem={(p) => (
-              <List.Item>
-                <List.Item.Meta
-                  title={
-                    <Space size={6} wrap>
-                      <Text strong>{p.name}</Text>
-                      <Tag color="blue">{p.version}</Tag>
-                    </Space>
-                  }
-                  description={
-                    /* 与「已安装」列表同一分层：第一行名字 + 版本，第二行是状态与说明 */
-                    <Space size={6} wrap className="plugin-row-meta">
-                      {p.installed ? (
-                        <Tag color="green">已安装 {p.installedVersion}</Tag>
-                      ) : p.previouslyInstalled ? (
-                        <Tag color="orange">已卸载（不会自动装回）</Tag>
-                      ) : (
-                        <Tag color="red">未安装</Tag>
-                      )}
-                      <span>{p.id}</span>
-                      <span>包大小 {(p.size / 1024).toFixed(0)} KB</span>
-                    </Space>
-                  }
-                />
-              </List.Item>
-            )}
-          />
-        </Card>
-      )}
       </div>
 
       <div className="plugins-col plugins-col-sticky">
@@ -424,7 +523,7 @@ export default function PluginsPanel() {
       <Card
         title={
           <span className="settings-section-title">
-            <CloudDownloadOutlined />官方插件（{official.length}）
+            <CloudDownloadOutlined />官方插件（{countText(filteredOfficial.length, official.length)}）
           </span>
         }
         extra={
@@ -452,42 +551,11 @@ export default function PluginsPanel() {
             }
           />
         )}
-        {official.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="官方列表为空或暂无可用插件" />
-        ) : (
-          <List
-            size="small"
-            dataSource={official}
-            renderItem={(p) => (
-              <List.Item
-                actions={[
-                  <Button
-                    key="install"
-                    size="small"
-                    type="primary"
-                    icon={<DownloadOutlined />}
-                    loading={busy === p.id}
-                    onClick={() => void doInstallOfficial(p)}
-                  >
-                    {p.installed ? '重新安装' : '安装'}
-                  </Button>,
-                ]}
-              >
-                <List.Item.Meta
-                  title={
-                    <Space size={6} wrap>
-                      <Text strong>{p.name}</Text>
-                      <Tag color="blue">{p.version}</Tag>
-                      <Tag>{KIND_LABEL[p.kind] ?? p.kind}</Tag>
-                      {p.installed && <Tag color="green">已安装 {p.installedVersion}</Tag>}
-                    </Space>
-                  }
-                  description={<span style={{ fontSize: 12 }}>{p.description ?? ''}</span>}
-                />
-              </List.Item>
-            )}
-          />
-        )}
+        <PluginKindGroups
+          items={filteredOfficial}
+          renderItem={renderOfficial}
+          emptyText={official.length === 0 ? '官方列表为空或暂无可用插件' : `当前分类没有可安装的${currentKindLabel}官方插件`}
+        />
       </Card>
 
       <Card
@@ -523,6 +591,7 @@ export default function PluginsPanel() {
           不限定只能安装官方插件，但非官方插件无法验证来源：安装前会要求你确认风险自负。
         </div>
       </Card>
+      </div>
       </div>
     </div>
   )

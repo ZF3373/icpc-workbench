@@ -25,6 +25,7 @@ export {
   type PluginPlatformSpec,
   type PluginAiProviderSpec,
   type PluginReviewSchedulerSpec,
+  type PluginFeatureSpec,
 } from '../plugin/types.ts';
 
 /** 桌面壳内置的同源助手窗口（按平台各一个隐藏窗口 + 守护脚本，见 server/src/adapters/qojAgent.ts） */
@@ -69,7 +70,73 @@ export interface PluginContext {
   listPlatforms?: () => Array<{ id: string; vjudgeOj?: string }>;
   /** 桌面壳同源代理；无壳环境缺省 */
   shell?: PluginShellBridge;
+  /**
+   * 宿主提供的通用服务。功能插件用它调用主程序的训练/赛事基础设施，
+   * 而不必把主程序源码打进插件包。
+   */
+  services?: PluginHostServices;
 }
+
+/** 宿主通用服务（功能插件用；其它类型插件可忽略） */
+export interface PluginHostServices {
+  training?: {
+    /** 当前已启用平台的赛事日历 */
+    enabledCalendar?: () => Promise<unknown[]>;
+    /** 虚拟参赛候选（由宿主训练引擎按用户画像筛选） */
+    virtualChoices?: () => Promise<unknown>;
+    /** 启动一场虚拟参赛 */
+    startVirtual?: (input: { id?: unknown; accounts?: unknown }) => Promise<unknown>;
+    /** 已启用的平台账号（按平台分组，供功能界面选择提交账号） */
+    enabledAccounts?: () => Array<{ platform: string; handle: string }>;
+    /** 全部限时训练会话（含虚拟参赛与模拟训练，由插件自行按 mode 过滤） */
+    sessions?: () => unknown[];
+    /** 单场限时训练摘要 */
+    session?: (id: number) => unknown;
+    /** 结束一场限时训练 */
+    finishSession?: (id: number) => unknown;
+    /** 补同步已结束的限时训练 */
+    retrySession?: (id: number) => unknown;
+    /** 设置当前正在计时的题目（identity=null 停止计时） */
+    setSessionFocus?: (id: number, identity: unknown) => unknown;
+  };
+}
+
+/** 功能插件服务端请求（宿主把相对路径解析好后交给插件） */
+export interface PluginFeatureRequest {
+  method: string;
+  /** 相对 feature 挂载点的路径，如 '/choices' */
+  path: string;
+  query: Record<string, string | string[] | undefined>;
+  body: unknown;
+}
+
+/** 功能插件服务端返回值：直接返回对象 = 200 JSON；也可指定状态码 */
+export interface PluginFeatureResponse {
+  status?: number;
+  body?: unknown;
+}
+
+/** 功能插件的浏览器端挂载上下文 */
+export interface PluginFeatureMountContext {
+  featureId: string;
+  pluginId: string;
+  /** 从赛事卡片进入时带上的比赛 id */
+  contestId?: string;
+  /** 请求插件服务端接口的基地址，如 /api/features/virtual-contest */
+  apiBase: string;
+  /** 让宿主关闭功能弹窗 */
+  onClose: () => void;
+  /** 打开宿主的「本地编译运行」弹窗（桌面版；浏览器版会提示不可执行） */
+  openLocalCodeRunner?: () => void;
+}
+
+/** 功能插件 createFeature() 的返回值 */
+export interface PluginFeatureModule {
+  /** 处理插件自己的服务端接口；路径相对 /api/features/<feature.id> */
+  handle?: (request: PluginFeatureRequest) => PluginFeatureResponse | unknown | Promise<PluginFeatureResponse | unknown>;
+}
+
+export type CreateFeature = (ctx: PluginContext) => PluginFeatureModule | Promise<PluginFeatureModule>;
 
 /** 同步参数（与 server/src/adapters/types.ts 的 FetchOptions 结构一致，只列插件常用的） */
 export interface PluginFetchOptions {

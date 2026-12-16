@@ -52,6 +52,7 @@ import { mcpRoutes } from './routes/mcp.ts';
 import { notesRoutes } from './routes/notes.ts';
 import { submissionRoutes } from './routes/submissions.ts';
 import { pluginsRoutes } from './routes/plugins.ts';
+import { featureRoutes } from './routes/features.ts';
 import { listPlatformIds } from './platform/index.ts';
 import { studyRoutes } from './routes/study.ts';
 import { learningRoutes } from './routes/learning.ts';
@@ -135,6 +136,8 @@ export function buildApp(opts: AppOptions): Express {
   app.use('/api/settings', settingsRoutes(db, config));
   // 外置插件管理：官方列表 / 本地安装 / 启用停用 / 卸载（见 routes/plugins.ts）
   app.use('/api/plugins', pluginsRoutes(db, { dataDir: config.dataDir }));
+  // 功能插件：入口描述 + 浏览器端 UI + 插件自己的接口
+  app.use('/api/features', featureRoutes());
   // 桌面壳凭据桥：登录窗口抓取 Cookie / QOJ 保活的中转（挂载在 /api/settings 之前，路径更深不受 settingsRoutes 影响）
   app.use('/api/settings/shell-auth', shellAuthRoutes(db));
   // QOJ WebView 同源代理：壳注入到 qoj.ac 页面的守护脚本经此领任务/回传 HTML（CORS 限定 qoj.ac）

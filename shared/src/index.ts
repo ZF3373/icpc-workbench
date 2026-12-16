@@ -715,6 +715,7 @@ export {
   type PluginPlatformSpec,
   type PluginAiProviderSpec,
   type PluginReviewSchedulerSpec,
+  type PluginFeatureSpec,
   type ManifestValidation,
 } from './plugin/index.ts';
 

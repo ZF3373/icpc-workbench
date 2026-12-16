@@ -18,8 +18,21 @@ atcoder/
 luogu/
 nowcoder/
 daimayuan/  dashoj/  jisuanke/  leetcode/  pta/  qoj/  shumeng/  vjudge/
+icpc-feature-virtual-contest/
+                 功能插件示例：虚拟参赛（entry.ts + ui.ts + plugin.json）
 dist/            构建产物（已签名的插件目录、zip、index.json）—— 不要提交
 ```
+
+## 插件类型
+
+| kind | 说明 |
+| --- | --- |
+| `platform` | OJ 平台：同步适配器、题库、难度回填、日历、题面等能力 |
+| `feature` | 功能模块：宿主提供入口插槽与浏览器端 UI 运行框架，插件自带 `main`（服务端接口）与 `feature.ui`（浏览器 ESM 界面）。`feature.surfaces` 决定入口出现在哪里（如赛事中心的页头与已结束比赛卡片）。 |
+
+功能插件的浏览器端 UI 由 `ui.ts(x)` 打包成单文件 ESM，必须导出
+`mount(container, context)`，可选导出 `unmount(container)`；样式、依赖与状态都由插件自己负责。
+服务端接口挂在 `/api/features/<feature.id>/*`，由插件 `createFeature()` 返回的 `handle()` 处理。
 
 ### shims：为什么这三个模块要换掉
 
@@ -42,10 +55,10 @@ npx tsx server/scripts/build-official-plugins.ts --key <私钥.pem>
 npx tsx server/scripts/build-official-plugins.ts --key <私钥.pem> --only qoj --only vjudge
 ```
 
-脚本对每个插件依次做：清单校验 → esbuild 打成单文件 `plugin.mjs`（ESM，不留对主程序源码目录的引用）
-→ 用私钥签名 → 用主程序同一套验签逻辑复核（验不过直接失败）→ 动态加载产物调 `createPlatform()`
-并断言能力矩阵（`REQUIRED_CAPS` / `FORBIDDEN_CAPS`）与平台行为 → 打 zip → 写出 `dist/index.json`
-（含 sha256 / size）。
+脚本对每个插件依次做：清单校验 → esbuild 打成单文件 `plugin.mjs`（ESM，不留对主程序源码目录的引用；
+功能插件额外把 `ui.ts(x)` 打成一个浏览器 ESM `ui.js`）→ 用私钥签名 → 用主程序同一套验签逻辑复核
+（验不过直接失败）→ 动态加载产物调 `createPlatform()` / `createFeature()` 并断言能力 → 打 zip →
+写出 `dist/index.json`（含 sha256 / size）。
 
 私钥只放在发布机上（`--key` 或环境变量 `ICPC_PLUGIN_SIGNING_KEY`），不要写进仓库。
 

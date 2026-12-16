@@ -1,0 +1,18 @@
+{
+  "id": "icpc-feature-virtual-contest",
+  "name": "虚拟参赛",
+  "version": "1.0.1",
+  "kind": "feature",
+  "apiVersion": 1,
+  "author": "ZF3373",
+  "description": "在赛事中心选一场已结束的比赛，按原比赛时长重新计时作答；提交记录自动同步，结束后生成可导出的复盘摘要。",
+  "main": "plugin.mjs",
+  "feature": {
+    "id": "virtual-contest",
+    "label": "虚拟参赛",
+    "description": "选择一场已结束的比赛，按原时长沉浸式重打，结束后自动同步并复盘。",
+    "surfaces": ["contests.toolbar", "contests.finishedCard"],
+    "platforms": ["codeforces", "atcoder", "nowcoder", "luogu"],
+    "ui": "ui.js"
+  }
+}

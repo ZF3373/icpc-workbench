@@ -2842,6 +2842,46 @@ button.dist-row:hover {
   background: transparent;
 }
 
+/* 本地编译运行：底部操作行 + 虚拟参赛剩余时间（截图红圈位置） */
+.local-runner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  width: 100%;
+}
+
+.local-runner-controls {
+  flex: 1 1 520px;
+  min-width: 0;
+}
+
+.local-runner-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 3px 10px;
+  border: 1px solid var(--brand-line);
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 12px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.local-runner-countdown strong {
+  font-weight: 650;
+}
+
+.local-runner-countdown.is-urgent {
+  border-color: rgba(255, 139, 147, 0.42);
+  background: var(--danger-soft);
+  color: var(--red);
+}
+
 /* ---------- 缩进选择（模板库页头） ----------
    暗色主题下选中态用品牌蓝实色填充 + 近黑文字，与未选的灰字拉开强对比，一眼可辨 */
 .indent-switch {
@@ -4704,6 +4744,49 @@ button.dist-row:hover {
   container-type: inline-size;
 }
 
+.plugins-page {
+  min-width: 0;
+}
+
+/* 类型筛选：让「已安装」「官方」两个列表按同一口径分组/过滤 */
+.plugins-category-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.plugin-kind-filter {
+  flex: 0 0 auto;
+}
+
+.plugin-kind-filter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.plugin-kind-filter-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--line-soft);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.plugins-category-hint {
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* 插件页原来是一列到底的四张整宽卡片：每行插件名与它的开关/卸载按钮相距近 900px，
    视线要横穿整行才能对上号，整页高度也接近 2500px。
    改成两列：左列放两张长列表，右列放官方/非官方两张操作卡，
@@ -4740,6 +4823,52 @@ button.dist-row:hover {
   font-size: 12px;
   font-weight: 400;
   color: var(--text-3);
+}
+
+/* 已安装 / 官方 / 随应用列表内的类型分组 */
+.plugin-kind-groups {
+  display: flex;
+  flex-direction: column;
+}
+
+.plugin-kind-group {
+  padding-top: 2px;
+}
+
+.plugin-kind-group + .plugin-kind-group {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-soft);
+}
+
+.plugin-kind-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.plugin-kind-group-head .ant-tag {
+  margin-inline-end: 0;
+  font-weight: 600;
+}
+
+.plugin-kind-group-count {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.plugin-kind-group-desc {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+@media (max-width: 720px) {
+  .plugin-kind-group-desc,
+  .plugins-category-hint {
+    display: none;
+  }
 }
 
 /* 平台账号折叠面板：每平台一个独立圆角面板，可收起 */

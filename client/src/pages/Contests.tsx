@@ -9,7 +9,8 @@ import EmptyState from '../components/EmptyState'
 import InlineError from '../components/InlineError'
 import ContestAnalysisModal from '../components/ContestAnalysisModal'
 import ProblemNoteButton from '../components/ProblemNoteButton'
-import TimedTraining from '../components/TimedTraining'
+import FeatureModal from '../components/FeatureModal'
+import { featuresForSurface, useFeatures, type FeatureDescriptor } from '../features'
 import { api } from '../api'
 import { useDebounced } from '../useDebounced'
 import { fmtDateTime } from '../formatTime.ts'
@@ -289,8 +290,12 @@ export default function Contests() {
 
   // 单场赛时分析弹窗：每张参赛卡一个「赛事分析」按钮，一次只开一场
   const [analysisContest, setAnalysisContest] = useState<ParticipatedContest | null>(null)
-  const [trainingOpen, setTrainingOpen] = useState(false)
-  const [trainingChoice, setTrainingChoice] = useState<ContestInfo | null>(null)
+  const featureList = useFeatures()
+  const toolbarFeatures = useMemo(() => featuresForSurface(featureList, 'contests.toolbar'), [featureList])
+  const cardFeatures = useMemo(() => featuresForSurface(featureList, 'contests.finishedCard'), [featureList])
+  const cardFeaturesFor = (platform: string) => cardFeatures.filter(feature =>
+    !feature.platforms?.length || feature.platforms.includes(platform))
+  const [activeFeature, setActiveFeature] = useState<{ feature: FeatureDescriptor; contestId?: string } | null>(null)
   const [fit, setFit] = useState<Record<string, { label: string; basis: string }>>({})
   const [fitRevision, setFitRevision] = useState(0)
   const [fitLoading, setFitLoading] = useState(false)
@@ -315,23 +320,21 @@ export default function Contests() {
       .finally(() => { if (active) setFitLoading(false) })
     return () => { active = false }
   }, [fitIds, fitRevision])
-  const openTraining = (contest?: ContestInfo) => {
-    setTrainingChoice(contest ?? null)
-    setTrainingOpen(true)
-  }
+  const openFeature = (feature: FeatureDescriptor, contestId?: string) => setActiveFeature({ feature, contestId })
 
   return (
     <div className="contests-page" aria-busy={loading}>
       <PageHeader title="赛事中心" description="挑选下一场比赛，回顾参赛表现，跟进补题。" extra={
         <Space wrap>
-          <Button icon={<ClockCircleOutlined />} onClick={() => openTraining()}>虚拟参赛</Button>
+          {toolbarFeatures.map(feature => (
+            <Button key={feature.id} icon={<ClockCircleOutlined />} onClick={() => openFeature(feature)}>{feature.label}</Button>
+          ))}
           {tab !== 'participated' && canFetchFit && <Button onClick={() => setFitRevision(value => value + 1)} loading={fitLoading}>补充适合度依据</Button>}
           <Tooltip title={tab === 'participated' ? '重新同步各平台参赛记录，已有列表在更新期间保留。' : tab === 'followed' ? '重新读取关注列表。' : '重新获取各平台赛事日程。'}>
             <Button icon={<RedoOutlined />} loading={loading} onClick={reload}>刷新</Button>
           </Tooltip>
         </Space>
       } />
-      <TimedTraining mode="virtual" open={trainingOpen} onClose={() => setTrainingOpen(false)} choice={trainingChoice} />
       <div className="contest-tabs">
         <Segmented block value={tab} onChange={value => setView({ tab: value as ContestTab, category: '' })} options={[
           { label: '即将开始', value: 'upcoming' }, { label: '进行中', value: 'running' },
@@ -408,22 +411,24 @@ export default function Contests() {
               <div className="contest-day-head"><span className="contest-day-title">{group.label}</span><span className="contest-day-count">{group.items.length} 场</span></div>
               <Row gutter={[16, 16]}>{group.items.map(c => <Col xs={24} lg={12} xl={8} key={c.id}>
                 <CalendarCard contest={c} mode={c.startTimeIso && Date.parse(c.startTimeIso) + c.durationMinutes * 60_000 <= Date.now() ? 'finished' : c.startTimeIso && Date.parse(c.startTimeIso) <= Date.now() ? 'running' : 'upcoming'}
-                  fit={fit[c.id]} onTrain={() => openTraining(c)} followed busy={followBusy === c.id} onToggleFollow={() => void toggleFollow(c)} />
+                  fit={fit[c.id]} features={cardFeaturesFor(c.platform)} onOpenFeature={feature => openFeature(feature, c.id)} followed busy={followBusy === c.id} onToggleFollow={() => void toggleFollow(c)} />
               </Col>)}</Row>
             </section>)
             : tab === 'running' ? <Row gutter={[16, 16]}>{items.map(c => <Col xs={24} lg={12} xl={8} key={c.id}>
-              <CalendarCard contest={c} mode={tab} fit={fit[c.id]} onTrain={() => openTraining(c)}
+              <CalendarCard contest={c} mode={tab} fit={fit[c.id]} features={cardFeaturesFor(c.platform)} onOpenFeature={feature => openFeature(feature, c.id)}
                 followed={followedSet.has(c.id)} busy={followBusy === c.id} onToggleFollow={() => void toggleFollow(c)} />
             </Col>)}</Row>
               : groupContestsByDay(items).map(group => <section className="contest-day-section" key={group.key}>
                 <div className="contest-day-head"><span className="contest-day-title">{group.label}</span><span className="contest-day-count">{group.items.length} 场</span></div>
                 <Row gutter={[16, 16]}>{group.items.map(c => <Col xs={24} lg={12} xl={8} key={c.id}><CalendarCard contest={c} mode={tab} fit={fit[c.id]}
-                  onTrain={() => openTraining(c)} followed={followedSet.has(c.id)} busy={followBusy === c.id}
+                  features={cardFeaturesFor(c.platform)} onOpenFeature={feature => openFeature(feature, c.id)} followed={followedSet.has(c.id)} busy={followBusy === c.id}
                   onToggleFollow={() => void toggleFollow(c)} /></Col>)}</Row>
               </section>)}
       {ready && total > PAGE_SIZE && tab !== 'followed' && <div className="contest-pagination"><Pagination current={page} total={total} pageSize={PAGE_SIZE}
         showSizeChanger={false} showLessItems onChange={value => setView({ page: value })} showTotal={count => `共 ${count} 场`} /></div>}
       {analysisContest && <ContestAnalysisModal contest={analysisContest} onClose={() => setAnalysisContest(null)} />}
+      <FeatureModal feature={activeFeature?.feature ?? null} contestId={activeFeature?.contestId} open={activeFeature !== null}
+        onClose={() => setActiveFeature(null)} />
     </div>
   )
 }
@@ -469,11 +474,14 @@ function ParticipationCard({ contest: c, onReview, onAnalyze, onSubmissions }: {
   </Card>
 }
 
-function CalendarCard({ contest: c, mode, followed = false, busy = false, onToggleFollow, fit, onTrain }: {
+function CalendarCard({ contest: c, mode, followed = false, busy = false, onToggleFollow, fit, features, onOpenFeature }: {
   contest: ContestInfo; mode: Exclude<ContestTab, 'participated' | 'followed'>
   /** 已关注（实心 ★）；未传 = 该页签不显示关注按钮 */
   followed?: boolean; busy?: boolean; onToggleFollow?: () => void
-  fit?: { label: string; basis: string }; onTrain?: () => void
+  fit?: { label: string; basis: string }
+  /** 由功能插件提供的卡片操作（如「虚拟参赛」）；没有安装对应插件时为空 */
+  features?: FeatureDescriptor[]
+  onOpenFeature?: (feature: FeatureDescriptor) => void
 }) {
   return <Card size="small" className="contest-card">
     <div className="today-problem-head">
@@ -493,8 +501,9 @@ function CalendarCard({ contest: c, mode, followed = false, busy = false, onTogg
       {fit && <Tooltip title={fit.basis}><Tag color={fit.label === '适合训练' ? 'success' : 'default'}>{fit.label}</Tag></Tooltip>}
       {c.ratedRange && <Tag title="平台公布的计分区间">计分范围 {c.ratedRange}</Tag>}
     </div>}
-    {mode === 'finished' && ['codeforces', 'atcoder', 'nowcoder', 'luogu'].includes(c.platform) && onTrain && <div className="contest-card-actions">
-      <Button type="link" size="small" icon={<ClockCircleOutlined />} onClick={onTrain}>虚拟参赛</Button>
+    {mode === 'finished' && (features?.length ?? 0) > 0 && <div className="contest-card-actions">
+      {features!.map(feature => <Button key={feature.id} type="link" size="small" icon={<ClockCircleOutlined />}
+        onClick={() => onOpenFeature?.(feature)}>{feature.label}</Button>)}
     </div>}
   </Card>
 }

@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, App, Button, Input, Modal, Space, Tag, Typography } from 'antd'
-import { CodeOutlined } from '@ant-design/icons'
+import { ClockCircleOutlined, CodeOutlined } from '@ant-design/icons'
 import { isTauriShell } from '../externalLinks'
+import { get } from '../api'
+import CodeEditor from './CodeEditor'
+import type { TrainingSession } from '../../../shared/src/training.ts'
 
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>
 type RunResult = { mode?: string; result?: { ok: boolean; timedOut?: boolean; stdout?: string; stderr?: string; code?: number | null; stress?: boolean; completed?: number; mismatch?: unknown; matches?: boolean }; stage?: string; stdout?: string; stderr?: string }
@@ -13,10 +16,22 @@ function invoke(): Invoke | null {
 
 const SAMPLE = '#include <bits/stdc++.h>\nusing namespace std;\nint main(){ long long x; if(cin>>x) cout<<x*x<<"\\n"; }'
 
+function remainingLabel(deadlineAt: string, now: number): string {
+  const seconds = Math.max(0, Math.ceil((Date.parse(deadlineAt) - now) / 1000))
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((value) => String(value).padStart(2, '0')).join(':')
+}
+
 /** 桌面端本地编译运行入口。源码和输入只发给本机 Tauri command，不经过服务器。 */
-export default function LocalCodeRunner() {
+export default function LocalCodeRunner({ open: controlledOpen, onOpenChange, showTrigger = true }: {
+  /** 受控模式：插件宿主等外部入口打开弹窗时传入 */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** 是否显示组件自带的「本地编译运行」按钮 */
+  showTrigger?: boolean
+} = {}) {
   const { message } = App.useApp()
-  const [open, setOpen] = useState(false)
+  const [innerOpen, setInnerOpen] = useState(false)
   const [cwd, setCwd] = useState('')
   const [source, setSource] = useState(SAMPLE)
   const [input, setInput] = useState('')
@@ -27,7 +42,39 @@ export default function LocalCodeRunner() {
   const [iterations, setIterations] = useState('100')
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<RunResult | null>(null)
+  const [virtualSession, setVirtualSession] = useState<TrainingSession | null>(null)
+  const [now, setNow] = useState(Date.now())
   const desktop = isTauriShell()
+  const open = controlledOpen ?? innerOpen
+
+  function setOpen(value: boolean) {
+    if (controlledOpen === undefined) setInnerOpen(value)
+    onOpenChange?.(value)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    const loadVirtualSession = async () => {
+      try {
+        const { sessions } = await get<{ sessions: TrainingSession[] }>('/api/training/sessions/recent/virtual')
+        if (!active) return
+        setVirtualSession(sessions.find((session) => session.status !== 'finished') ?? null)
+        setNow(Date.now())
+      } catch {
+        // 浏览器版未登录、后端不可用或没有虚拟参赛功能时不显示倒计时，不影响本地编译。
+        if (active) setVirtualSession(null)
+      }
+    }
+    void loadVirtualSession()
+    const tick = window.setInterval(() => setNow(Date.now()), 1000)
+    const poll = window.setInterval(() => void loadVirtualSession(), 15_000)
+    return () => {
+      active = false
+      window.clearInterval(tick)
+      window.clearInterval(poll)
+    }
+  }, [open])
 
   async function run() {
     const call = invoke()
@@ -52,30 +99,47 @@ export default function LocalCodeRunner() {
   }
 
   return <>
-    <Button size="small" icon={<CodeOutlined />} onClick={() => setOpen(true)}>本地编译运行</Button>
+    {showTrigger && <Button size="small" icon={<CodeOutlined />} onClick={() => setOpen(true)}>本地编译运行</Button>}
     <Modal open={open} onCancel={() => setOpen(false)} footer={null} width={920} title="本地编译运行（桌面版）" destroyOnHidden>
       <Space direction="vertical" style={{ width: '100%' }} size="middle">
         {!desktop && <Alert type="info" showIcon message="当前是浏览器版" description="为避免网页获得本机执行权限，编译、运行与对拍只在 Windows 桌面壳中提供。" />}
         {desktop && <Alert type="warning" showIcon message="本地代码会以当前 Windows 用户权限执行" description="请只运行自己信任的源码。当前提供超时终止，但不提供独立容器、网络隔离或可靠内存上限。不要运行来源不明的程序。" />}
         <Typography.Text type="secondary">选择一个本机工作目录（例如 D:\\code\\demo）。程序会在该目录的 .icpc-workbench-run 临时目录编译，结束后清理源码与可执行文件。</Typography.Text>
         <Space.Compact style={{ width: '100%' }}><Input aria-label="工作目录" value={cwd} onChange={e => setCwd(e.target.value)} placeholder="选择工作目录或填写绝对路径" /><Button onClick={() => void chooseDirectory()}>选择文件夹</Button></Space.Compact>
-        <Input.TextArea aria-label="C++ 源码" value={source} onChange={e => setSource(e.target.value)} rows={12} spellCheck={false} style={{ fontFamily: 'var(--font-mono, monospace)' }} />
+        <div>
+          <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 6 }}>C++ 源码 · 支持语法高亮与 Tab 关键字补全</Typography.Text>
+          <CodeEditor ariaLabel="C++ 源码" language="cpp" value={source} onChange={setSource} height={260} placeholder="C++ 源码" enableCppCompletion />
+        </div>
         <Input.TextArea aria-label="期望输出" value={expected} onChange={e => setExpected(e.target.value)} rows={2} placeholder="可选：样例期望输出，留空则只运行" />
         <details><summary>随机对拍设置（可选）</summary><Space direction="vertical" style={{ width: '100%', marginTop: 8 }}>
           <Typography.Text type="secondary">生成器需从标准输入读取轮次编号并向标准输出生成一组输入。程序将与暴力对照程序比较标准输出。</Typography.Text>
-          <Input.TextArea aria-label="随机数据生成器" value={generator} onChange={e => setGenerator(e.target.value)} rows={5} placeholder="C++ 随机数据生成器" />
-          <Input.TextArea aria-label="暴力对照程序" value={referenceSource} onChange={e => setReferenceSource(e.target.value)} rows={5} placeholder="C++ 暴力解" />
+          <CodeEditor ariaLabel="随机数据生成器" language="cpp" value={generator} onChange={setGenerator} height={150} placeholder="C++ 随机数据生成器" enableCppCompletion />
+          <CodeEditor ariaLabel="暴力对照程序" language="cpp" value={referenceSource} onChange={setReferenceSource} height={150} placeholder="C++ 暴力解" enableCppCompletion />
         </Space></details>
-        <Space wrap style={{ width: '100%' }}>
-          <Input aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} placeholder="标准输入" style={{ minWidth: 260 }} />
-          <Input aria-label="超时毫秒" value={timeoutMs} onChange={e => setTimeoutMs(e.target.value)} addonAfter="ms" style={{ width: 150 }} />
-          {generator && referenceSource && <Input aria-label="对拍轮数" value={iterations} onChange={e => setIterations(e.target.value)} addonAfter="轮" style={{ width: 130 }} />}
-          <Button type="primary" loading={running} disabled={!cwd.trim() || !source.trim()} onClick={() => void run()}>编译并运行</Button>
-        </Space>
+        <div className="local-runner-actions">
+          <div className="local-runner-controls">
+            <Space wrap>
+              <Input aria-label="标准输入" value={input} onChange={e => setInput(e.target.value)} placeholder="标准输入" style={{ minWidth: 260 }} />
+              <Input aria-label="超时毫秒" value={timeoutMs} onChange={e => setTimeoutMs(e.target.value)} addonAfter="ms" style={{ width: 150 }} />
+              {generator && referenceSource && <Input aria-label="对拍轮数" value={iterations} onChange={e => setIterations(e.target.value)} addonAfter="轮" style={{ width: 130 }} />}
+              <Button type="primary" loading={running} disabled={!cwd.trim() || !source.trim()} onClick={() => void run()}>编译并运行</Button>
+            </Space>
+          </div>
+          {virtualSession && <VirtualCountdown session={virtualSession} now={now} />}
+        </div>
         {result && <CardResult result={result} />}
       </Space>
     </Modal>
   </>
+}
+
+function VirtualCountdown({ session, now }: { session: TrainingSession; now: number }) {
+  const left = Date.parse(session.deadlineAt) - now
+  const elapsed = session.status === 'elapsed' || left <= 0
+  return <span className={`local-runner-countdown${left <= 5 * 60_000 ? ' is-urgent' : ''}`} title={session.title}>
+    <ClockCircleOutlined />
+    {elapsed ? '虚拟参赛 · 待结算' : <>虚拟参赛剩余 <strong>{remainingLabel(session.deadlineAt, now)}</strong></>}
+  </span>
 }
 
 function CardResult({ result }: { result: RunResult }) {

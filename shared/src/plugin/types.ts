@@ -15,12 +15,12 @@ import type { PlatformMeta } from '../platforms/def.ts';
  * 旧插件应被明确拒绝并提示「需要更高版本的工作台」，而不是加载后运行期崩。
  *
  * 历史：
- * - 1：初版（platform / ai-provider / review-scheduler 三类）
+ * - 1：初版（platform / ai-provider / review-scheduler / feature 四类）
  */
 export const PLUGIN_API_VERSION = 1;
 
-/** 插件种类：三类接口**分开定义**，互不兼容（见 §8） */
-export const PLUGIN_KINDS = ['platform', 'ai-provider', 'review-scheduler'] as const;
+/** 插件种类：四类接口**分开定义**，互不兼容（见 §8） */
+export const PLUGIN_KINDS = ['platform', 'ai-provider', 'review-scheduler', 'feature'] as const;
 export type PluginKind = (typeof PLUGIN_KINDS)[number];
 
 /** 插件 id：小写字母开头，允许小写字母数字与 - _ . ；也可带 npm 风格的 scope（@acme/xxx） */
@@ -79,6 +79,38 @@ export interface PluginReviewSchedulerSpec {
 }
 
 /**
+ * 功能插件段。
+ *
+ * 功能插件把一块**独立的用户功能**从主程序里拆出来：宿主只保留通用的功能运行框架，
+ * 插件负责自己的入口（按钮出现在哪个界面插槽）、自己的浏览器端界面模块，以及自己的
+ * 服务端接口。装卸插件就等同于装卸这项功能。
+ */
+export interface PluginFeatureSpec {
+  /** 功能 id（全局唯一，宿主按它挂载 UI 与服务端接口） */
+  id: string;
+  /** 界面显示名，如「虚拟参赛」 */
+  label: string;
+  /** 一句话说明（插件页 / 功能入口的提示） */
+  description?: string;
+  /**
+   * 在宿主界面上的入口插槽。页面按插槽渲染按钮，点击后加载 feature.ui。
+   * - contests.toolbar：赛事中心页头
+   * - contests.finishedCard：赛事中心「最近结束」卡片
+   */
+  surfaces: Array<'contests.toolbar' | 'contests.finishedCard'>;
+  /**
+   * 可选：只在指定平台的赛事卡片上显示入口（平台 id 由运行时插件提供）。
+   * 不填 = 所有平台都显示；页头工具栏入口不受此限制。
+   */
+  platforms?: string[];
+  /**
+   * 浏览器端入口模块（相对插件目录的 .js / .mjs），必须导出
+   * `mount(container, context)`；可选导出 `unmount(container)`。
+   */
+  ui: string;
+}
+
+/**
  * 插件清单（plugin.json）。
  *
  * 字段全部为 JSON 可表示类型 —— 清单必须能原样写盘并参与签名摘要的计算。
@@ -103,6 +135,8 @@ export interface PluginManifest {
   aiProvider?: PluginAiProviderSpec;
   /** kind=review-scheduler 时必填 */
   reviewScheduler?: PluginReviewSchedulerSpec;
+  /** kind=feature 时必填 */
+  feature?: PluginFeatureSpec;
 }
 
 /** 校验结果：errors 为非空数组即不可安装 */
@@ -115,6 +149,7 @@ const KIND_SPEC_KEY: Record<PluginKind, keyof PluginManifest> = {
   platform: 'platform',
   'ai-provider': 'aiProvider',
   'review-scheduler': 'reviewScheduler',
+  feature: 'feature',
 };
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -311,6 +346,34 @@ export function validatePluginManifest(
         if (typeof spec.label !== 'string' || spec.label.trim() === '') errors.push('reviewScheduler.label 缺失');
         if (spec.deterministic !== true) {
           errors.push('reviewScheduler.deterministic 必须为 true（排期结果必须可复现）');
+        }
+      }
+    } else if (key === 'feature') {
+      if (!isPlainObject(spec)) {
+        errors.push('缺少 feature 段');
+      } else {
+        if (typeof spec.id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(spec.id)) {
+          errors.push('feature.id 非法（小写字母开头，可含数字与 -）');
+        }
+        if (typeof spec.label !== 'string' || spec.label.trim() === '') errors.push('feature.label 缺失');
+        if (spec.description !== undefined && typeof spec.description !== 'string') {
+          errors.push('feature.description 必须是字符串');
+        }
+        const surfaces = spec.surfaces;
+        const SURFACES = ['contests.toolbar', 'contests.finishedCard'];
+        if (!Array.isArray(surfaces) || surfaces.length === 0 || surfaces.some((s) => typeof s !== 'string' || !SURFACES.includes(s))) {
+          errors.push(`feature.surfaces 必须是 ${SURFACES.join(' / ')} 组成的非空数组`);
+        }
+        if (
+          spec.platforms !== undefined &&
+          (!Array.isArray(spec.platforms) ||
+            spec.platforms.length === 0 ||
+            spec.platforms.some((p) => typeof p !== 'string' || !PLUGIN_PLATFORM_ID_RE.test(p)))
+        ) {
+          errors.push('feature.platforms 必须是由合法平台 id 组成的非空数组');
+        }
+        if (typeof spec.ui !== 'string' || !isSafeRelPath(spec.ui) || !/\.(mjs|js)$/i.test(spec.ui)) {
+          errors.push('feature.ui 必须是插件目录内的 .js / .mjs 相对路径（不得含 ..）');
         }
       }
     }

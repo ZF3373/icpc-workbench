@@ -26,6 +26,7 @@ import {
   listLoadedPlugins,
   listPluginAiProviders,
   listReviewSchedulers,
+  listFeatureDescriptors,
   loadPlugin,
   unloadPlugin,
   setPluginActive,
@@ -68,6 +69,10 @@ export function pluginsRoutes(db: Db, opts: { dataDir: string }): express.Router
     platformIds:
       p.manifest?.kind === 'platform' && p.manifest.platform
         ? [p.manifest.platform.meta.id]
+        : [],
+    featureIds:
+      p.manifest?.kind === 'feature' && p.manifest.feature
+        ? [p.manifest.feature.id]
         : [],
   });
 
@@ -264,8 +269,10 @@ export function pluginsRoutes(db: Db, opts: { dataDir: string }): express.Router
           id: p.manifest.id,
           kind: p.manifest.kind,
           platformIds: p.platformIds,
+          featureIds: p.featureIds,
           hosts: p.hosts,
         })),
+        features: listFeatureDescriptors(),
         aiProviders: listPluginAiProviders().map((p) => ({
           id: p.id,
           label: p.label,

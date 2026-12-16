@@ -34,11 +34,12 @@ function tmpData(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'icpc-bundled-test-'));
 }
 
-test('随应用附带的插件清单：12 个官方 OJ，包与 sha256 都在位', () => {
+test('随应用附带的插件清单：12 个官方 OJ + 1 个功能插件，包与 sha256 都在位', () => {
   const index = readBundledIndex(BUNDLED_DIR);
-  assert.equal(index.length, 12, `应有 12 个随应用插件，实际 ${index.length}`);
+  assert.equal(index.length, 13, `应有 13 个随应用插件，实际 ${index.length}`);
   const ids = index.map((p) => p.id).sort();
   assert.deepEqual(ids, [
+    'icpc-feature-virtual-contest',
     'icpc-oj-atcoder',
     'icpc-oj-codeforces',
     'icpc-oj-daimayuan',
@@ -56,22 +57,26 @@ test('随应用附带的插件清单：12 个官方 OJ，包与 sha256 都在位
     assert.ok(fs.existsSync(path.join(BUNDLED_DIR, p.file)), `${p.file} 应随包分发`);
     assert.match(p.sha256, /^[0-9a-f]{64}$/, `${p.id} 清单里应有 sha256`);
     assert.ok(p.size > 0);
+    assert.ok(
+      p.kind !== undefined && ['platform', 'feature', 'ai-provider', 'review-scheduler'].includes(p.kind),
+      `${p.id} 清单里应有合法的插件类型`,
+    );
   }
 });
 
-test('首启播种：12 个插件一次装好（验签通过），再跑一次全部跳过', async () => {
+test('首启播种：13 个插件一次装好（验签通过），再跑一次全部跳过', async () => {
   const db = createDb(':memory:');
   const dataDir = tmpData();
   try {
     const first = await seedBundledPlugins(db, dataDir, { dir: BUNDLED_DIR });
     assert.deepEqual(first.failed, [], `不应有安装失败: ${JSON.stringify(first.failed)}`);
-    assert.equal(first.installed.length, 12);
-    assert.equal(listInstalledPlugins(db, dataDir).length, 12);
+    assert.equal(first.installed.length, 13);
+    assert.equal(listInstalledPlugins(db, dataDir).length, 13);
 
     // 幂等：第二次全部已在位 → 不动任何文件
     const second = await seedBundledPlugins(db, dataDir, { dir: BUNDLED_DIR });
     assert.deepEqual(second.installed, []);
-    assert.equal(second.skipped.length, 12);
+    assert.equal(second.skipped.length, 13);
   } finally {
     db.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -103,7 +108,7 @@ test('尊重卸载：用户卸载过的插件不会被下次启动自动装回�
 
     // 状态视图：previouslyInstalled 让界面能区分「从没装过」与「你卸载过」
     const status = listBundledPlugins(db, dataDir, BUNDLED_DIR);
-    assert.equal(status.length, 12);
+    assert.equal(status.length, 13);
     const luogu = status.find((p) => p.id === 'icpc-oj-luogu')!;
     assert.equal(luogu.installed, true);
     assert.equal(luogu.previouslyInstalled, true);

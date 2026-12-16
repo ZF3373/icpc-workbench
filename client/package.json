@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "^5.6.1",
+    "@codemirror/autocomplete": "^6.20.3",
     "@codemirror/commands": "^6.11.0",
     "@codemirror/lang-cpp": "^6.0.3",
     "@codemirror/lang-markdown": "^6.5.2",
