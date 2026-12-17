@@ -42,6 +42,7 @@ import {
   seedBundledPlugins,
 } from '../plugins/index.ts';
 import { PLUGIN_API_VERSION } from '../../../shared/src/index.ts';
+import { compareVersions } from '../version.ts';
 import { listPlatformDescriptors } from '../platform/index.ts';
 import { listRuntimeHostIntervals } from '../net/hostThrottle.ts';
 
@@ -135,11 +136,16 @@ export function pluginsRoutes(db: Db, opts: { dataDir: string }): express.Router
         stale: reg.stale,
         error: reg.error ?? null,
         fetchedAt: reg.fetchedAt ?? null,
-        plugins: reg.plugins.map((p) => ({
-          ...p,
-          installed: installed.has(p.id),
-          installedVersion: installed.get(p.id)?.version ?? null,
-        })),
+        plugins: reg.plugins.map((p) => {
+          const installedVersion = installed.get(p.id)?.version ?? null;
+          return {
+            ...p,
+            installed: installed.has(p.id),
+            installedVersion,
+            /** 已装版本比官方源版本低 = 有新版可更新（界面把「重新安装」按钮显示为「更新插件」） */
+            hasUpdate: installedVersion !== null && compareVersions(p.version, installedVersion) > 0,
+          };
+        }),
       });
     }),
   );

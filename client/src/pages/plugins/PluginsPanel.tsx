@@ -41,6 +41,7 @@ import {
 } from '../../plugins'
 import { refreshPlatformCatalog } from '../../platformCatalog'
 import { refreshFeatureCatalog } from '../../features'
+import { hasPluginUpdate } from './pluginUpdate'
 
 const KIND_ORDER = ['platform', 'feature', 'ai-provider', 'review-scheduler'] as const
 type PluginKindKey = (typeof KIND_ORDER)[number]
@@ -203,10 +204,11 @@ export default function PluginsPanel() {
   }
 
   const doInstallOfficial = async (p: OfficialPlugin) => {
+    const update = p.hasUpdate === true || hasPluginUpdate(p)
     setBusy(p.id)
     try {
       await installOfficialPlugin(p.id, p.installed)
-      message.success(`已安装 ${p.name} ${p.version}`)
+      message.success(update ? `已更新 ${p.name} → ${p.version}` : `已安装 ${p.name} ${p.version}`)
       await afterChange()
       await loadOfficial()
     } catch (e) {
@@ -414,34 +416,38 @@ export default function PluginsPanel() {
     )
   }
 
-  const renderOfficial = (p: OfficialPlugin) => (
-    <List.Item
-      key={p.id}
-      actions={[
-        <Button
-          key="install"
-          size="small"
-          type="primary"
-          icon={<DownloadOutlined />}
-          loading={busy === p.id}
-          onClick={() => void doInstallOfficial(p)}
-        >
-          {p.installed ? '重新安装' : '安装'}
-        </Button>,
-      ]}
-    >
-      <List.Item.Meta
-        title={
-          <Space size={6} wrap>
-            <Text strong>{p.name}</Text>
-            <Tag color="blue">{p.version}</Tag>
-            {p.installed && <Tag color="green">已安装 {p.installedVersion}</Tag>}
-          </Space>
-        }
-        description={<span style={{ fontSize: 12 }}>{p.description ?? ''}</span>}
-      />
-    </List.Item>
-  )
+  const renderOfficial = (p: OfficialPlugin) => {
+    const update = p.hasUpdate === true || hasPluginUpdate(p)
+    return (
+      <List.Item
+        key={p.id}
+        actions={[
+          <Button
+            key="install"
+            size="small"
+            type="primary"
+            icon={update ? <ReloadOutlined /> : <DownloadOutlined />}
+            loading={busy === p.id}
+            onClick={() => void doInstallOfficial(p)}
+          >
+            {update ? '更新插件' : p.installed ? '重新安装' : '安装'}
+          </Button>,
+        ]}
+      >
+        <List.Item.Meta
+          title={
+            <Space size={6} wrap>
+              <Text strong>{p.name}</Text>
+              <Tag color="blue">{p.version}</Tag>
+              {p.installed && <Tag color="green">已安装 {p.installedVersion}</Tag>}
+              {update && <Tag color="orange">有新版本</Tag>}
+            </Space>
+          }
+          description={<span style={{ fontSize: 12 }}>{p.description ?? ''}</span>}
+        />
+      </List.Item>
+    )
+  }
 
   function filterItems<T extends { kind?: string }>(items: T[]): T[] {
     return kindFilter === 'all' ? items : items.filter((item) => item.kind === kindFilter)

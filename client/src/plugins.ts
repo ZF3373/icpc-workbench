@@ -67,6 +67,8 @@ export interface OfficialPlugin {
   apiVersion: number
   installed: boolean
   installedVersion: string | null
+  /** 已安装且官方源版本更高（可更新）；旧版服务端可能缺省，前端会自行比较 */
+  hasUpdate?: boolean
 }
 
 export interface OfficialPluginsResponse {
