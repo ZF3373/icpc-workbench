@@ -23,6 +23,7 @@ import { selectBlindSpotSeeds } from '../today/blindspots.ts';
 import { listDueReviewItems } from '../reviews/query.ts';
 import { listTodayTasks } from '../plans/todayTasks.ts';
 import { IDENTITY_COLUMN_SQL, problemIdentity } from '../problems/identity.ts';
+import { enabledPlatformIds } from '../db/settings.ts';
 import type { TodayBandKey, TodayProblem } from '../../../shared/src/index.ts';
 
 /** 每档默认题量：巩固 2 / 同段 3 / 挑战 1（cf-compass 同段承担主训练量） */
@@ -119,9 +120,13 @@ export function todayRoutes(db: Db): Router {
         }
       >;
     const plannedKeys = new Set(planTasks.filter((t) => t.platform && t.problem_key).map((t) => problemIdentity({ platform: t.platform!, problemKey: t.problem_key! })));
+    // 已卸载 / 已停用的平台不再参与推荐：插件卸载只摘平台注册，题目行按设计保留在库里
+    // （历史数据仍可查看），但绝不能继续被「今日推荐」推出来。与训练候选池 candidatePool 同口径。
+    const enabledPlatforms = new Set(enabledPlatformIds(db));
     // 同题只保留一个入口，优先原生平台；镜像也共用冷却、复习与计划排除。
     const unique = new Map<string, typeof candidates[number]>();
     for (const c of candidates) {
+      if (!enabledPlatforms.has(c.platform)) continue;
       const identity = problemIdentity({ platform: c.platform, problemKey: c.problem_key });
       if (plannedKeys.has(identity)) continue;
       const previous = unique.get(identity);
