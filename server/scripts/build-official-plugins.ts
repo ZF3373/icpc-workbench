@@ -117,23 +117,22 @@ const REQUIRED_CAPS: Record<string, string[]> = {
   nowcoder: ['adapter', 'bankFetcher', 'metaFetcher', 'calendar', 'participation', 'statement'],
   daimayuan: ['adapter', 'bankFetcher', 'metaFetcher', 'calendar', 'statement'],
   dashoj: ['adapter', 'bankFetcher', 'metaFetcher', 'calendar', 'statement'],
-  shumeng: ['adapter', 'bankFetcher', 'metaFetcher', 'statement'],
+  shumeng: ['adapter', 'bankFetcher', 'metaFetcher', 'calendar', 'statement'],
   jisuanke: ['adapter', 'bankFetcher', 'metaFetcher', 'calendar', 'participation', 'statement'],
   leetcode: ['adapter', 'bankFetcher', 'metaFetcher', 'calendar', 'statement'],
   // PTA：公开题集难度实测恒为 0（教师未标注）→ 没有难度回填来源
   pta: ['adapter', 'bankFetcher', 'calendar', 'statement'],
-  // QOJ：无公开题库页、无赛事日历；难度来自 ICPC/CCPC 榜单
-  qoj: ['adapter', 'metaFetcher', 'participation', 'statement'],
-  // VJudge：转发站，本身不提供题库 / 难度 / 日历
-  vjudge: ['adapter', 'statement'],
+  // QOJ：无公开题库页；赛事日历来自 /contests 页面；难度来自 ICPC/CCPC 榜单
+  qoj: ['adapter', 'metaFetcher', 'calendar', 'participation', 'statement'],
+  // VJudge：转发站，本身不提供题库 / 难度；赛事日历来自公开 /contest/data
+  vjudge: ['adapter', 'calendar', 'statement'],
 };
 
 /** 各平台**不应**出现的能力（声明了就说明移植时把不该带的东西带上了） */
 const FORBIDDEN_CAPS: Record<string, string[]> = {
   pta: ['metaFetcher'],
-  qoj: ['bankFetcher', 'calendar'],
-  vjudge: ['bankFetcher', 'metaFetcher', 'calendar', 'participation'],
-  shumeng: ['calendar'],
+  qoj: ['bankFetcher'],
+  vjudge: ['bankFetcher', 'metaFetcher', 'participation'],
 };
 
 /** 能力形状断言：缺一项 / 多一项都失败（装上才发现少个函数更难查） */

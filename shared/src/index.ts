@@ -540,7 +540,7 @@ export interface TodayPlan {
 // ---------- 赛事中心（多 OJ 公开赛事列表） ----------
 
 export interface ContestInfo {
-  /** 平台内唯一 ID：cf-2259 / at-abc380 / lg-353129 / nc-<id> / dmy-<docId>（代码源）/ lc-<slug>（LeetCode） */
+  /** 平台内唯一 ID：cf-2259 / at-abc380 / lg-353129 / nc-<id> / dmy-<docId>（代码源）/ lc-<slug>（LeetCode）/ qoj-<id> / vj-<id> */
   id: string;
   platform: PlatformId;
   name: string;

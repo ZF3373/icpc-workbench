@@ -3,6 +3,7 @@ import type { ContestAnalysisResponse, ParticipatedContest, PlatformId } from '.
 import { hasPlatform } from '../platform/index.ts';
 import { asyncHandler } from '../asyncHandler.ts';
 import { fetchAllContests, browseContests } from '../contests/index.ts';
+import { calendarSourceContext } from '../contests/calendarContext.ts';
 import { calendarCache } from '../contests/calendarCache.ts';
 import { deriveParticipatedContests } from '../contests/participated.ts';
 import { contestRatingStatus, deriveContestAnalysis } from '../contests/contestAnalysis.ts';
@@ -73,7 +74,7 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       .all(DEFAULT_USER_ID, item.contestKey, item.platform, item.problemKey) as Array<{ tag: string }>).map(row => row.tag);
 
   // GET /api/contests?type=upcoming|running|finished&platform=&limit=
-  // 聚合 Codeforces / AtCoder / 洛谷 / 牛客 / 代码源 / LeetCode / 计蒜客 / DashOJ / PTA 公开赛事
+  // 聚合 Codeforces / AtCoder / 洛谷 / 牛客 / 代码源 / LeetCode / 计蒜客 / DashOJ / PTA / QOJ / VJudge 公开赛事
   //（各源独立缓存 60 分钟，单源失败降级跳过）。
   // 响应附带 followed：当前用户已关注的赛事 id 集合（卡片上标 ★）；关注快照随日历刷新同步改期。
   r.get('/', asyncHandler(async (req, res) => {
@@ -85,7 +86,7 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       return res.status(400).json({ error: `platform 非法: ${platform}` });
     }
     try {
-      const { contests, failures } = await fetchAllContests(fetchFn, req.query.refresh === '1');
+      const { contests, failures } = await fetchAllContests(fetchFn, req.query.refresh === '1', calendarSourceContext(db));
       calendarCache.remember(db, contests);
       // 日历到手后把关注项的快照对齐（改期 / 改名 / 时间待定→已定）；顺带清理早已结束的关注
       syncFromCalendar(db, contests);

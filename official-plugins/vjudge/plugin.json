@@ -1,7 +1,7 @@
 {
   "id": "icpc-oj-vjudge",
   "name": "VJudge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "platform",
   "apiVersion": 1,
   "author": "ZF3373",
@@ -17,7 +17,8 @@
       "sync": "auto",
       "hasBank": false,
       "difficultyScale": "none",
-      "syncSources": ["practice"]
+      "syncSources": ["practice"],
+      "hasCalendar": true
     },
     "color": "#49b9aa",
     "hosts": {

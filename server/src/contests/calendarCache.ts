@@ -1,6 +1,7 @@
 import type { ContestInfo } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import { fetchAllContests } from './index.ts';
+import { calendarSourceContext } from './calendarContext.ts';
 
 /**
  * 赛事日历持久化缓存（SQLite + stale-while-revalidate）。
@@ -64,7 +65,7 @@ export function createCalendarCache(): CalendarCache {
     lastAttemptAt = Date.now();
     refreshing = (async () => {
       try {
-        const { contests } = await fetchAll();
+        const { contests } = await fetchAll(undefined, false, calendarSourceContext(db));
         persist(contests, db);
       } catch {
         // 拉取失败：保留内存与库里的旧值，退避后由下一次读取重新触发
@@ -105,7 +106,7 @@ export function createCalendarCache(): CalendarCache {
       if (Date.now() - lastAttemptAt < RETRY_BACKOFF_MS) return undefined;
       lastAttemptAt = Date.now();
       try {
-        const { contests } = await fetchAll();
+        const { contests } = await fetchAll(undefined, false, calendarSourceContext(db));
         persist(contests, db);
         return contests;
       } catch {

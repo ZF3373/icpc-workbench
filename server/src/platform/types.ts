@@ -66,8 +66,13 @@ export type MetaFetcher = (
   ctx: unknown,
 ) => Promise<PlatformProblemMeta | null>;
 
+/** 赛事日历取数上下文：需要登录态的日历源（如曙梦）用 readCredential 读平台级凭据（cookie.<id> / ua.<id>） */
+export interface CalendarSourceContext {
+  readCredential?: (platform: string) => { cookie: string; ua: string } | null;
+}
+
 /** 赛事日历来源：拉该平台的赛程（force = 忽略上游缓存） */
-export type CalendarSource = (fetchFn: typeof fetch, force: boolean) => Promise<ContestInfo[]>;
+export type CalendarSource = (fetchFn: typeof fetch, force: boolean, ctx?: CalendarSourceContext) => Promise<ContestInfo[]>;
 
 /** 参赛记录推导能力（数据来源侧：平台侧参赛列表 / 已加入比赛等） */
 export interface ParticipationSource {

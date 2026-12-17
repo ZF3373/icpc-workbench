@@ -47,33 +47,6 @@
       "size": 15424
     },
     {
-      "id": "icpc-oj-qoj",
-      "name": "QOJ",
-      "version": "1.0.0",
-      "kind": "platform",
-      "file": "icpc-oj-qoj-1.0.0.zip",
-      "sha256": "5ac1c10114504da50a71f39f7ab20b87e2d7a154b75bfb8d4bbbff3227956f32",
-      "size": 27748
-    },
-    {
-      "id": "icpc-oj-shumeng",
-      "name": "曙梦OJ",
-      "version": "1.0.0",
-      "kind": "platform",
-      "file": "icpc-oj-shumeng-1.0.0.zip",
-      "sha256": "5b8c568616e2ea9a486cb7060a6b7e91408cc8b57a02af916140e839355d0003",
-      "size": 25301
-    },
-    {
-      "id": "icpc-oj-vjudge",
-      "name": "VJudge",
-      "version": "1.0.0",
-      "kind": "platform",
-      "file": "icpc-oj-vjudge-1.0.0.zip",
-      "sha256": "18c0522e238829f967068e6e1301b54405797fa0daf933e07f6076e11edf745f",
-      "size": 9485
-    },
-    {
       "id": "icpc-oj-codeforces",
       "name": "Codeforces",
       "version": "1.0.1",
@@ -117,6 +90,33 @@
       "file": "icpc-feature-virtual-contest-1.0.1.zip",
       "sha256": "c802ae99c01651ed7d162134e759d1b612fa9966a81d443c9176f481690920cc",
       "size": 12695
+    },
+    {
+      "id": "icpc-oj-vjudge",
+      "name": "VJudge",
+      "version": "1.0.1",
+      "kind": "platform",
+      "file": "icpc-oj-vjudge-1.0.1.zip",
+      "sha256": "7847b869a2c1323dfacf281fec5505124143746769f70421ed0a0cc810fc4b6c",
+      "size": 10699
+    },
+    {
+      "id": "icpc-oj-shumeng",
+      "name": "曙梦OJ",
+      "version": "1.0.1",
+      "kind": "platform",
+      "file": "icpc-oj-shumeng-1.0.1.zip",
+      "sha256": "aaa3a17447975c810ab4a94d576c7edbd7b59d4df6c2167d1442e25e165a771b",
+      "size": 26387
+    },
+    {
+      "id": "icpc-oj-qoj",
+      "name": "QOJ",
+      "version": "1.0.1",
+      "kind": "platform",
+      "file": "icpc-oj-qoj-1.0.1.zip",
+      "sha256": "d18c4786e9b2ed212b9a645d9ef64f173b4b884870e420c745c21c610b7c9000",
+      "size": 28997
     }
   ]
 }

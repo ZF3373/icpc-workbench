@@ -190,6 +190,7 @@ export const qoj = definePlatform({
     difficultyScale: 'none',
     syncSources: ['none'],
     hasParticipation: true,
+    hasCalendar: true,
   },
   // QOJ / Universal Cup：暗色底可读的紫罗兰
   color: '#b18cff',
@@ -239,6 +240,7 @@ export const shumeng = definePlatform({
     // Hydro 任意页面都内嵌 window.UserContext（游客 _id=0/uname=Guest，登录后为真实 uid/uname），
     // 因此应用内登录后能直接反查账号并自动绑定，用户不必手填用户名。
     identify: true,
+    hasCalendar: true,
   },
   // 曙梦 OJ：品牌深蓝的亮化版（与 Codeforces 天蓝区分）
   color: '#8aa8ff',
@@ -293,6 +295,7 @@ export const vjudge = definePlatform({
     difficultyScale: 'none',
     // 按公开 status 分页拉取提交记录；不按比赛组织记录
     syncSources: ['practice'],
+    hasCalendar: true,
   },
   color: '#49b9aa',
   hosts: {

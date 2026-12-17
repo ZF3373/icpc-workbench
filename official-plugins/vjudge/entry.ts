@@ -14,6 +14,7 @@ import type { NormalizedSubmission } from '../../shared/src/index.ts';
 import { createVjudgeAdapter, enrichVjudgeRemoteIds } from '../../server/src/adapters/vjudge.ts';
 import { createHttpClient, PROD_RETRY } from '../../server/src/adapters/http.ts';
 import { createPluginThrottledFetch } from '../common/throttle.ts';
+import { fetchVjudgeContests } from '../../server/src/contests/vjudgeContests.ts';
 import { __setShellBridge, fetchPageViaAgent } from '../common/shims/qojAgent.ts';
 import { __setPlatformLister } from '../common/shims/platformRegistry.ts';
 import manifest from './plugin.json';
@@ -35,6 +36,8 @@ export function createPlatform(ctx: PluginContext): PluginPlatformModule {
       enrichSubmissions: (rows: PluginSubmission[]) =>
         enrichVjudgeRemoteIds(rows as unknown as NormalizedSubmission[]),
     } as unknown as PluginPlatformModule['adapter'],
+    // 赛事日历：/contest/data 公开 JSON（匿名可访问，无需登录/WebView）
+    calendar: (fetchFn, force) => fetchVjudgeContests(fetchFn, force),
     statement: { support: 'unsupported', unavailableReason: '该平台没有公开可抓的题面来源' },
   };
 }

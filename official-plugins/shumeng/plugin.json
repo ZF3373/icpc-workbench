@@ -1,7 +1,7 @@
 {
   "id": "icpc-oj-shumeng",
   "name": "曙梦OJ",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "platform",
   "apiVersion": 1,
   "author": "ZF3373",
@@ -18,7 +18,8 @@
       "hasBank": true,
       "difficultyScale": "hydro-1-10",
       "syncSources": ["none"],
-      "identify": true
+      "identify": true,
+      "hasCalendar": true
     },
     "color": "#8aa8ff",
     "hosts": {

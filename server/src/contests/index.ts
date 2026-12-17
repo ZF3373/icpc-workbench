@@ -1,9 +1,10 @@
 import { type ContestInfo, type PlatformId } from '../../../shared/src/index.ts';
 import { throttledFetch } from '../net/hostThrottle.ts';
 import { getPlatform, listPlatforms } from '../platform/index.ts';
+import type { CalendarSource, CalendarSourceContext } from '../platform/types.ts';
 
 /**
- * 多平台赛事聚合：Codeforces / AtCoder / 洛谷 / 牛客 / 计蒜客 / DashOJ / PTA / 代码源 / LeetCode。
+ * 多平台赛事聚合：Codeforces / AtCoder / 洛谷 / 牛客 / 计蒜客 / DashOJ / PTA / 代码源 / LeetCode / QOJ / VJudge。
  * 单一数据源失败只降级跳过（记入 failures），全部失败才报错。
  */
 
@@ -37,7 +38,7 @@ export interface AllContests {
  */
 export function calendarSources(): ReadonlyArray<{
   platform: string;
-  fetch: (f: typeof fetch, force: boolean) => Promise<ContestInfo[]>;
+  fetch: CalendarSource;
 }> {
   return listPlatforms()
     .filter((e) => e.caps.calendar !== undefined)
@@ -61,12 +62,13 @@ export function calendarSourcePlatforms(): ReadonlySet<PlatformId> {
 export async function fetchAllContests(
   fetchFn: typeof fetch = throttledFetch,
   force = false,
+  ctx?: CalendarSourceContext,
 ): Promise<AllContests> {
   // 始终拉全部来源（不按「已启用的平台」裁剪）：结果会整份写入日历缓存，
   // 而缓存还被赛后复盘（按时间窗归因历史比赛）与关注赛事改期使用；
   // 「未启用的平台不出现在赛事中心」在路由层按浏览结果过滤。
   const sources = calendarSources();
-  const results = await Promise.allSettled(sources.map((s) => s.fetch(fetchFn, force)));
+  const results = await Promise.allSettled(sources.map((s) => s.fetch(fetchFn, force, ctx)));
   const contests: ContestInfo[] = [];
   const failures: AllContests['failures'] = {};
   results.forEach((r, i) => {

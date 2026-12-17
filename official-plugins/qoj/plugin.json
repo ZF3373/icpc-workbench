@@ -1,7 +1,7 @@
 {
   "id": "icpc-oj-qoj",
   "name": "QOJ",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "platform",
   "apiVersion": 1,
   "author": "ZF3373",
@@ -18,7 +18,8 @@
       "hasBank": false,
       "difficultyScale": "none",
       "syncSources": ["none"],
-      "hasParticipation": true
+      "hasParticipation": true,
+      "hasCalendar": true
     },
     "color": "#b18cff",
     "hosts": {

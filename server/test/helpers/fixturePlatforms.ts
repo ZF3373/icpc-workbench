@@ -51,6 +51,9 @@ import { fetchLeetcodeContests } from '../../src/contests/leetcodeContests.ts';
 import { fetchLuoguContests } from '../../src/contests/luoguContests.ts';
 import { fetchNowcoderContests } from '../../src/contests/nowcoderContests.ts';
 import { fetchPtaContests } from '../../src/contests/ptaContests.ts';
+import { fetchQojContests } from '../../src/contests/qojContests.ts';
+import { fetchShumengContests } from '../../src/contests/shumengContests.ts';
+import { fetchVjudgeContests } from '../../src/contests/vjudgeContests.ts';
 import { registerPlatform } from '../../src/platform/registry.ts';
 import '../../src/platform/index.ts'; // 安装「平台运行时 ↔ DB」桥：建测试库时据此登记 platforms 行
 import type {
@@ -127,6 +130,10 @@ const CALENDAR_SOURCES: Record<string, CalendarSource> = {
   pta: fetchPtaContests,
   daimayuan: fetchDaimayuanContests,
   leetcode: fetchLeetcodeContests,
+  qoj: fetchQojContests,
+  shumeng: (fetchFn, force, ctx) =>
+    fetchShumengContests(fetchFn, force, ctx?.readCredential?.('shumeng')?.cookie ?? ''),
+  vjudge: fetchVjudgeContests,
 };
 
 const PARTICIPATION_SIGNALS: Record<string, { signal: string; requiresCredential?: boolean }> = {

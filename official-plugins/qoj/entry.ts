@@ -16,6 +16,7 @@ import { createHttpClient, PROD_RETRY } from '../../server/src/adapters/http.ts'
 import { COOKIE_FIELDS, CREDENTIAL_UA_FIELDS } from '../../shared/src/credentials.ts';
 import { qojTransportFetch } from '../common/qojTransport.ts';
 import { createExtraMetaFetcher } from '../common/metaExtra.ts';
+import { fetchQojContests, parseQojContestsPage } from '../../server/src/contests/qojContests.ts';
 import { __setShellBridge, fetchPageViaAgent } from '../common/shims/qojAgent.ts';
 import { __setDataDir } from '../common/shims/dataDir.ts';
 import manifest from './plugin.json';
@@ -33,6 +34,22 @@ export function createPlatform(ctx: PluginContext): PluginPlatformModule {
       fetchPage: (url, timeoutMs) => fetchPageViaAgent(url, timeoutMs, 'qoj'),
     }) as unknown as PluginPlatformModule['adapter'],
     metaFetcher: createExtraMetaFetcher('qoj', { hosts }),
+    // 赛事日历：优先走桌面壳同源代理（Cloudflare 把 cf_clearance 绑到签发客户端的 TLS 指纹，
+    // Node 直连常被拦）；无壳 / 代理不可用时回退 HTTP/1.1 传输层（与提交同步共用同一节流桶）
+    calendar: async (_fetchFn, force) => {
+      if (ctx.shell?.agentAlive('qoj')) {
+        try {
+          const page = await ctx.shell.fetchPage('qoj', 'https://qoj.ac/contests', 30_000);
+          if (page.status === 200) {
+            const contests = parseQojContestsPage(page.body);
+            if (contests.length > 0) return contests;
+          }
+        } catch {
+          /* 代理异常 → 回退直连 */
+        }
+      }
+      return fetchQojContests(qojTransportFetch(hosts), force);
+    },
     participation: { signal: 'joined-list', requiresCredential: true },
     statement: { support: 'unsupported', unavailableReason: '该平台没有公开可抓的题面来源' },
     credentialFields: COOKIE_FIELDS.qoj ?? [],

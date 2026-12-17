@@ -11,6 +11,7 @@ import { fetchShumengBank, type BankFetchOptions } from '../../server/src/adapte
 import { COOKIE_FIELDS } from '../../shared/src/credentials.ts';
 import { createPluginThrottledFetch } from '../common/throttle.ts';
 import { createExtraMetaFetcher } from '../common/metaExtra.ts';
+import { fetchShumengContests } from '../../server/src/contests/shumengContests.ts';
 import manifest from './plugin.json';
 
 export function createPlatform(_ctx: PluginContext): PluginPlatformModule {
@@ -21,6 +22,10 @@ export function createPlatform(_ctx: PluginContext): PluginPlatformModule {
     adapter: createShumengAdapter(http) as unknown as PluginPlatformModule['adapter'],
     bankFetcher: (fetchFn, opts) => fetchShumengBank(fetchFn as HttpInit, opts as BankFetchOptions | undefined),
     metaFetcher: createExtraMetaFetcher('shumeng', { hosts }),
+    // 赛事日历：曙梦的 /contest 需登录（Hydro JSON 接口），从上下文读平台级 cookie.shumeng 影子值；
+    // 未配置登录凭据时返回空表（不报失败）
+    calendar: (fetchFn, force, ctx) =>
+      fetchShumengContests(fetchFn, force, ctx?.readCredential?.('shumeng')?.cookie ?? ''),
     statement: { support: 'unsupported', unavailableReason: '该平台没有公开可抓的题面来源' },
     credentialFields: COOKIE_FIELDS.shumeng ?? [],
   };

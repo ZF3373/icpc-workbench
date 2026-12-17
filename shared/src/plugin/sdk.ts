@@ -242,6 +242,11 @@ export interface PluginProblemMeta {
   noSource?: boolean;
 }
 
+/** 赛事日历取数上下文（与 server/src/platform/types.ts 的 CalendarSourceContext 同构） */
+export interface PluginCalendarContext {
+  readCredential?: (platform: string) => { cookie: string; ua: string } | null;
+}
+
 /** 平台插件 createPlatform() 的返回值：**没有的能力直接不给** */
 export interface PluginPlatformModule {
   adapter?: PluginAdapter;
@@ -258,8 +263,8 @@ export interface PluginPlatformModule {
    * `cookie.<id>` / `ua.<id>`，回填链路里读比赛页等非账号场景用）。
    */
   metaFetcher?: (problemKey: string, ctx: unknown) => Promise<PluginProblemMeta | null>;
-  /** 赛事日历 */
-  calendar?: (fetchFn: typeof fetch, force: boolean) => Promise<unknown[]>;
+  /** 赛事日历（第三参：需要登录态的日历源用它读平台级凭据） */
+  calendar?: (fetchFn: typeof fetch, force: boolean, ctx?: PluginCalendarContext) => Promise<unknown[]>;
   /** 参赛记录能力声明（signal 与 participated.ts 的 ParticipationSignal 同义） */
   participation?: { signal: string; requiresCredential?: boolean };
   /** 题面抓取能力 */
