@@ -70,6 +70,7 @@ import {
   type TemplateOrderMode,
 } from '../templateOrder.ts'
 import { CP_ALGORITHMS, buildArticleAskText } from '../../../shared/src/readingRefs.ts'
+import { oiWikiLinksForTemplate, resourceLinksForTemplate } from '../../../shared/src/resourceLinks.ts'
 import { openExternal } from '../externalLinks'
 import type { TemplateCategoryInfo, TemplateContentInfo, TemplateExampleInfo, TemplateItemInfo, TemplatesResponse, TemplateStatus } from '../types'
 import type { ReadingArticleInfo } from '../types'
@@ -156,11 +157,11 @@ function ReadingRefsPanel({
               type="button"
               className="reading-panel-link"
               onClick={() => void openExternal(article.url)}
-              title={`在系统浏览器打开原文：${article.titleEn}`}
+              title={`在系统浏览器打开原文：${article.titleEn ?? article.title}`}
             >
               <LinkOutlined />
               <span className="reading-panel-title">{article.title}</span>
-              <span className="reading-panel-en">{article.titleEn}</span>
+              {article.titleEn && article.titleEn !== article.title && <span className="reading-panel-en">{article.titleEn}</span>}
             </button>
             <Tooltip title="让 AI 读原文后用中文讲解，可结合你的弱项画像">
               <button
@@ -178,9 +179,34 @@ function ReadingRefsPanel({
         ))}
       </div>
       <p className="reading-panel-foot">
-        英文原文 · 内容授权 {CP_ALGORITHMS.license}；只做外链引用，不收录原文。
+        内容授权：cp-algorithms（英文）{CP_ALGORITHMS.license} · OI Wiki（中文）CC BY-SA 4.0；只做外链引用，不收录原文。
       </p>
     </div>
+  )
+}
+
+/** 模板阅读弹窗的「参考资料（外链）」：逐讲 OI Wiki 词条 + Library Checker 验证题 + visualgo 可视化。 */
+function TemplateReferenceLinks({ templateId }: { templateId: string }) {
+  const wiki = oiWikiLinksForTemplate(templateId)
+  const extra = resourceLinksForTemplate(templateId)
+  if (wiki.length === 0 && extra.length === 0) return null
+  return (
+    <section className="template-viewer-refs">
+      <div className="template-doc-label">参考资料（外链）</div>
+      <div className="template-viewer-ref-list">
+        {wiki.map((item) => (
+          <a key={item.url} className="template-viewer-ref" href={item.url} target="_blank" rel="noreferrer">
+            <LinkOutlined /> OI Wiki · {item.title} ↗
+          </a>
+        ))}
+        {extra.map((item) => (
+          <a key={item.url} className="template-viewer-ref" href={item.url} target="_blank" rel="noreferrer">
+            <LinkOutlined /> {item.label} ↗
+          </a>
+        ))}
+      </div>
+      <p className="template-viewer-ref-note">只做外链引用，不收录原文。OI Wiki · CC BY-SA 4.0；Library Checker · Apache-2.0；VisuAlgo 仅链接引用（须署名）。</p>
+    </section>
   )
 }
 
@@ -947,7 +973,7 @@ export default function Templates() {
             <Popover
               trigger="click"
               placement="bottomRight"
-              title={`延伸阅读 · ${CP_ALGORITHMS.name}`}
+              title="延伸阅读"
               content={<ReadingRefsPanel articles={cat!.refs!} onAsk={askArticle} />}
             >
               <Button size="small" type="text" icon={<ReadOutlined />}>
@@ -1001,13 +1027,13 @@ export default function Templates() {
                       <Popover
                         trigger="click"
                         placement="rightTop"
-                        title={`延伸阅读 · ${CP_ALGORITHMS.name}`}
+                        title="延伸阅读"
                         content={<ReadingRefsPanel articles={c.refs!} onAsk={askArticle} />}
                       >
                         <button
                           type="button"
                           className="taxonomy-reads-btn"
-                          title={`${c.name}的延伸阅读（${c.refs!.length} 篇 cp-algorithms 英文原文）`}
+                          title={`${c.name}的延伸阅读（${c.refs!.length} 条外部资料）`}
                           aria-label={`${c.name}的延伸阅读`}
                         >
                           <ReadOutlined />
@@ -1314,6 +1340,8 @@ export default function Templates() {
               content={contentOf(viewingTemplate)}
               showHead={false}
             />
+
+            <TemplateReferenceLinks templateId={viewingTemplate.id} />
 
             <section className="template-viewer-examples">
               <div className="template-doc-label">

@@ -21,6 +21,7 @@ import type { PlatformId, SyncResult } from '../../../shared/src/index.ts';
 import { templateTierBadge } from '../../../shared/src/index.ts';
 import { getPlatform } from '../platform/index.ts';
 import { readingRefsOf } from '../../../shared/src/readingRefs.ts';
+import { oiWikiRefsOf } from '../../../shared/src/resourceLinks.ts';
 import { compileTypstToPdf, renderTemplatesTypst } from '../templates/typst.ts';
 import { chineseOrdinal } from '../templates/sectionNumber.ts';
 
@@ -499,10 +500,11 @@ export function templatesRoutes(db: Db, options: TemplatesRouteOptions = {}): Ro
         name: cat.name,
         description: cat.description,
         custom: false,
-        // 延伸阅读（cp-algorithms）挂在**分类**上而不是逐讲挂：课程 199 讲与站点 163 篇
-        // 并非一一对应（数据结构只有 10 篇却覆盖 26 讲），逐讲配对必然错配。
+        // 延伸阅读（cp-algorithms + OI Wiki）挂在**分类**上：课程 199 讲与站点文章并非一一对应
+        // （cp-algorithms 数据结构只有 10 篇却覆盖 26 讲），逐讲机械配对必然错配。
         // 自建分类不注入——用户建的标签与外部大纲没有对应关系。
-        refs: readingRefsOf(cat.key),
+        // 逐讲只给明确匹配的 OI Wiki 词条（shared/src/resourceLinks.ts，前端弹窗直接读）。
+        refs: [...readingRefsOf(cat.key), ...oiWikiRefsOf(cat.key)],
         templates: [
           ...cat.templates.map((t) => ({
             custom: false,

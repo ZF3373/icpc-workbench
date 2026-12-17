@@ -119,6 +119,8 @@ export function mount(container: HTMLElement, context: MountContext): () => void
   let selectedContestId: string | null = context.contestId ?? null
   const selectedAccounts: Record<string, string> = {}
   let view: 'setup' | 'session' = 'setup'
+  /** 入口页签：平台虚拟赛（现有行为，默认）/ 历史赛回放（RankLand VP 外链） */
+  let setupTab: 'platform' | 'history' = 'platform'
   let busy = ''
   let error = ''
   let notice = ''
@@ -452,6 +454,37 @@ export function mount(container: HTMLElement, context: MountContext): () => void
         : el('div', 'vc-muted', '正在读取可用的比赛…'),
     )
     root.append(intro)
+
+    const tabs = el('div', 'vc-setup-tabs')
+    tabs.setAttribute('role', 'tablist')
+    for (const tabDef of [{ key: 'platform', label: '平台虚拟赛' }, { key: 'history', label: '历史赛回放 · RankLand VP' }] as const) {
+      const tab = el('button', 'vc-setup-tab' + (setupTab === tabDef.key ? ' is-active' : ''), tabDef.label)
+      tab.type = 'button'
+      tab.setAttribute('role', 'tab')
+      tab.setAttribute('aria-selected', String(setupTab === tabDef.key))
+      tab.addEventListener('click', () => {
+        setupTab = tabDef.key
+        error = ''
+        render()
+      })
+      tabs.append(tab)
+    }
+    root.append(tabs)
+
+    if (setupTab === 'history') {
+      const historyPanel = panel()
+      historyPanel.append(panelHead('历史赛回放 · RankLand VP', '408 场 ICPC / CCPC / 省赛 / 校赛 / Universal Cup 历史赛，按原始榜单回放'))
+      historyPanel.append(el('div', 'vc-muted', '支持回放倍速 1×–60×、指定起始时间、手动记录提交。这是外部网站，将在新标签页打开。'))
+      const linkRow = el('div', 'vc-row')
+      const openLink = el('a', 'vc-btn primary vc-external-link', '打开 RankLand VP 选赛 ↗')
+      openLink.href = 'https://vp.xcpc.link/'
+      openLink.target = '_blank'
+      openLink.rel = 'noreferrer noopener'
+      linkRow.append(openLink, el('span', 'vc-footnote', '数据来源 RankLand · 非 RankLand 官方'))
+      historyPanel.append(linkRow)
+      root.append(historyPanel)
+      return
+    }
 
     if (error) root.append(alertBox(error))
 

@@ -1007,3 +1007,12 @@ export interface AiCustomPrompt {
 
 /** 单次 AI 请求中用户自定义提示词总字符预算，避免多条 Skill 挤占题目上下文。 */
 export const AI_CUSTOM_PROMPTS_MAX_TOTAL_CHARS = 40_000;
+
+// ---------- 官方赛事（ICPC 官方赛历 / ICPC 北京总部公告 / 报名入口） ----------
+export type {
+  OfficialBoardResponse,
+  OfficialContestItem,
+  OfficialLinkItem,
+  OfficialNoticeItem,
+  OfficialNoticeKind,
+} from './officialContests.ts';

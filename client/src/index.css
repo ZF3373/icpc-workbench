@@ -3252,6 +3252,19 @@ button.dist-row:hover {
   border-top: 1px solid var(--line-soft);
 }
 
+.template-viewer-refs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+.template-viewer-ref-list { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.template-viewer-ref { color: var(--brand); text-decoration: none; font-size: 12.5px; }
+.template-viewer-ref:hover { text-decoration: underline; }
+.template-viewer-ref-note { margin: 0; color: var(--text-3); font-size: 11.5px; }
+
 .template-viewer-empty-line {
   margin: 0;
   color: var(--text-3);
@@ -3834,6 +3847,39 @@ button.dist-row:hover {
 
 .contest-tabs .ant-segmented { min-width: 300px; }
 
+/* 赛事中心顶部「官方赛事」区块：ICPC 官方赛历 + 北京总部公告 + 报名入口 */
+.official-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 13px;
+}
+.official-board-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.official-board-title { font-size: 15px; color: var(--text); }
+.official-board-sub { margin-left: 8px; color: var(--text-3); font-size: 12px; }
+.official-board-retry { border: 0; padding: 0; background: none; color: var(--brand); cursor: pointer; font-size: 12px; }
+.official-board-retry:disabled { opacity: .5; cursor: default; }
+.official-board-events { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; }
+.official-event { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; border: 1px solid var(--line-soft); border-radius: 8px; color: inherit; text-decoration: none; }
+.official-event:hover { border-color: var(--brand-line); }
+.official-event-date { color: var(--brand); font-weight: 600; font-variant-numeric: tabular-nums; }
+.official-event-name { color: var(--text); font-weight: 600; }
+.official-event-meta { color: var(--text-3); font-size: 12px; }
+.official-board-notices { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.official-board-notices li { display: flex; gap: 8px; }
+.official-notice-date { flex: 0 0 84px; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.official-board-notices a { color: var(--text-2, var(--text)); text-decoration: none; }
+.official-board-notices a:hover { text-decoration: underline; }
+.official-board-links { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; }
+.official-board-links a { color: var(--brand); text-decoration: none; }
+.official-board-failures { color: var(--amber); }
+.official-board-error { flex-direction: row; align-items: center; justify-content: space-between; color: var(--text-3); }
+
 .contest-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -3887,6 +3933,8 @@ button.dist-row:hover {
   .contest-toolbar .ant-select { flex: 1 1 130px; min-width: 0; }
   .contest-toolbar .contest-search { flex-basis: 100%; min-width: 0; }
   .contest-meta { flex-wrap: wrap; }
+  .official-board-events { grid-template-columns: 1fr; }
+  .official-notice-date { flex-basis: 72px; }
 }
 
 .contest-card .ant-card-body > :last-child {

@@ -6,7 +6,7 @@
  * 不碰请求、不碰 React 状态。
  */
 
-import { type ContestInfo, type ContestRatingStatus, type ParticipatedContest, type PlatformId } from '../../../shared/src/index.ts'
+import { type ContestInfo, type ContestRatingStatus, type OfficialBoardResponse, type OfficialContestItem, type ParticipatedContest, type PlatformId } from '../../../shared/src/index.ts'
 import { catalogEntryOf, isCatalogReady, platformDisplayOf } from '../platformCatalog'
 
 export type ContestTab = 'upcoming' | 'running' | 'finished' | 'participated' | 'followed'
@@ -257,4 +257,23 @@ export function endedAgo(iso: string, durationMinutes: number, now: number = Dat
   if (d > 0) return `${d} 天 ${h} 小时前结束`
   if (h > 0) return `${h} 小时 ${m} 分前结束`
   return `${m} 分钟前结束`
+}
+
+/**
+ * 「官方赛事」区块的显示数据：只留今天及以后 + 按日期升序。
+ * 官方 API 的 date 是 YYYY-MM-DD 的日历日（无时刻），按本地日期串比较即可。
+ */
+export function officialUpcoming(
+  board: OfficialBoardResponse | null | undefined,
+  now: Date = new Date(),
+): OfficialContestItem[] {
+  const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
+  return (board?.contests ?? [])
+    .filter(c => c.date !== null && c.date >= today)
+    .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.id.localeCompare(b.id))
+}
+
+/** 官方公告列表：取最新 n 条（date 已在服务端倒序） */
+export function latestOfficialNotices(board: OfficialBoardResponse | null | undefined, n = 5) {
+  return (board?.notices ?? []).slice(0, n)
 }

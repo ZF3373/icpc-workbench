@@ -83,15 +83,6 @@
       "size": 19993
     },
     {
-      "id": "icpc-feature-virtual-contest",
-      "name": "虚拟参赛",
-      "version": "1.0.1",
-      "kind": "feature",
-      "file": "icpc-feature-virtual-contest-1.0.1.zip",
-      "sha256": "c802ae99c01651ed7d162134e759d1b612fa9966a81d443c9176f481690920cc",
-      "size": 12695
-    },
-    {
       "id": "icpc-oj-vjudge",
       "name": "VJudge",
       "version": "1.0.1",
@@ -117,6 +108,15 @@
       "file": "icpc-oj-qoj-1.0.1.zip",
       "sha256": "d18c4786e9b2ed212b9a645d9ef64f173b4b884870e420c745c21c610b7c9000",
       "size": 28997
+    },
+    {
+      "id": "icpc-feature-virtual-contest",
+      "name": "虚拟参赛",
+      "version": "1.0.2",
+      "kind": "feature",
+      "file": "icpc-feature-virtual-contest-1.0.2.zip",
+      "sha256": "9970288ae068543565c025f360e8daea7d8520211395b6e1853a213f7e5a1692",
+      "size": 13312
     }
   ]
 }

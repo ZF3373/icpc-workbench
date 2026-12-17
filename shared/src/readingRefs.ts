@@ -44,11 +44,13 @@ export const CP_ALGORITHMS: ReadingSite = {
 export interface ReadingArticle {
   /** 中文标题（便于在中文界面里一眼找到，非官方译名） */
   title: string
-  /** 原文标题（英文，与站点一致，便于站内搜索核对） */
-  titleEn: string
+  /** 原文标题（英文，与站点一致，便于站内搜索核对）；OI Wiki 等中文站可省略 */
+  titleEn?: string
   url: string
   /** 可选的一句话说明：这篇文章能补课程的哪个缺口 */
   note?: string
+  /** 来源站点；缺省视为 cp-algorithms（老数据的来源）。 */
+  source?: 'cp-algorithms' | 'oi-wiki'
 }
 
 /** 课程分类 key → 该分类的延伸阅读 */

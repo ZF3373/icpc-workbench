@@ -3,6 +3,7 @@ import { Alert, App as AntdApp, Button, Card, Col, Input, Pagination, Row, Segme
 import { BarChartOutlined, ClockCircleOutlined, HistoryOutlined, RedoOutlined, RobotOutlined, SearchOutlined, StarFilled, StarOutlined } from '@ant-design/icons'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import OfficialContestBoard from '../components/OfficialContestBoard'
 import PlatformTag from '../components/PlatformTag'
 import PageSkeleton from '../components/PageSkeleton'
 import EmptyState from '../components/EmptyState'
@@ -22,7 +23,7 @@ import {
   type ContestTab, type ContestView, type EvidenceFilter, type FollowedContestView, type ProgressFilter,
 } from './contestsView'
 import type { ContestInfo, ParticipatedContest } from '../types'
-import type { ContestRatingStatus, PlatformId } from '../../../shared/src/index.ts'
+import type { ContestRatingStatus, OfficialBoardResponse, PlatformId } from '../../../shared/src/index.ts'
 
 // antd 预设色由 theme.algorithm 配对亮暗前景与底色，不替换成 CSS 变量。
 // 分类色收敛（UI 优化方案）：去掉 purple/magenta/lime，13 种预设 → 9 种；ICPC 用 gold 呼应金银铜牌语义。
@@ -126,6 +127,10 @@ export default function Contests() {
   const followBusyRef = useRef<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<{ key: string; message: string } | null>(null)
+  // 「官方赛事」独立于平台日历：单独接口、单独状态，失败不拖累原赛事列表
+  const [officialBoard, setOfficialBoard] = useState<OfficialBoardResponse | null>(null)
+  const [officialLoading, setOfficialLoading] = useState(true)
+  const [officialError, setOfficialError] = useState<string | null>(null)
   const loadError = error?.key === requestKey ? error.message : null
   const reqSeq = useRef(0)
   const activeRequest = useRef<AbortController | null>(null)
@@ -165,6 +170,20 @@ export default function Contests() {
   }, [])
   useEffect(() => { void load(requestKey) }, [requestKey, load])
   useEffect(() => () => { ++reqSeq.current; activeRequest.current?.abort() }, [])
+
+  const loadOfficial = useCallback(async (force = false) => {
+    setOfficialLoading(true)
+    try {
+      const result = await api<OfficialBoardResponse>(force ? '/api/contests/official?refresh=1' : '/api/contests/official')
+      setOfficialBoard(result)
+      setOfficialError(null)
+    } catch (cause) {
+      setOfficialError((cause as Error).message)
+    } finally {
+      setOfficialLoading(false)
+    }
+  }, [])
+  useEffect(() => { void loadOfficial() }, [loadOfficial])
 
   /**
    * 关注 / 取消关注。乐观更新（点一下立刻变 ★），失败回滚并提示；
@@ -266,7 +285,7 @@ export default function Contests() {
   const platformOptions = entryPlatforms
     .filter((p) => entryPlatformIds.has(p.id as PlatformId))
     .map((p) => ({ value: p.id as PlatformId, label: platformOptionLabel({ id: p.id, name: platformName(p.id) }) }))
-  const reload = () => void load(requestKey, true)
+  const reload = () => { void load(requestKey, true); void loadOfficial(true) }
   /** 关注页签的卡片：客户端按关键词 / 平台筛选（关注列表通常很短，不必走服务端分页） */
   const followedSet = new Set(follows?.map(f => f.contestKey) ?? data?.followed ?? [])
   const followedItems = visibleFollows(follows ?? [])
@@ -341,6 +360,10 @@ export default function Contests() {
           { label: '最近结束', value: 'finished' }, { label: '我关注的', value: 'followed' }, { label: '我参加的', value: 'participated' },
         ]} />
       </div>
+      {tab === 'upcoming' && (
+        <OfficialContestBoard board={officialBoard} loading={officialLoading} error={officialError}
+          onRetry={() => void loadOfficial(true)} />
+      )}
       <div className="contest-toolbar" role="search" aria-label="筛选赛事">
         <Input className="contest-search" aria-label="搜索赛事" placeholder="搜索比赛名称或场次号" maxLength={200}
           prefix={<SearchOutlined />} allowClear value={query} onChange={event => setView({ query: event.target.value })} />

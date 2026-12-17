@@ -15,7 +15,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd'
-import { StarOutlined, SearchOutlined, TrophyOutlined } from '@ant-design/icons'
+import { LinkOutlined, StarOutlined, SearchOutlined, TrophyOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import TopicTrainingProfile from '../components/TopicTrainingProfile'
@@ -34,6 +34,7 @@ import type { MasteryPoint, MasteryReport } from '../types'
 import LearningRoadmapPanel, { LearningPathDetails } from '../components/LearningRoadmap'
 import { useLearningRoadmap } from '../learningRoadmap'
 import { STUDY_CHANGED_EVENT } from '../studyEvents'
+import { oiWikiLinksForTemplate, resourceLinksForTemplate } from '../../../shared/src/resourceLinks.ts'
 
 /** Drawer 内「对应题目」列表的行（GET /api/problems?tag= 的返回结构子集） */
 interface TagProblem {
@@ -106,6 +107,19 @@ export default function Mastery() {
   /** 课程大纲里从未练过的知识点（0 提交、无关联题目）默认不进地图，避免淹没真实练习画像 */
   const [showUntouched, setShowUntouched] = useState(false)
   const [active, setActive] = useState<MasteryPoint | null>(null)
+  /** 当前知识点关联模板的参考资料外链（OI Wiki / Library Checker / visualgo；只做外链）。 */
+  const resourceRefs = useMemo(() => {
+    const byUrl = new Map<string, { label: string; url: string }>()
+    for (const template of active?.templates ?? []) {
+      for (const item of oiWikiLinksForTemplate(template.id)) {
+        byUrl.set(item.url, { label: 'OI Wiki · ' + item.title, url: item.url })
+      }
+      for (const item of resourceLinksForTemplate(template.id)) {
+        byUrl.set(item.url, { label: item.label, url: item.url })
+      }
+    }
+    return [...byUrl.values()].slice(0, 6)
+  }, [active])
   /** 当前抽屉知识点的对应题目（null = 加载中） */
   const [tagProblems, setTagProblems] = useState<TagProblem[] | null>(null)
   /**
@@ -515,6 +529,21 @@ export default function Mastery() {
                 </Typography.Paragraph>
               )}
             </Card>
+
+            {resourceRefs.length > 0 && (
+              <Card size="small" title="参考资料（外链）">
+                <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                  {resourceRefs.map((item) => (
+                    <a key={item.url} href={item.url} target="_blank" rel="noreferrer">
+                      <LinkOutlined /> {item.label} ↗
+                    </a>
+                  ))}
+                </Space>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  只做外链引用，不收录原文。
+                </Typography.Text>
+              </Card>
+            )}
 
             <Card
               size="small"

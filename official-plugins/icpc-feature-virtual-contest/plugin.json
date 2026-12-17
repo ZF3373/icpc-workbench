@@ -1,11 +1,11 @@
 {
   "id": "icpc-feature-virtual-contest",
   "name": "虚拟参赛",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "feature",
   "apiVersion": 1,
   "author": "ZF3373",
-  "description": "在赛事中心选一场已结束的比赛，按原比赛时长重新计时作答；提交记录自动同步，结束后生成可导出的复盘摘要。",
+  "description": "在赛事中心选一场已结束的比赛，按原比赛时长重新计时作答；提交记录自动同步，结束后生成可导出的复盘摘要；含「历史赛回放 · RankLand VP」外链入口。",
   "main": "plugin.mjs",
   "feature": {
     "id": "virtual-contest",

@@ -92,6 +92,11 @@ export const CSS = `
 .vc-btn.small { padding: 2px 9px; font-size: 12px; line-height: 18px; }
 .vc-btn.link { background: transparent; border-color: transparent; color: var(--brand, #9aa1ff); padding: 2px 6px; }
 
+.vc-setup-tabs { display: flex; gap: 4px; width: 100%; border-bottom: 1px solid var(--line, #26262a); }
+.vc-setup-tab { appearance: none; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-3, #9aa0ab); padding: 6px 10px; cursor: pointer; font: inherit; font-size: 13px; }
+.vc-setup-tab.is-active { color: var(--brand, #9aa1ff); border-bottom-color: var(--brand, #9aa1ff); font-weight: 600; }
+.vc-external-link { display: inline-flex; align-items: center; text-decoration: none; }
+
 .vc-select, .vc-input {
   min-width: 180px;
   max-width: 100%;

@@ -5,6 +5,7 @@ import { asyncHandler } from '../asyncHandler.ts';
 import { fetchAllContests, browseContests } from '../contests/index.ts';
 import { calendarSourceContext } from '../contests/calendarContext.ts';
 import { calendarCache } from '../contests/calendarCache.ts';
+import { loadOfficialBoard } from '../contests/officialContests.ts';
 import { deriveParticipatedContests } from '../contests/participated.ts';
 import { contestRatingStatus, deriveContestAnalysis } from '../contests/contestAnalysis.ts';
 import { refreshContestProblemSets } from '../contests/problemSetRefresh.ts';
@@ -112,6 +113,13 @@ export function contestsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
     } catch (e) {
       res.status(502).json({ error: `赛事拉取失败：${(e as Error).message}` });
     }
+  }));
+
+  // GET /api/contests/official → 官方赛事：ICPC 官方赛历 + ICPC 北京总部公告 + 报名入口
+  // 与 /api/contests 的 OJ 平台日历分开：官方赛历没有「平台」概念，也不参与 enabledPlatformIds 过滤。
+  // 30 分钟进程内缓存；?refresh=1 强制重拉。单源失败走 failures，不影响另一源。
+  r.get('/official', asyncHandler(async (req, res) => {
+    res.json(await loadOfficialBoard(fetchFn, req.query.refresh === '1'));
   }));
 
   // GET /api/contests/follows → 关注列表（按开赛时间升序）；提醒器只看这里
