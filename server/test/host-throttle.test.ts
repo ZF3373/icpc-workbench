@@ -402,3 +402,12 @@ test('hostThrottle: 主机名为原型键（constructor/toString 等）不命中
   assert.equal(intervalForHost('codeforces.com', table, 1200), 2000);
   assert.equal(bucketOf('codeforces.com', table), 'codeforces.com');
 });
+
+test('hostThrottle: host 为空或运行时为 undefined 时安全回退不抛出异常', () => {
+  const table = { 'codeforces.com': 2000 };
+  const badHost = undefined as unknown as string;
+  assert.equal(bucketOf(badHost, table), '');
+  assert.equal(intervalForHost(badHost, table, 1200), 1200);
+  const throttle = createHostThrottle(fetch, { minIntervalMs: table });
+  assert.deepEqual(throttle.stats(badHost), { requests: 0, lastRequestAt: 0 });
+});

@@ -22,6 +22,7 @@ import {
   setSyncPhase,
   snapshot,
 } from '../src/adapters/syncProgress.ts';
+import { registerPlatform, unregisterPlatform } from '../src/platform/registry.ts';
 
 /** 假节流统计：按域名累加，供注入 */
 function fakeStats() {
@@ -200,4 +201,49 @@ test('syncProgress: 空批量（未绑定账号的 /all）不产生幽灵批次'
   assert.equal(snapshot().batch, null);
   endBatch(); // 空批次时收尾同样安全
   assert.equal(snapshot().batch, null);
+});
+
+test('syncProgress: 未在静态表中的外置平台插件按注册表 hosts 统计且不崩溃', () => {
+  const stats = setup();
+  registerPlatform({
+    id: 'exampleoj',
+    meta: {
+      id: 'exampleoj',
+      name: 'Example OJ',
+      nameEn: 'Example OJ',
+      hasOfficialApi: false,
+      homepage: 'https://example-oj.test',
+      sync: 'cookie',
+      hasBank: false,
+      difficultyScale: 'cf-rating',
+      syncSources: ['practice'],
+    },
+    color: '#ff8800',
+    hosts: { 'example-oj.test': 2000 },
+    autoContinueDelayMs: 60000,
+    origin: { kind: 'plugin', pluginId: 'example-oj' },
+    caps: {},
+  });
+  try {
+    beginSync({ platform: 'exampleoj', handle: 'u', mode: 'full' });
+    stats.bump('example-oj.test', clockMs);
+    clockMs += 1_000;
+    assert.equal(snapshot().jobs[0]!.siteRequests, 1);
+    assert.equal(snapshot().jobs[0]!.lastRequestAgoMs, 1_000);
+    assert.equal(jobSiteRequests('exampleoj'), 1);
+    endSync('exampleoj');
+  } finally {
+    unregisterPlatform('exampleoj');
+  }
+});
+
+test('syncProgress: 使用默认 hostThrottle 时，未登记的第三方平台 ID 不抛出 endsWith 异常', () => {
+  __resetSyncProgressForTest();
+  beginSync({ platform: 'custom-unregistered-oj', handle: 'u', mode: 'full' });
+  const job = snapshot().jobs[0]!;
+  assert.equal(job.platform, 'custom-unregistered-oj');
+  assert.equal(job.siteRequests, 0);
+  assert.equal(job.lastRequestAgoMs, null);
+  assert.equal(jobSiteRequests('custom-unregistered-oj'), 0);
+  endSync('custom-unregistered-oj');
 });
