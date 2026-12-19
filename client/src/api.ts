@@ -138,6 +138,8 @@ interface AssistantChatBody {
   canvasContext?: string
   /** 本轮追问引用的步数、选中位置与当时的值及画板快照，不替换最新状态 */
   canvasReference?: string
+  /** 当前画板为空（例如新建画板或切到空白画板），提示 AI 不要沿用历史画板的面板 id */
+  canvasReset?: boolean
   /** 直接指定一道题（题库页「AI 图解此题」入口）：服务端将其加入题面取证清单 */
   problemPlatform?: string
   problemKey?: string

@@ -65,6 +65,10 @@ import {
   chatState,
   createNewSession,
   switchToSession,
+  createCanvasBoard,
+  getSessionCanvasBoards,
+  getSessionCanvasId,
+  selectSessionCanvasBoard,
   reorderSessions,
   restoreSessionOrderByIds,
   deleteSessionById,
@@ -1257,7 +1261,15 @@ export default function Assistant() {
     .map((m, i) => (m.role === 'user' ? { idx: i, msg: m } : null))
     .filter((t): t is { idx: number; msg: ChatMsg } => t !== null)
 
-  const timeline = useMemo(() => lectureTimeline(activeSession?.messages ?? []), [activeSession])
+  const canvasBoards = useMemo(
+    () => getSessionCanvasBoards(activeSession),
+    [activeSession],
+  )
+  const activeCanvasId = getSessionCanvasId(activeSession)
+  const timeline = useMemo(
+    () => lectureTimeline(activeSession?.messages ?? [], activeCanvasId),
+    [activeSession, activeCanvasId],
+  )
   const [segment, setSegment] = useState<(StepRange & { sessionId: string }) | null>(null)
   const [reference, setReference] = useState<CanvasReference | null>(null)
   const [showBoard, setShowBoard] = useState(false)
@@ -1268,6 +1280,21 @@ export default function Assistant() {
     setReference(null)
     setShowBoard(false)
   }, [activeId])
+  useLayoutEffect(() => {
+    setSegment(null)
+    setReference(null)
+    setBoardStep(-1)
+  }, [activeId, activeCanvasId])
+  const newCanvas = useCallback(() => {
+    if (sending) return
+    createCanvasBoard(activeId)
+    setShowBoard(true)
+  }, [activeId, sending])
+  const selectCanvas = useCallback((boardId: string) => {
+    if (sending) return
+    selectSessionCanvasBoard(activeId, boardId)
+    setShowBoard(true)
+  }, [activeId, sending])
   const toggleLecture = () => {
     setReference(null)
     setSegment(null)
@@ -1392,6 +1419,8 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
     const sendListId = session.listId
     const sendContestKey = session.contestKey
     const sendLectureMode = session.lectureMode === true
+    const sendCanvasId = getSessionCanvasId(session)
+    let sendCanvasReset = false
     const sendProblemPlatform = session.problemPlatform
     const sendProblemKey = session.problemKey
     // 画板状态快照：交互讲解会话里把当前画板折叠成文本随请求带上，
@@ -1404,6 +1433,9 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
       } catch {
         /* 快照失败只影响 AI 对画板的感知，不阻断发送 */
       }
+      // 空画板（包括所有面板都已被删除）明确告诉 AI 从空白开始；
+      // 否则历史消息里的 canvas 块可能让它继续操作其他画板的面板。
+      sendCanvasReset = !sendCanvasContext
     }
 
     setReference(null)
@@ -1464,7 +1496,12 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
       // 先种一条空 assistant 消息，流式 delta 逐字追加到它
       patchActiveSessionMessages(sessionId, (msgs) => [
         ...msgs,
-        { id: newMsgId(), role: 'assistant', content: '' },
+        {
+          id: newMsgId(),
+          role: 'assistant',
+          content: '',
+          ...(sendLectureMode ? { canvasId: sendCanvasId } : {}),
+        },
       ])
 
       const result = await chatWithAssistantStream(
@@ -1502,6 +1539,7 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
             guidedLecture: session.guidedLecture,
             canvasContext: sendCanvasContext,
             canvasReference: reference?.snapshot,
+            ...(sendCanvasReset ? { canvasReset: true } : {}),
           } : {}),
           ...(sendProblemPlatform !== undefined && sendProblemKey !== undefined
             ? { problemPlatform: sendProblemPlatform, problemKey: sendProblemKey }
@@ -2271,7 +2309,7 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
                   tplWriting={tplWriting}
                   listCreating={listCreating}
                   planCreating={planCreating}
-                  canvasBase={timeline.bases.get(m.id) ?? 0}
+                  canvasBase={timeline.bases.get(m.id)}
                   activeStart={currentOrigin?.messageId === m.id ? currentOrigin.start : undefined}
                   onPlaySegment={playSegment}
                   actions={messageActions}
@@ -2455,13 +2493,17 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
           </div>
           {lectureMode && (
             /* 交互讲解画板（欧拉讲题式分屏）：纵贯右侧全高（消息区+导航+输入框+状态栏都让位），
-               从会话全部 assistant 消息派生事件流，画板跨轮次累积；点选格子后可引用当前步骤。 */
+               当前画板内跨轮次累积；点选格子后可引用当前步骤。 */
             <LecturePane
               key={activeId}
               sessionId={activeId}
+              activeCanvasId={activeCanvasId}
+              canvasBoards={canvasBoards}
               events={timeline.events}
               segment={segment?.sessionId === activeId ? segment : null}
               streaming={sending}
+              onSelectCanvas={selectCanvas}
+              onNewCanvas={newCanvas}
               onAsk={quoteStep}
               onPrefill={prefillInput}
               onStepChange={setBoardStep}

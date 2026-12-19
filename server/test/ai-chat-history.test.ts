@@ -97,6 +97,22 @@ test('交互讲解：历史引用与续画快照只随本轮问题传递，普�
   });
 });
 
+test('交互讲解：新建空白画板的 canvasReset 随本轮问题传递', async () => {
+  await withServer(async ({ base, capture }) => {
+    const messages = [{ role: 'user', content: '换一道题演示' }];
+    const res = await fetch(`${base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages, lectureMode: true, canvasReset: true }),
+    });
+    assert.equal(res.status, 200, await res.text());
+    const question = capture.turns[0]!.at(-1)!;
+    assert.equal(question.role, 'user');
+    assert.deepEqual(JSON.parse(question.content.split('\n')[1]!), { canvasReset: true });
+    assert.ok(question.content.endsWith('换一道题演示'));
+  });
+});
+
 test('一步一问只对主动开启引导的讲解请求生效', async () => {
   await withServer(async ({ base, capture }) => {
     const messages = [{ role: 'user', content: '画图演示二分查找' }];

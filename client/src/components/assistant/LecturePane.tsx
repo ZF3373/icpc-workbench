@@ -1,8 +1,8 @@
 /**
- * 交互讲解分屏（画板右栏）：订阅当前会话消息派生事件流，交给 LectureCanvas 回放。
+ * 交互讲解分屏（画板右栏）：订阅当前画板的消息派生事件流，交给 LectureCanvas 回放。
  *
- * 会话级事件流：把全部 assistant 消息的 content 按序传给 LectureCanvas，
- * 画板跨轮次累积（上一轮的面板在下一轮仍可被 AI 继续操作）。
+ * 画板级事件流：把当前画板 assistant 消息的 content 按序传给 LectureCanvas，
+ * 同一画板跨轮次累积；新建画板/切换画板的操作由上层注入并持久化。
  *
  * 自由调节大小：
  * - 拖拽左边缘改栏宽（280–760px，localStorage 持久化，双击复位）

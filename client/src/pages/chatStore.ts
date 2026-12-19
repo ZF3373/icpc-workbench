@@ -11,6 +11,7 @@ import { readJson, writeJson } from '../persistence.ts'
 import { SpeedTracker } from './assistantStats'
 import { restoreSessionOrder } from './assistantSessionOrder'
 import { forgetSessionFiles } from './sessionFiles'
+import { DEFAULT_CANVAS_ID } from '../lectureCanvas/events'
 
 
 export interface ChatMsg extends PlanChatTurn {
@@ -37,6 +38,13 @@ export interface ChatMsg extends PlanChatTurn {
   durationMs?: number
   /** 该助手消息是一次失败回合（API 报错 / 空中止）：再次编辑时会被剔除，不回传给模型 */
   failed?: boolean
+  /** 该助手回复绘制的画板；旧消息缺省时归入默认画板。 */
+  canvasId?: string
+}
+export interface CanvasBoard {
+  id: string
+  title: string
+  createdAt: number
 }
 export interface ChatSession {
   id: string
@@ -53,6 +61,9 @@ export interface ChatSession {
   lectureMode?: boolean
   /** 讲解时是否逐步提问，独立保留在各自的会话里。 */
   guidedLecture?: boolean
+  /** 会话内的交互讲解画板；旧会话缺省时所有历史消息都属于默认画板。 */
+  canvasBoards?: CanvasBoard[]
+  activeCanvasId?: string
   /**
    * 「AI 图解此题」深链带来的题目（platform:problemKey）：随会话持久化，
    * 每轮请求直传服务端加入题面取证清单。与关联计划/题单可并存。
@@ -86,25 +97,51 @@ function loadFromStorage(): ChatSession[] {
       (s) =>
         typeof s.id === 'string' && Array.isArray(s.messages) && typeof s.createdAt === 'number',
     )
-    .map((s) => ({
-      id: s.id,
-      title: typeof s.title === 'string' ? s.title : '新会话',
-      // 旧版本会话没有消息 id：加载时补一次，之后随会话一起落 localStorage。
-      // 只在加载时生成，流式追加/截断都不会再改已有消息的 id。
-      messages: s.messages.map((m) =>
-        m && typeof m === 'object' && typeof m.id === 'string' ? m : { ...m, id: newMsgId() },
-      ),
-      planId: typeof s.planId === 'number' ? s.planId : undefined,
-      listId: typeof s.listId === 'number' ? s.listId : undefined,
-      contestKey: typeof s.contestKey === 'string' && s.contestKey !== '' ? s.contestKey : undefined,
-      lectureMode: !!s.lectureMode || undefined,
-      guidedLecture: s.guidedLecture === true || undefined,
-      problemPlatform: typeof s.problemPlatform === 'string' && s.problemPlatform !== '' ? s.problemPlatform : undefined,
-      problemKey: typeof s.problemKey === 'string' && s.problemKey !== '' ? s.problemKey : undefined,
-      createdAt: s.createdAt,
-      updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : s.createdAt,
-      pinned: !!s.pinned,
-    }))
+    .map((s) => {
+      const canvasBoards = normalizeCanvasBoards(s.canvasBoards)
+      return {
+        id: s.id,
+        title: typeof s.title === 'string' ? s.title : '新会话',
+        // 旧版本会话没有消息 id：加载时补一次，之后随会话一起落 localStorage。
+        // 只在加载时生成，流式追加/截断都不会再改已有消息的 id。
+        messages: s.messages.map((m) =>
+          m && typeof m === 'object' && typeof m.id === 'string'
+            ? { ...m, ...(typeof m.canvasId === 'string' && m.canvasId !== '' ? { canvasId: m.canvasId } : {}) }
+            : { ...m, id: newMsgId() },
+        ),
+        planId: typeof s.planId === 'number' ? s.planId : undefined,
+        listId: typeof s.listId === 'number' ? s.listId : undefined,
+        contestKey: typeof s.contestKey === 'string' && s.contestKey !== '' ? s.contestKey : undefined,
+        lectureMode: !!s.lectureMode || undefined,
+        guidedLecture: s.guidedLecture === true || undefined,
+        canvasBoards,
+        activeCanvasId:
+          canvasBoards?.some((b) => b.id === s.activeCanvasId) ? s.activeCanvasId : undefined,
+        problemPlatform: typeof s.problemPlatform === 'string' && s.problemPlatform !== '' ? s.problemPlatform : undefined,
+        problemKey: typeof s.problemKey === 'string' && s.problemKey !== '' ? s.problemKey : undefined,
+        createdAt: s.createdAt,
+        updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : s.createdAt,
+        pinned: !!s.pinned,
+      }
+    })
+}
+
+function normalizeCanvasBoards(raw: unknown): CanvasBoard[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const boards: CanvasBoard[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const board = item as Partial<CanvasBoard>
+    if (typeof board.id !== 'string' || board.id === '' || seen.has(board.id)) continue
+    seen.add(board.id)
+    boards.push({
+      id: board.id,
+      title: typeof board.title === 'string' && board.title.trim() ? board.title : `画板 ${boards.length + 1}`,
+      createdAt: typeof board.createdAt === 'number' ? board.createdAt : 0,
+    })
+  }
+  return boards.length > 0 ? boards : undefined
 }
 
 function saveToStorageNow(sessions: ChatSession[]): void {
@@ -190,6 +227,55 @@ export function createSession(planId?: number, listId?: number, contestKey?: str
     updatedAt: now,
     pinned: false,
   }
+}
+
+/** 会话的画板列表；没有新建过画板的旧会话返回一个合成的默认画板。 */
+export function getSessionCanvasBoards(session: ChatSession | undefined): CanvasBoard[] {
+  if (!session) return []
+  if (session.canvasBoards && session.canvasBoards.length > 0) return session.canvasBoards
+  return [{ id: DEFAULT_CANVAS_ID, title: '画板 1', createdAt: session.createdAt }]
+}
+
+export function getSessionCanvasId(session: ChatSession | undefined): string {
+  if (!session) return DEFAULT_CANVAS_ID
+  const boards = getSessionCanvasBoards(session)
+  return boards.some((b) => b.id === session.activeCanvasId)
+    ? session.activeCanvasId!
+    : (boards[0]?.id ?? DEFAULT_CANVAS_ID)
+}
+
+/** 新建空白画板并立即切换过去；旧画板和消息保留，可随时切回。 */
+export function createCanvasBoard(sessionId: string): string {
+  const id = `canvas-${newMsgId()}`
+  setChatState((prev) => ({
+    ...prev,
+    sessions: prev.sessions.map((s) => {
+      if (s.id !== sessionId) return s
+      const boards = getSessionCanvasBoards(s)
+      const now = Date.now()
+      return {
+        ...s,
+        canvasBoards: [
+          ...boards,
+          { id, title: `画板 ${boards.length + 1}`, createdAt: now },
+        ],
+        activeCanvasId: id,
+        updatedAt: now,
+      }
+    }),
+  }))
+  return id
+}
+
+export function selectSessionCanvasBoard(sessionId: string, boardId: string): void {
+  setChatState((prev) => ({
+    ...prev,
+    sessions: prev.sessions.map((s) => {
+      if (s.id !== sessionId || getSessionCanvasId(s) === boardId) return s
+      if (!getSessionCanvasBoards(s).some((b) => b.id === boardId)) return s
+      return { ...s, activeCanvasId: boardId, updatedAt: Date.now() }
+    }),
+  }))
 }
 
 /** 切换指定会话的交互讲解模式（写回 store 并落盘） */

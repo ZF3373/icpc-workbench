@@ -7,16 +7,23 @@ export interface StepRange {
   end: number
 }
 
-type Turn = { id: string; role: string; content: string }
+/** 旧会话没有 canvasId 的历史消息都属于默认画板。 */
+export const DEFAULT_CANVAS_ID = 'canvas-default'
+
+type Turn = { id: string; role: string; content: string; canvasId?: string }
 // 流式更新只替换末条消息对象；历史消息离开会话后不再持有其解析结果。
 const parsed = new WeakMap<Turn, CanvasBlock[]>()
 
-export function lectureTimeline(messages: readonly Turn[]) {
+export function lectureTimeline(
+  messages: readonly Turn[],
+  canvasId: string = DEFAULT_CANVAS_ID,
+) {
   const events: CanvasEvent[] = []
   const bases = new Map<string, number>()
   const origins: { messageId: string; start: number }[] = []
   for (const m of messages) {
     if (m.role !== 'assistant') continue
+    if ((m.canvasId ?? DEFAULT_CANVAS_ID) !== canvasId) continue
     let blocks = parsed.get(m)
     if (!blocks) {
       blocks = extractCanvasBlocks(m.content)

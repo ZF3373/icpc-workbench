@@ -1,15 +1,16 @@
 /**
- * 交互讲解画板（分屏右栏）：从**整个会话**的 assistant 消息派生事件流，按步回放。
+ * 交互讲解画板（分屏右栏）：从**当前画板**的 assistant 消息派生事件流，按步回放。
  *
- * 数据流：全部 assistant 消息（```canvas 块的 JSONL）→ 按消息顺序 extractCanvasBlocks
+ * 数据流：当前画板的 assistant 消息（```canvas 块的 JSONL）→ 按消息顺序 extractCanvasBlocks
  *   → 扁平事件流（跨轮次累积）→ 本组件持有 step 游标 → foldPanels(events, step)
  *   → 面板渲染态列表 → SVG。
  *
  * 回放模型（algorithm-visualizer 式）：全部历史是一条事件流，上一步/下一步都是
  * 改游标重折叠。流式生成默认跟随末端，手动回跳后可点「跟随」恢复。
  *
- * 会话级连续性：事件流是**会话的**而不是单条回复的——上一轮画的板子这一轮还在，
- * AI 在后续轮次里可以用同 id 的 op 继续在旧面板上作画（服务端每轮注入画板快照支撑）。
+ * 画板内连续性：事件流是**当前画板的**而不是单条回复的——同一画板上一轮画的板子
+ * 这一轮还在，AI 可以用同 id 的 op 继续在旧面板上作画（服务端每轮注入当前画板快照）。
+ * 用户可以新建多个画板并在标题栏下方切换，旧画板的消息不会混入当前事件流。
  *
  * 定位原文、引用整步和点选追问都使用同一游标；离开画板时暂停，引用保留当时的快照。
  *
@@ -38,6 +39,7 @@ import {
   ExportOutlined,
   ShrinkOutlined,
   EditOutlined,
+  PlusOutlined,
 } from '@ant-design/icons'
 import { readFlag, readJson, writeFlag, writeJson } from '../persistence'
 import { getAppZoom } from '../appZoom'
@@ -69,6 +71,11 @@ const COLLAPSE_FLAG = 'icpc-lecture-collapsed-panels'
 export interface LectureCanvasProps {
   events: readonly CanvasEvent[]
   sessionId: string
+  /** 当前画板与会话内的全部画板（切换/新建入口在画板标题栏下方） */
+  activeCanvasId?: string
+  canvasBoards?: readonly { id: string; title: string }[]
+  onSelectCanvas?: (boardId: string) => void
+  onNewCanvas?: () => void
   segment: StepRange | null
   onStepChange: (step: number) => void
   onLocate: (step: number) => void
@@ -168,6 +175,10 @@ function FloatToggle({ floating, onToggle }: { floating: boolean; onToggle: () =
 function LectureCanvasInner({
   events,
   sessionId,
+  activeCanvasId,
+  canvasBoards,
+  onSelectCanvas,
+  onNewCanvas,
   segment,
   onStepChange,
   onLocate,
@@ -189,7 +200,7 @@ function LectureCanvasInner({
     return saved && SPEEDS.includes(saved) ? saved : 1
   })
   const step = playback.mode === 'following' ? total - 1 : Math.min(playback.step, total - 1)
-  const collapseKey = `${COLLAPSE_FLAG}:${sessionId}`
+  const collapseKey = `${COLLAPSE_FLAG}:${sessionId}${activeCanvasId ? `:${activeCanvasId}` : ''}`
   /** 全屏展开浮层 */
   const [expanded, setExpanded] = useState(() => readFlag(EXPAND_FLAG))
   /** 悬浮窗模式（拖出分屏；与全屏互斥） */
@@ -198,6 +209,9 @@ function LectureCanvasInner({
   const floatDrag = useRef<FloatDrag | null>(null)
   /** 用户显式收起的面板 id（点击标题切换；默认全部展开，不自动收起） */
   const [collapsed, setCollapsed] = useState(() => loadCollapsed(collapseKey))
+  useEffect(() => {
+    setCollapsed(loadCollapsed(collapseKey))
+  }, [collapseKey])
   /** 编辑模式：双击格子/节点/标注改值，改动叠加在回放态上 */
   const [editMode, setEditMode] = useState(false)
   const [overrides, setOverrides] = useState<EditOverrides>({})
@@ -246,12 +260,21 @@ function LectureCanvasInner({
   }, [])
   /** 用户点选的格子/节点（真交互：可一键问 AI） */
   const [sel, setSel] = useState<PanelSelection | null>(null)
+  const canvasEpoch = useRef(activeCanvasId)
+
+  useEffect(() => {
+    if (canvasEpoch.current === activeCanvasId) return
+    canvasEpoch.current = activeCanvasId
+    setOverrides({})
+    setEditMode(false)
+    setTextEditing(null)
+  }, [activeCanvasId])
 
   // 点击同一段也要重新播放；流式追加不会改变已选片段的终点。
   useEffect(() => {
     setSel(null)
     setPlayback(segment ? playRange(segment) : { mode: 'following' })
-  }, [segment])
+  }, [segment, activeCanvasId])
 
   useEffect(() => {
     if (playback.mode === 'following' || (playback.end ?? playback.step) < total) return
@@ -582,6 +605,43 @@ function LectureCanvasInner({
     </div>
   )
 
+  const boardBar = (canvasBoards && canvasBoards.length > 0) || onNewCanvas ? (
+    <div className="lecture-board-bar">
+      <span className="lecture-board-label">画板</span>
+      {canvasBoards && canvasBoards.length > 0 ? (
+        <select
+          className="lecture-board-select"
+          aria-label="切换画板"
+          value={activeCanvasId ?? canvasBoards[0]!.id}
+          disabled={streaming || !onSelectCanvas}
+          onChange={(e) => onSelectCanvas?.(e.target.value)}
+          title="切换当前画板"
+        >
+          {canvasBoards.map((board, index) => (
+            <option key={board.id} value={board.id}>
+              {board.title || `画板 ${index + 1}`}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="lecture-board-title">当前画板</span>
+      )}
+      <Tooltip title={streaming ? '生成结束后可新建画板' : '新建一块空白画板，旧画板保留可随时切回'}>
+        <Button
+          size="small"
+          type="text"
+          className="lecture-board-new"
+          icon={<PlusOutlined />}
+          disabled={streaming || !onNewCanvas}
+          onClick={onNewCanvas}
+          aria-label="新建画板"
+        >
+          <span className="lecture-board-new-label">新建画板</span>
+        </Button>
+      </Tooltip>
+    </div>
+  ) : null
+
   const toolbar = (
     <div className="lecture-canvas-toolbar">
       <Tooltip title="从头重放">
@@ -631,6 +691,7 @@ function LectureCanvasInner({
       }}
     >
       {header}
+      {boardBar}
       {/* 当前步说明置顶：步骤一变第一眼就能看到「为什么」，不用翻到面板下面找 */}
       <div className="lecture-current-note" key={step}>
         {sel && <button type="button" className="lecture-clear-selection" onClick={() => setSel(null)}>清除选择</button>}
@@ -697,17 +758,42 @@ function LectureCanvasInner({
   if (total === 0) {
     const empty = (
       <div className="lecture-canvas-empty">
-        <div className="lecture-empty-actions"><FloatToggle floating={floating} onToggle={toggleFloat} /></div>
-        <PictureOutlined />
-        <div>{streaming ? '正在等待演示步骤…' : '讲解画板'}</div>
-        <div className="lecture-canvas-empty-hint">讲解中的数组、表格和图会在这里逐步绘制。<br />点选格子或节点，就能针对它们追问。</div>
-        {!streaming && onRequestDemo && (
-          <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={onRequestDemo}>
-            让 AI 用画板演示
-          </Button>
-        )}
+        {header}
+        {boardBar}
+        <div className="lecture-empty-body">
+          <PictureOutlined />
+          <div>{streaming ? '正在等待演示步骤…' : '讲解画板'}</div>
+          <div className="lecture-canvas-empty-hint">讲解中的数组、表格和图会在这里逐步绘制。<br />点选格子或节点，就能针对它们追问。</div>
+          {!streaming && onRequestDemo && (
+            <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={onRequestDemo}>
+              让 AI 用画板演示
+            </Button>
+          )}
+        </div>
       </div>
     )
+    if (expanded) {
+      return (
+        <>
+          <div className="lecture-pane-placeholder">
+            <ExpandOutlined />
+            <span>画板已展开</span>
+            <Button size="small" type="link" onClick={toggleExpand}>还原分屏</Button>
+          </div>
+          {createPortal(
+            <div
+              className="lecture-fullscreen"
+              role="dialog"
+              aria-label="交互讲解画板（展开）"
+              style={{ ['--lecture-scale' as string]: (scale ?? 100) / 100 }}
+            >
+              {empty}
+            </div>,
+            document.body,
+          )}
+        </>
+      )
+    }
     if (floating) {
       return (
         <>
@@ -723,18 +809,6 @@ function LectureCanvasInner({
               aria-label="交互讲解画板（悬浮窗）"
               style={{ left: floatRect.x, top: floatRect.y, width: floatRect.width, height: floatRect.height }}
             >
-              <div
-                className="lecture-canvas-header"
-                onPointerDown={startFloatDrag('move')}
-                onPointerMove={moveFloatDrag}
-                onPointerUp={endFloatDrag}
-                onLostPointerCapture={endFloatDrag}
-              >
-                <span className="lecture-canvas-title"><PictureOutlined /> 讲解画板</span>
-                <span className="lecture-header-actions">
-                  <FloatToggle floating onToggle={toggleFloat} />
-                </span>
-              </div>
               {empty}
               <WindowResizeHandles
                 prefix="lecture-float"

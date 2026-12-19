@@ -565,6 +565,25 @@ describe('交互讲解：正文、回放、引用使用同一条时间轴', () =
     assert.equal(lectureTimeline([current]).bases.get('c'), 0)
   })
 
+  test('画板隔离：只汇总当前画板消息，旧会话无 canvasId 的消息归入默认画板', () => {
+    const legacy = { id: 'old', role: 'assistant', content: block(mark) }
+    const first = { id: 'a1', role: 'assistant', content: block(initial), canvasId: 'board-1' }
+    const second = { id: 'a2', role: 'assistant', content: block(update), canvasId: 'board-2' }
+
+    const boardOne = lectureTimeline([legacy, first, second], 'board-1')
+    assert.equal(boardOne.events.length, 1)
+    assert.deepEqual(boardOne.events[0], initial)
+    assert.equal(boardOne.bases.get('a1'), 0)
+    assert.equal(boardOne.bases.has('old'), false)
+
+    const legacyBoard = lectureTimeline([legacy, first, second])
+    assert.equal(legacyBoard.events.length, 1)
+    assert.deepEqual(legacyBoard.events[0], mark)
+    assert.equal(legacyBoard.bases.get('old'), 0)
+
+    assert.equal(lectureTimeline([legacy, first, second], 'blank').events.length, 0)
+  })
+
   test('重放从首步开始，单步与区间在末端暂停，回退不显示未来说明', () => {
     const replay = playRange({ start: 0, end: 2 })
     assert.deepEqual(replay, { mode: 'playing', step: 0, end: 2 })

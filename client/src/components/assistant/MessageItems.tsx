@@ -130,7 +130,8 @@ export interface AssistantMessageItemProps {
   listCreating: boolean
   planCreating: boolean
   actions: MessageActions
-  canvasBase: number
+  /** 当前画板内该消息之前的事件数；历史画板消息不传，避免播放其他画板的步骤。 */
+  canvasBase?: number
   activeStart?: number
   onPlaySegment: (range: StepRange) => void
 }
@@ -161,6 +162,10 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
   // 其他结构化草稿可能已被移除，必须按清洗后的正文定位围栏。
   const { segments, after, visibleText } = useMemo(() => {
     const blocks = extractCanvasBlocks(text)
+    if (canvasBase === undefined) {
+      const stripped = blocks.length ? stripCanvasBlocks(text, blocks) : text
+      return { segments: [], after: stripped, visibleText: stripped }
+    }
     return {
       ...lectureSegments(text, blocks, canvasBase),
       visibleText: blocks.length ? stripCanvasBlocks(text, blocks) : text,
