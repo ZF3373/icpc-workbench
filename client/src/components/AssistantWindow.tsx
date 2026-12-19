@@ -18,7 +18,7 @@ import {
 } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Button, Tooltip } from 'antd'
-import { CloseOutlined, LoadingOutlined, MinusOutlined, RobotOutlined } from '@ant-design/icons'
+import { CloseOutlined, LoadingOutlined, RobotOutlined } from '@ant-design/icons'
 import ErrorBoundary from './ErrorBoundary'
 import { getChatViewSnapshot, subscribeChat } from '../pages/chatStore'
 import {
@@ -235,22 +235,13 @@ export default function AssistantWindow() {
           )}
         </span>
         <span className="assistant-window-actions">
-          <Tooltip title="收起为悬浮球（Esc）">
-            <Button
-              size="small"
-              type="text"
-              icon={<MinusOutlined />}
-              aria-label="收起为悬浮球"
-              onClick={() => void tauriInvoke('collapse_assistant_window')}
-            />
-          </Tooltip>
-          <Tooltip title={`隐藏（${assistantShortcutLabel()} 再次呼出）`}>
+          <Tooltip title="收起为悬浮球（Esc）；会话与生成不中断">
             <Button
               size="small"
               type="text"
               icon={<CloseOutlined />}
-              aria-label="隐藏 AI 助手"
-              onClick={() => void tauriInvoke('hide_assistant_window')}
+              aria-label="收起为悬浮球"
+              onClick={() => void tauriInvoke('collapse_assistant_window')}
             />
           </Tooltip>
         </span>
