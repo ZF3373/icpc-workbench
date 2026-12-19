@@ -9,7 +9,7 @@ tauri-build = { version = "2", features = [] }
 embed-resource = "3"
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-runtime = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
