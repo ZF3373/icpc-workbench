@@ -31,6 +31,9 @@ import SiderMenu from './components/SiderMenu';
 import CommandPalette from './components/CommandPalette';
 import { MENU } from './menuConfig';
 import { dockDeepLinkSearch, requestAssistantOpen } from './components/assistantDockState';
+import { isTauriShell } from './externalLinks';
+import { subscribeMainNavigate } from './components/assistantGlobal';
+import GlobalAssistantBridge from './components/GlobalAssistantBridge';
 import { pushRecentPage } from './recentPages';
 import ZoomControl from './components/ZoomControl';
 import MiniTimerWindow from './components/MiniTimerWindow';
@@ -57,6 +60,15 @@ export default function App() {
   useEffect(() => {
     if (MENU.some((m) => m.key === loc.pathname)) pushRecentPage(loc.pathname);
   }, [loc.pathname]);
+
+  // 全局助手窗口发来的站内跳转（如「设置 → AI 配置」）：由主窗口路由执行
+  useEffect(
+    () =>
+      subscribeMainNavigate((route) => {
+        nav(route);
+      }),
+    [nav],
+  );
 
   // 快捷键：Cmd/Ctrl + K 唤起命令面板，Esc 由面板自己处理
   useEffect(() => {
@@ -93,7 +105,11 @@ export default function App() {
           nav(path);
         }}
       />
-      <Suspense fallback={null}><AssistantDock /></Suspense>
+      {isTauriShell() ? (
+        <Suspense fallback={null}><GlobalAssistantBridge /></Suspense>
+      ) : (
+        <Suspense fallback={null}><AssistantDock /></Suspense>
+      )}
       <Sider
         width={198}
         collapsedWidth={60}

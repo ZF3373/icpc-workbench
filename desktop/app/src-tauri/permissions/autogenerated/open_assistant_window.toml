@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-assistant-window"
+description = "Enables the open_assistant_window command without any pre-configured scope."
+commands.allow = ["open_assistant_window"]
+
+[[permission]]
+identifier = "deny-open-assistant-window"
+description = "Denies the open_assistant_window command without any pre-configured scope."
+commands.deny = ["open_assistant_window"]

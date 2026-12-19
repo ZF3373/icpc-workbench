@@ -20,6 +20,7 @@ import { UpdateProvider } from './updateContext'
 import { SyncProgressProvider } from './syncProgressContext'
 import App from './App.tsx'
 import { AppearanceProvider } from './appearance'
+import AssistantWindowRoot from './components/AssistantWindowRoot'
 import './fantasy.css'
 
 dayjs.locale('zh-cn')
@@ -68,18 +69,26 @@ document.addEventListener('visibilitychange', syncAppHidden)
 window.addEventListener('blur', syncAppHidden)
 window.addEventListener('focus', syncAppHidden)
 
+const isAssistantWindow =
+  new URLSearchParams(window.location.search).get('assistantWindow') === '1'
+if (isAssistantWindow) document.documentElement.classList.add('assistant-window-mode')
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ThemeProvider>
       <AppearanceProvider>
-      <BrowserRouter>
-        <UpdateProvider>
-          {/* 同步进度：全应用共享一份轮询（悬浮卡 / 数据概览面板 / 页内提示都读它） */}
-          <SyncProgressProvider>
-            <App />
-          </SyncProgressProvider>
-        </UpdateProvider>
-      </BrowserRouter>
+        {isAssistantWindow ? (
+          <AssistantWindowRoot />
+        ) : (
+          <BrowserRouter>
+            <UpdateProvider>
+              {/* 同步进度：全应用共享一份轮询（悬浮卡 / 数据概览面板 / 页内提示都读它） */}
+              <SyncProgressProvider>
+                <App />
+              </SyncProgressProvider>
+            </UpdateProvider>
+          </BrowserRouter>
+        )}
       </AppearanceProvider>
     </ThemeProvider>
   </StrictMode>,

@@ -15,8 +15,11 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Child;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -26,6 +29,7 @@ use std::os::windows::process::CommandExt;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 fn show_main(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -40,6 +44,563 @@ fn background_visible(app: tauri::AppHandle) -> bool {
     app.get_webview_window("main")
         .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
         .unwrap_or(false)
+}
+
+// ---------- 全局 AI 助手悬浮窗（独立置顶原生窗口 `assistant`） ----------
+//
+// 由原生窗口承载 Assistant 页面（?assistantWindow=1），始终置顶、无边框、不占任务栏：
+// - 气泡态 60×60 圆形悬浮球（默认启动态）：点开即展开，可拖动；
+// - 展开态可自由缩放/拖动（几何持久化到 data/assistant-window.json）；
+// - 托盘「AI 助手」与全局快捷键 Ctrl/⌘+Alt+I 随时呼出/隐藏；
+// - 主窗口与助手窗口同源，深链与会话同步经 localStorage/页面状态完成，
+//   Rust 侧只负责窗口生命周期与几何。
+
+const ASSISTANT_LABEL: &str = "assistant";
+const ASSISTANT_SHORTCUT: &str = "CommandOrControl+Alt+I";
+#[cfg(target_os = "macos")]
+const ASSISTANT_SHORTCUT_LABEL: &str = "⌘⌥I";
+#[cfg(not(target_os = "macos"))]
+const ASSISTANT_SHORTCUT_LABEL: &str = "Ctrl+Alt+I";
+const ASSISTANT_PREFS_FILE: &str = "assistant-window.json";
+/// 气泡态窗口边长（逻辑像素）
+const ASSISTANT_BUBBLE_SIZE: f64 = 60.0;
+const ASSISTANT_DEFAULT_WIDTH: f64 = 420.0;
+const ASSISTANT_DEFAULT_HEIGHT: f64 = 700.0;
+const ASSISTANT_MIN_WIDTH: f64 = 360.0;
+const ASSISTANT_MIN_HEIGHT: f64 = 480.0;
+const ASSISTANT_MARGIN: f64 = 24.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AssistantMode {
+    Bubble,
+    Expanded,
+}
+
+impl Default for AssistantMode {
+    fn default() -> Self {
+        Self::Bubble
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct AssistantRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct AssistantPoint {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct AssistantPrefs {
+    /// 用户是否保留窗口显示（点 X 隐藏后下次启动不再自动出现；默认显示气泡）
+    visible: bool,
+    mode: AssistantMode,
+    /// 展开态几何（逻辑像素）
+    expanded: Option<AssistantRect>,
+    /// 气泡态左上角（逻辑像素）
+    bubble: Option<AssistantPoint>,
+}
+
+impl Default for AssistantPrefs {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            mode: AssistantMode::Bubble,
+            expanded: None,
+            bubble: None,
+        }
+    }
+}
+
+type AssistantPrefsState = Mutex<AssistantPrefs>;
+
+static ASSISTANT_SAVE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+type MonitorArea = (f64, f64, f64, f64);
+
+fn assistant_data_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        macos_data_dir().unwrap_or_else(|| exe_dir().join("data"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        exe_dir().join("data")
+    }
+}
+
+fn assistant_prefs_path() -> PathBuf {
+    assistant_data_dir().join(ASSISTANT_PREFS_FILE)
+}
+
+fn load_assistant_prefs() -> AssistantPrefs {
+    std::fs::read_to_string(assistant_prefs_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<AssistantPrefs>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_assistant_prefs(prefs: &AssistantPrefs) {
+    let path = assistant_prefs_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(prefs) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+fn snapshot_assistant_prefs(app: &tauri::AppHandle) -> AssistantPrefs {
+    app.state::<AssistantPrefsState>()
+        .inner()
+        .lock()
+        .map(|prefs| prefs.clone())
+        .unwrap_or_default()
+}
+
+fn schedule_assistant_prefs_save(app: &tauri::AppHandle) {
+    let generation = ASSISTANT_SAVE_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if ASSISTANT_SAVE_GENERATION.load(Ordering::Relaxed) == generation {
+            let prefs = snapshot_assistant_prefs(&handle);
+            save_assistant_prefs(&prefs);
+        }
+    });
+}
+
+fn assistant_abs_url(port: u16) -> tauri::Url {
+    format!("http://127.0.0.1:{port}/?assistantWindow=1")
+        .parse()
+        .expect("合法的 AI 助手 URL")
+}
+
+fn monitor_logical_area(monitor: &tauri::Monitor) -> MonitorArea {
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    (
+        area.position.x as f64 / scale,
+        area.position.y as f64 / scale,
+        area.size.width as f64 / scale,
+        area.size.height as f64 / scale,
+    )
+}
+
+fn assistant_monitor_areas(window: &tauri::WebviewWindow) -> (Vec<MonitorArea>, MonitorArea) {
+    let primary = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor_logical_area(&monitor));
+    let mut areas: Vec<MonitorArea> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(monitor_logical_area)
+        .collect();
+    if areas.is_empty() {
+        if let Some(area) = primary {
+            areas.push(area);
+        }
+    }
+    let primary_area = primary
+        .or_else(|| areas.first().copied())
+        .unwrap_or((0.0, 0.0, 1280.0, 800.0));
+    if areas.is_empty() {
+        areas.push(primary_area);
+    }
+    (areas, primary_area)
+}
+
+fn default_expanded_rect(area: MonitorArea) -> AssistantRect {
+    let (ax, ay, aw, ah) = area;
+    let max_width = (aw - ASSISTANT_MARGIN * 2.0).max(ASSISTANT_MIN_WIDTH);
+    let max_height = (ah - ASSISTANT_MARGIN * 2.0).max(ASSISTANT_MIN_HEIGHT);
+    let width = ASSISTANT_DEFAULT_WIDTH.clamp(ASSISTANT_MIN_WIDTH, max_width);
+    let height = ASSISTANT_DEFAULT_HEIGHT.clamp(ASSISTANT_MIN_HEIGHT, max_height);
+    AssistantRect {
+        x: ax + aw - width - ASSISTANT_MARGIN,
+        y: ay + ah - height - ASSISTANT_MARGIN,
+        width,
+        height,
+    }
+}
+
+fn default_bubble_point(area: MonitorArea) -> AssistantPoint {
+    let (ax, ay, aw, ah) = area;
+    AssistantPoint {
+        x: ax + aw - ASSISTANT_BUBBLE_SIZE - ASSISTANT_MARGIN,
+        y: ay + ah - ASSISTANT_BUBBLE_SIZE - ASSISTANT_MARGIN,
+    }
+}
+
+fn clamp_rect_to_area(rect: AssistantRect, area: MonitorArea) -> AssistantRect {
+    let (ax, ay, aw, ah) = area;
+    let width = rect
+        .width
+        .clamp(ASSISTANT_MIN_WIDTH, aw.max(ASSISTANT_MIN_WIDTH));
+    let height = rect
+        .height
+        .clamp(ASSISTANT_MIN_HEIGHT, ah.max(ASSISTANT_MIN_HEIGHT));
+    let max_x = (ax + aw - width).max(ax);
+    let max_y = (ay + ah - height).max(ay);
+    AssistantRect {
+        x: rect.x.clamp(ax, max_x),
+        y: rect.y.clamp(ay, max_y),
+        width,
+        height,
+    }
+}
+
+fn clamp_rect_to_areas(rect: AssistantRect, areas: &[MonitorArea]) -> AssistantRect {
+    for area in areas {
+        let (ax, ay, aw, ah) = *area;
+        let overlaps = rect.x + rect.width > ax
+            && rect.x < ax + aw
+            && rect.y + rect.height > ay
+            && rect.y < ay + ah;
+        if overlaps {
+            return clamp_rect_to_area(rect, *area);
+        }
+    }
+    clamp_rect_to_area(rect, areas.first().copied().unwrap_or((0.0, 0.0, 1280.0, 800.0)))
+}
+
+fn clamp_point_to_area(point: AssistantPoint, area: MonitorArea) -> AssistantPoint {
+    let (ax, ay, aw, ah) = area;
+    AssistantPoint {
+        x: point.x.clamp(ax, (ax + aw - ASSISTANT_BUBBLE_SIZE).max(ax)),
+        y: point.y.clamp(ay, (ay + ah - ASSISTANT_BUBBLE_SIZE).max(ay)),
+    }
+}
+
+fn clamp_point_to_areas(point: AssistantPoint, areas: &[MonitorArea]) -> AssistantPoint {
+    for area in areas {
+        let (ax, ay, aw, ah) = *area;
+        if point.x >= ax && point.x < ax + aw && point.y >= ay && point.y < ay + ah {
+            return clamp_point_to_area(point, *area);
+        }
+    }
+    clamp_point_to_area(point, areas.first().copied().unwrap_or((0.0, 0.0, 1280.0, 800.0)))
+}
+
+fn window_geometry_logical(window: &tauri::WebviewWindow) -> Option<(f64, f64, f64, f64)> {
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    let scale = window.scale_factor().ok()?;
+    if scale <= 0.0 {
+        return None;
+    }
+    Some((
+        position.x as f64 / scale,
+        position.y as f64 / scale,
+        size.width as f64 / scale,
+        size.height as f64 / scale,
+    ))
+}
+
+fn record_assistant_geometry(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window(ASSISTANT_LABEL) else {
+        return;
+    };
+    // 创建初期（.visible(false)）也会发 Resized/Moved；此时记录的是临时初始几何，
+    // 会把首次启动的默认气泡位置带偏。只认用户可见状态下的几何变化。
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let Some((x, y, width, height)) = window_geometry_logical(&window) else {
+        return;
+    };
+    let changed = {
+        let state = app.state::<AssistantPrefsState>();
+        let Ok(mut prefs) = state.inner().lock() else {
+            return;
+        };
+        match prefs.mode {
+            AssistantMode::Expanded => {
+                if width < ASSISTANT_MIN_WIDTH - 4.0 || height < ASSISTANT_MIN_HEIGHT - 4.0 {
+                    false
+                } else {
+                    let next = AssistantRect { x, y, width, height };
+                    let same = prefs
+                        .expanded
+                        .map(|r| {
+                            (r.x - next.x).abs() < 0.5
+                                && (r.y - next.y).abs() < 0.5
+                                && (r.width - next.width).abs() < 0.5
+                                && (r.height - next.height).abs() < 0.5
+                        })
+                        .unwrap_or(false);
+                    if same {
+                        false
+                    } else {
+                        prefs.expanded = Some(next);
+                        true
+                    }
+                }
+            }
+            AssistantMode::Bubble => {
+                let next = AssistantPoint { x, y };
+                let same = prefs
+                    .bubble
+                    .map(|p| (p.x - next.x).abs() < 0.5 && (p.y - next.y).abs() < 0.5)
+                    .unwrap_or(false);
+                if same {
+                    false
+                } else {
+                    prefs.bubble = Some(next);
+                    true
+                }
+            }
+        }
+    };
+    if changed {
+        schedule_assistant_prefs_save(app);
+    }
+}
+
+fn ensure_assistant_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
+    if let Some(window) = app.get_webview_window(ASSISTANT_LABEL) {
+        return Ok(window);
+    }
+    let port = {
+        let guard = app
+            .state::<PortState>()
+            .inner()
+            .lock()
+            .map_err(|_| "本地服务状态不可用".to_string())?;
+        (*guard).ok_or_else(|| "本地服务尚未就绪".to_string())?
+    };
+    WebviewWindowBuilder::new(
+        app,
+        ASSISTANT_LABEL,
+        WebviewUrl::External(assistant_abs_url(port)),
+    )
+    .title("ICPC AI 助手")
+    .inner_size(ASSISTANT_DEFAULT_WIDTH, ASSISTANT_DEFAULT_HEIGHT)
+    .min_inner_size(ASSISTANT_BUBBLE_SIZE, ASSISTANT_BUBBLE_SIZE)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .resizable(true)
+    .visible(false)
+    .build()
+    .map_err(|err| format!("无法创建 AI 助手窗口: {err}"))
+}
+
+fn expand_assistant_inner(app: &tauri::AppHandle, window: &tauri::WebviewWindow, focus: bool) {
+    let (areas, primary) = assistant_monitor_areas(window);
+    let saved = snapshot_assistant_prefs(app).expanded;
+    let rect = saved
+        .map(|rect| clamp_rect_to_areas(rect, &areas))
+        .unwrap_or_else(|| default_expanded_rect(primary));
+    {
+        let state = app.state::<AssistantPrefsState>();
+        if let Ok(mut prefs) = state.inner().lock() {
+            prefs.mode = AssistantMode::Expanded;
+            prefs.visible = true;
+            prefs.expanded = Some(rect);
+        }
+    }
+    let _ = window.set_resizable(true);
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(
+        ASSISTANT_MIN_WIDTH,
+        ASSISTANT_MIN_HEIGHT,
+    )));
+    let _ = window.set_size(tauri::LogicalSize::new(rect.width, rect.height));
+    let _ = window.set_position(tauri::LogicalPosition::new(rect.x, rect.y));
+    let _ = window.set_always_on_top(true);
+    let _ = window.show();
+    if focus {
+        let _ = window.set_focus();
+    }
+    save_assistant_prefs(&snapshot_assistant_prefs(app));
+}
+
+fn collapse_assistant_inner(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let (areas, primary) = assistant_monitor_areas(window);
+    let prefs = snapshot_assistant_prefs(app);
+    let expanded_now = if prefs.mode == AssistantMode::Expanded {
+        window_geometry_logical(window)
+            .filter(|(_, _, width, height)| {
+                *width >= ASSISTANT_MIN_WIDTH - 4.0 && *height >= ASSISTANT_MIN_HEIGHT - 4.0
+            })
+            .map(|(x, y, width, height)| AssistantRect { x, y, width, height })
+            .or(prefs.expanded)
+    } else {
+        prefs.expanded
+    };
+    let point = prefs
+        .bubble
+        .map(|point| clamp_point_to_areas(point, &areas))
+        .unwrap_or_else(|| default_bubble_point(primary));
+    {
+        let state = app.state::<AssistantPrefsState>();
+        if let Ok(mut guard) = state.inner().lock() {
+            guard.mode = AssistantMode::Bubble;
+            guard.visible = true;
+            guard.expanded = expanded_now;
+            guard.bubble = Some(point);
+        }
+    }
+    let _ = window.set_resizable(false);
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(
+        ASSISTANT_BUBBLE_SIZE,
+        ASSISTANT_BUBBLE_SIZE,
+    )));
+    let _ = window.set_size(tauri::LogicalSize::new(
+        ASSISTANT_BUBBLE_SIZE,
+        ASSISTANT_BUBBLE_SIZE,
+    ));
+    let _ = window.set_position(tauri::LogicalPosition::new(point.x, point.y));
+    let _ = window.set_always_on_top(true);
+    let _ = window.show();
+    save_assistant_prefs(&snapshot_assistant_prefs(app));
+}
+
+fn hide_assistant_inner(app: &tauri::AppHandle) {
+    {
+        let state = app.state::<AssistantPrefsState>();
+        if let Ok(mut prefs) = state.inner().lock() {
+            prefs.visible = false;
+        }
+    }
+    if let Some(window) = app.get_webview_window(ASSISTANT_LABEL) {
+        let _ = window.hide();
+    }
+    save_assistant_prefs(&snapshot_assistant_prefs(app));
+}
+
+fn open_assistant_inner(app: &tauri::AppHandle) -> Result<(), String> {
+    let window = ensure_assistant_window(app)?;
+    expand_assistant_inner(app, &window, true);
+    Ok(())
+}
+
+fn toggle_assistant_window(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window(ASSISTANT_LABEL) else {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = open_assistant_inner(&handle) {
+                logln(&format!("[shell] 无法打开 AI 助手窗口: {err}"));
+            }
+        });
+        return;
+    };
+    let prefs = snapshot_assistant_prefs(app);
+    let visible = window.is_visible().unwrap_or(false);
+    let focused = window.is_focused().unwrap_or(false);
+    if visible && focused {
+        hide_assistant_inner(app);
+    } else if prefs.mode == AssistantMode::Bubble {
+        expand_assistant_inner(app, &window, true);
+    } else {
+        {
+            let state = app.state::<AssistantPrefsState>();
+            if let Ok(mut guard) = state.inner().lock() {
+                guard.visible = true;
+            }
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+        save_assistant_prefs(&snapshot_assistant_prefs(app));
+    }
+}
+
+fn restore_assistant_window(app: &tauri::AppHandle) {
+    let prefs = snapshot_assistant_prefs(app);
+    if !prefs.visible || app.get_webview_window(ASSISTANT_LABEL).is_some() {
+        return;
+    }
+    match ensure_assistant_window(app) {
+        Ok(window) => {
+            if prefs.mode == AssistantMode::Bubble {
+                collapse_assistant_inner(app, &window);
+            } else {
+                expand_assistant_inner(app, &window, false);
+            }
+        }
+        Err(err) => logln(&format!("[shell] 恢复 AI 助手窗口失败: {err}")),
+    }
+}
+
+fn sync_assistant_window(app: &tauri::AppHandle, port: u16) {
+    if let Some(window) = app.get_webview_window(ASSISTANT_LABEL) {
+        let _ = window.navigate(assistant_abs_url(port));
+    } else {
+        restore_assistant_window(app);
+    }
+}
+
+#[tauri::command]
+async fn open_assistant_window(app: tauri::AppHandle) -> Result<(), String> {
+    open_assistant_inner(&app)
+}
+
+#[tauri::command]
+fn collapse_assistant_window(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window(ASSISTANT_LABEL)
+        .ok_or_else(|| "AI 助手窗口尚未打开".to_string())?;
+    collapse_assistant_inner(&app, &window);
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_assistant_window(app: tauri::AppHandle) {
+    hide_assistant_inner(&app);
+}
+
+#[tauri::command]
+fn assistant_window_drag(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window(ASSISTANT_LABEL)
+        .ok_or_else(|| "AI 助手窗口尚未打开".to_string())?;
+    window.start_dragging().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn assistant_window_resize(app: tauri::AppHandle, edge: String) -> Result<(), String> {
+    use tauri_runtime::ResizeDirection;
+    let direction = match edge.as_str() {
+        "n" => ResizeDirection::North,
+        "s" => ResizeDirection::South,
+        "e" => ResizeDirection::East,
+        "w" => ResizeDirection::West,
+        "ne" => ResizeDirection::NorthEast,
+        "nw" => ResizeDirection::NorthWest,
+        "se" => ResizeDirection::SouthEast,
+        "sw" => ResizeDirection::SouthWest,
+        _ => return Err("未知的缩放方向".into()),
+    };
+    let window = app
+        .get_webview_window(ASSISTANT_LABEL)
+        .ok_or_else(|| "AI 助手窗口尚未打开".to_string())?;
+    let webview: &tauri::Webview = window.as_ref();
+    webview
+        .window()
+        .start_resize_dragging(direction)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn navigate_main_window(app: tauri::AppHandle, route: String) -> Result<(), String> {
+    if !route.starts_with('/') || route.starts_with("//") {
+        return Err("无效的站内路径".into());
+    }
+    show_main(&app);
+    Ok(())
 }
 
 /// 桌面端本地 C++ 工作流。只接受用户明确选择的目录，命令与参数通过
@@ -565,6 +1126,7 @@ async fn supervise(app: tauri::AppHandle) {
             *app.state::<PortState>().inner().lock().unwrap() = Some(p);
             logln(&format!("[shell] 服务就绪: http://127.0.0.1:{p}/"));
             navigate(&app, app_abs_url(p));
+            restore_assistant_window(&app);
         }
         None => {
             on_recovery_page = true;
@@ -641,6 +1203,7 @@ async fn supervise(app: tauri::AppHandle) {
                 if on_recovery_page || last != Some(p) {
                     on_recovery_page = false;
                     navigate(&app, app_abs_url(p));
+                    sync_assistant_window(&app, p);
                 }
             }
             None => {
@@ -669,9 +1232,28 @@ fn main() {
     );
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![background_visible, run_local_cpp, open_timer_window])
+        .invoke_handler(tauri::generate_handler![
+            background_visible,
+            run_local_cpp,
+            open_timer_window,
+            open_assistant_window,
+            collapse_assistant_window,
+            hide_assistant_window,
+            assistant_window_drag,
+            assistant_window_resize,
+            navigate_main_window
+        ])
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        toggle_assistant_window(app);
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // 二次启动 → 还原并聚焦已有窗口。窗口可能处于最小化/隐藏态：只 set_focus 的
             // 话用户看到的仍是「双击图标没反应」（实测：更新后关窗留下的无窗口进程 +
@@ -685,10 +1267,18 @@ fn main() {
         .setup(|app| {
             app.manage::<CoreHandle>(Mutex::new(None));
             app.manage::<PortState>(Mutex::new(None));
+            app.manage::<AssistantPrefsState>(Mutex::new(load_assistant_prefs()));
 
             let open = MenuItem::with_id(app, "open", "打开算法工作台", true, None::<&str>)?;
+            let assistant = MenuItem::with_id(
+                app,
+                "assistant",
+                format!("AI 助手（{}）", ASSISTANT_SHORTCUT_LABEL),
+                true,
+                None::<&str>,
+            )?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &assistant, &quit])?;
             TrayIconBuilder::with_id("workbench-tray")
                 .icon(app.default_window_icon().expect("application icon").clone())
                 .tooltip("ICPC 备赛工作台")
@@ -696,6 +1286,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "assistant" => toggle_assistant_window(app),
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -722,24 +1313,51 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 supervise(handle).await;
             });
+            let shortcut_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                match shortcut_handle.global_shortcut().register(ASSISTANT_SHORTCUT) {
+                    Ok(()) => logln(&format!(
+                        "[shell] 全局快捷键已注册: {ASSISTANT_SHORTCUT_LABEL}"
+                    )),
+                    Err(err) => logln(&format!(
+                        "[shell] 全局快捷键 {ASSISTANT_SHORTCUT_LABEL} 注册失败（可能被其他程序占用）: {err}"
+                    )),
+                }
+            });
             // 桌面壳凭据自动化：内嵌 WebView 登录抓取各平台 Cookie + QOJ 凭据保活（详见 shell_auth.rs）
             shell_auth::spawn(app.handle().clone());
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            // 主窗口关闭时驻留托盘，登录等辅助窗口仍正常关闭。
-            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
-                if window.hide().is_ok() { api.prevent_close(); }
-            }
-            // 主窗口已销毁而进程仍存活（实测：更新后关窗可能留下无窗口的僵尸进程）：
-            // 强制退出。否则进程占着单实例锁，之后每次手动启动都被拦截——表现为「软件打不开」
-            tauri::WindowEvent::Destroyed => {
-                if window.label() == "main" {
-                    kill_core(window.app_handle());
-                    window.app_handle().exit(0);
+        .on_window_event(|window, event| {
+            if window.label() == ASSISTANT_LABEL {
+                match event {
+                    // 助手窗口关闭 = 隐藏；下次托盘/快捷键/深链再唤起
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        hide_assistant_inner(window.app_handle());
+                    }
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                        record_assistant_geometry(window.app_handle());
+                    }
+                    _ => {}
                 }
+                return;
             }
-            _ => {}
+            match event {
+                // 主窗口关闭时驻留托盘，登录等辅助窗口仍正常关闭。
+                tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                    if window.hide().is_ok() { api.prevent_close(); }
+                }
+                // 主窗口已销毁而进程仍存活（实测：更新后关窗可能留下无窗口的僵尸进程）：
+                // 强制退出。否则进程占着单实例锁，之后每次手动启动都被拦截——表现为「软件打不开」
+                tauri::WindowEvent::Destroyed => {
+                    if window.label() == "main" {
+                        kill_core(window.app_handle());
+                        window.app_handle().exit(0);
+                    }
+                }
+                _ => {}
+            }
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

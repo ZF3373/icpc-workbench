@@ -43,6 +43,7 @@ import type { ParticipatedContest, PlanListItem } from '../types'
 import type { AbilityLevelDetail, AiProviderView, ModelCaps } from '../../../shared/src/index.ts'
 import { getAppZoom } from '../appZoom'
 import { requestAssistantOpen } from '../components/assistantDockState'
+import { isAssistantWindowDocument, requestMainNavigate } from '../components/assistantGlobal'
 // SessionMiniPanel removed: collapsed sidebar now shows session avatars directly
 import {
   commandPrompt,
@@ -245,6 +246,14 @@ export default function Assistant() {
   const { message, modal } = AntdApp.useApp()
   const nav = useNavigate()
   const loc = useLocation()
+  /** 宿主页面跳转：独立助手窗口内改由主窗口执行，浏览器/应用内浮窗直接走本地路由 */
+  const openHostRoute = useCallback(
+    (route: string) => {
+      if (isAssistantWindowDocument()) requestMainNavigate(route)
+      else nav(route)
+    },
+    [nav],
+  )
   const chat = useSyncExternalStore(subscribeChat, getChatViewSnapshot)
   const { sessions, activeId, sendingIds } = chat
   const activeSession = sessions.find((s) => s.id === activeId)
@@ -292,16 +301,16 @@ export default function Assistant() {
         break
       // 题目/模板复用命令面板已经打通的 ?q= 深链，落到对应页面的搜索态
       case 'problem':
-        nav(`/problems?q=${encodeURIComponent(arg)}`)
+        openHostRoute(`/problems?q=${encodeURIComponent(arg)}`)
         break
       case 'template':
-        nav(`/templates?q=${encodeURIComponent(arg)}`)
+        openHostRoute(`/templates?q=${encodeURIComponent(arg)}`)
         break
       case 'today':
-        nav('/today')
+        openHostRoute('/today')
         break
       case 'settings':
-        nav('/settings')
+        openHostRoute('/settings')
         break
       default:
         break
@@ -1220,7 +1229,7 @@ export default function Assistant() {
 
   const onModelMenuClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'settings') {
-      nav('/settings')
+      openHostRoute('/settings')
       return
     }
     if (key === 'fetch-models') {
@@ -1910,7 +1919,7 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
           message={
             <span>
               AI 尚未配置。到
-              <a onClick={() => nav('/settings')}>「设置 → AI 配置」</a>
+              <a onClick={() => openHostRoute('/settings')}>「设置 → AI 配置」</a>
               填写 OpenAI 兼容接口（如 DeepSeek）后即可对话。
             </span>
           }
@@ -1920,6 +1929,7 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
         <div className="assistant-side">
           {/* 折叠按钮：收起后本栏只留这条窄边，把宽度让给对话区 */}
           <div className="assistant-side-head">
+            <span className="assistant-side-heading">工作区</span>
             <Tooltip title={sideCollapsed ? '展开侧栏' : '收起侧栏'} placement="right">
               <button
                 type="button"
@@ -1972,7 +1982,7 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
               </Button>
             }
           >
-            <div style={{ maxHeight: 280, overflowY: 'auto', margin: '0 -4px' }}>
+            <div className="assistant-session-list">
               {orderedSessions.map((s) => (
                 <SessionRow
                   key={s.id}
@@ -1999,7 +2009,7 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
           </Card>
 
           {/* 对话上下文 */}
-          <Card size="small" title="对话上下文" style={{ marginTop: 12 }}>
+          <Card size="small" className="assistant-context-card" title="对话上下文">
             <p style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 8 }}>
               AI 自动携带你的练习数据汇总与弱项画像。
             </p>
@@ -2109,8 +2119,8 @@ ${draft || '请解释这一步为什么这样做。'}` : draft
           {/* 估算能力值 */}
           <Card
             size="small"
+            className="assistant-ability-card"
             title="估算能力值"
-            style={{ marginTop: 12 }}
             extra={
               ability?.override ? (
                 <Button size="small" type="link" onClick={() => void resetAbility()}>

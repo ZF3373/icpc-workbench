@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-local-cpp"
+description = "Enables the run_local_cpp command without any pre-configured scope."
+commands.allow = ["run_local_cpp"]
+
+[[permission]]
+identifier = "deny-run-local-cpp"
+description = "Denies the run_local_cpp command without any pre-configured scope."
+commands.deny = ["run_local_cpp"]

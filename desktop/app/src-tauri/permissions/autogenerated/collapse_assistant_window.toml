@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-collapse-assistant-window"
+description = "Enables the collapse_assistant_window command without any pre-configured scope."
+commands.allow = ["collapse_assistant_window"]
+
+[[permission]]
+identifier = "deny-collapse-assistant-window"
+description = "Denies the collapse_assistant_window command without any pre-configured scope."
+commands.deny = ["collapse_assistant_window"]

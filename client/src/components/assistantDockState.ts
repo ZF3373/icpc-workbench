@@ -5,7 +5,11 @@
  * 只覆写最小尺寸与首次开窗的默认几何——助手要装下消息流 + 输入框，比画板悬浮窗大一档。
  */
 import { clampFloatRect, isValidFloatRect, type FloatRect, type ViewportSize } from '../lectureCanvas/floatLayout'
+import { isTauriShell } from '../externalLinks'
 import { readJson, writeFlag, writeJson } from '../persistence'
+import { AI_DEEP_PARAMS, isAssistantWindowDocument, openGlobalAssistant } from './assistantGlobal'
+
+export { AI_DEEP_PARAMS }
 
 /** 是否常驻展开（默认 true：常驻悬浮窗是主形态，收起只留角落气泡） */
 export const DOCK_OPEN_FLAG = 'icpc-assistant-dock-open'
@@ -88,11 +92,13 @@ export function saveBubblePos(pos: { x: number; y: number }): void {
 
 /** 唤起常驻助手（展开并聚焦输入框）；dock 未挂载时事件被丢弃，由深链兜底 */
 export function requestAssistantOpen(): void {
+  // 桌面壳：主窗口唤起独立全局窗口；助手窗口内部只走本地事件，避免自我 invoke 循环
+  if (isTauriShell() && !isAssistantWindowDocument()) {
+    openGlobalAssistant()
+    return
+  }
   window.dispatchEvent(new CustomEvent(DOCK_OPEN_EVENT))
 }
-
-/** AI 深链参数（Assistant 消费）：菜单/命令面板拦截时转交给当前页面 URL */
-export const AI_DEEP_PARAMS = ['plan', 'ask', 'contest', 'problem'] as const
 
 /**
  * 把 `/ai?…` 深链改写到当前路由：Assistant 常驻挂载、监听的是全局 URL，

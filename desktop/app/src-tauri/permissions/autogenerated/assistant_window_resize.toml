@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-window-resize"
+description = "Enables the assistant_window_resize command without any pre-configured scope."
+commands.allow = ["assistant_window_resize"]
+
+[[permission]]
+identifier = "deny-assistant-window-resize"
+description = "Denies the assistant_window_resize command without any pre-configured scope."
+commands.deny = ["assistant_window_resize"]

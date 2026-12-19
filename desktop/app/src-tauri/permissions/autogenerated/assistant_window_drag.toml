@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assistant-window-drag"
+description = "Enables the assistant_window_drag command without any pre-configured scope."
+commands.allow = ["assistant_window_drag"]
+
+[[permission]]
+identifier = "deny-assistant-window-drag"
+description = "Denies the assistant_window_drag command without any pre-configured scope."
+commands.deny = ["assistant_window_drag"]

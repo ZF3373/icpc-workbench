@@ -6,6 +6,19 @@
   "remote": {
     "urls": ["http://127.0.0.1:*", "http://localhost:*"]
   },
-  "windows": ["main", "timer"],
-  "permissions": ["core:default", "opener:default", "dialog:allow-open"]
+  "windows": ["main", "timer", "assistant"],
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "dialog:allow-open",
+    "allow-background-visible",
+    "allow-run-local-cpp",
+    "allow-open-timer-window",
+    "allow-open-assistant-window",
+    "allow-collapse-assistant-window",
+    "allow-hide-assistant-window",
+    "allow-assistant-window-drag",
+    "allow-assistant-window-resize",
+    "allow-navigate-main-window"
+  ]
 }

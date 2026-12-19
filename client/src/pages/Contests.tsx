@@ -22,6 +22,7 @@ import {
   groupContestsByDay, readContestView, upsolveProgress, visibleFollows,
   type ContestTab, type ContestView, type EvidenceFilter, type FollowedContestView, type ProgressFilter,
 } from './contestsView'
+import { coalesceRequest, createContestsCache, isContestsCacheFresh, type InFlightRequest } from './contestsCache'
 import type { ContestInfo, ParticipatedContest } from '../types'
 import type { ContestRatingStatus, OfficialBoardResponse, PlatformId } from '../../../shared/src/index.ts'
 
@@ -48,7 +49,6 @@ const RATING_STATUS_TAG: Record<ContestRatingStatus, { color: string; label: str
   pending: { color: 'gold', label: 'Rating 待确认' },
 }
 const PAGE_SIZE = 18
-const PARTICIPATED_CACHE_TTL = 5 * 60_000
 interface ContestsResponse {
   contests: ContestInfo[]
   total?: number
@@ -63,7 +63,48 @@ interface ParticipatedResponse {
   sourceFailures?: Partial<Record<PlatformId, string>>
   refreshing?: PlatformId[]
 }
-let participatedCache: { at: number; data: ParticipatedResponse } | null = null
+interface ContestFitResponse {
+  fit: Array<{ id: string; label: string; basis: string }>
+  canFetch: boolean
+}
+interface FitView {
+  fit: Record<string, { label: string; basis: string }>
+  canFetch: boolean
+}
+
+const participatedCache = createContestsCache<'participated', ParticipatedResponse>(1)
+const calendarCache = createContestsCache<string, ContestsResponse>(24)
+const followsCache = createContestsCache<'follows', FollowedContestView[]>(1)
+const officialCache = createContestsCache<'official', OfficialBoardResponse>(1)
+const fitCache = createContestsCache<string, FitView>(16)
+const participatedInFlight = new Map<string, InFlightRequest<ParticipatedResponse>>()
+const followsInFlight = new Map<string, InFlightRequest<FollowsResponse>>()
+const calendarInFlight = new Map<string, InFlightRequest<ContestsResponse>>()
+const officialInFlight = new Map<string, InFlightRequest<OfficialBoardResponse>>()
+const fitInFlight = new Map<string, InFlightRequest<ContestFitResponse>>()
+
+function calendarTabOf(key: string): ContestTab | null {
+  const queryStart = key.indexOf('?')
+  if (queryStart < 0) return null
+  const type = new URLSearchParams(key.slice(queryStart + 1)).get('type')
+  return type === 'upcoming' || type === 'running' || type === 'finished' ? type : null
+}
+
+function withFollowedState(data: ContestsResponse, key: string, followed: boolean): ContestsResponse {
+  const ids = new Set(data.followed ?? [])
+  if (followed) ids.add(key)
+  else ids.delete(key)
+  return { ...data, followed: [...ids] }
+}
+
+function patchCalendarFollowed(
+  prev: { key: string; data: ContestsResponse } | null,
+  key: string,
+  followed: boolean,
+): { key: string; data: ContestsResponse } | null {
+  if (!prev) return prev
+  return { ...prev, data: withFollowedState(prev.data, key, followed) }
+}
 
 function fmtStart(iso: string | null): string {
   return fmtDateTime(iso ?? '', '时间待定')
@@ -117,10 +158,18 @@ export default function Contests() {
   // 参赛页的筛选和分页全部在已同步的快照上完成，不触发额外的平台拉取。
   const requestKey = tab === 'participated' || tab === 'followed' ? tab : `/api/contests?${calendarParams}`
   const [calendarState, setCalendarState] = useState<{ key: string; data: ContestsResponse } | null>(null)
-  const data = calendarState?.key === requestKey && query === debouncedQuery ? calendarState.data : null
-  const [participated, setParticipated] = useState<ParticipatedResponse | null>(null)
+  const cachedCalendar = tab === 'participated' || tab === 'followed' ? undefined : calendarCache.get(requestKey)
+  const exactCalendar = tab === 'participated' || tab === 'followed'
+    ? null
+    : calendarState?.key === requestKey ? calendarState.data : cachedCalendar?.data ?? null
+  // 同一页签内改筛选/翻页时保留上一份结果，避免整页退回骨架；切到其它页签不借用旧页签内容。
+  const sameTabCalendar = tab !== 'participated' && tab !== 'followed' && calendarState && calendarTabOf(calendarState.key) === tab
+    ? calendarState.data
+    : null
+  const data = exactCalendar ?? sameTabCalendar
+  const [participated, setParticipated] = useState<ParticipatedResponse | null>(() => participatedCache.get('participated')?.data ?? null)
   /** 关注列表（服务端快照；关注 / 取消后立即以服务端返回的完整列表替换，保证排序与服务端一致） */
-  const [follows, setFollows] = useState<FollowedContestView[] | null>(null)
+  const [follows, setFollows] = useState<FollowedContestView[] | null>(() => followsCache.get('follows')?.data ?? null)
   /** 关注按钮在途：同一张卡片防止连点重复请求；其它卡片不阻塞 */
   const [followBusy, setFollowBusy] = useState<string | null>(null)
   /** 在途 key 的同步镜像：toggleFollow 的守卫与收尾都读它，不受闭包旧值影响 */
@@ -128,59 +177,94 @@ export default function Contests() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<{ key: string; message: string } | null>(null)
   // 「官方赛事」独立于平台日历：单独接口、单独状态，失败不拖累原赛事列表
-  const [officialBoard, setOfficialBoard] = useState<OfficialBoardResponse | null>(null)
-  const [officialLoading, setOfficialLoading] = useState(true)
+  const [officialBoard, setOfficialBoard] = useState<OfficialBoardResponse | null>(() => officialCache.get('official')?.data ?? null)
+  const [officialLoading, setOfficialLoading] = useState(() => officialCache.get('official') === undefined)
   const [officialError, setOfficialError] = useState<string | null>(null)
   const loadError = error?.key === requestKey ? error.message : null
   const reqSeq = useRef(0)
-  const activeRequest = useRef<AbortController | null>(null)
+  const officialSeq = useRef(0)
 
-  const load = useCallback(async (key: string, force = false) => {
+  const load = useCallback(async (key: string, force = false, revalidate = false) => {
     const seq = ++reqSeq.current
-    activeRequest.current?.abort()
-    const controller = new AbortController()
-    activeRequest.current = controller
-    setLoading(true)
+    const bypassCache = force || revalidate
     setError(null)
     try {
       if (key === 'participated') {
-        const cached = !force && participatedCache && Date.now() - participatedCache.at < PARTICIPATED_CACHE_TTL ? participatedCache : null
-        const result = cached
-          ? cached.data
-          : await api<ParticipatedResponse>(force ? '/api/contests/participated/refresh' : '/api/contests/participated', {
-            method: force ? 'POST' : 'GET', signal: controller.signal,
-          })
+        const cached = participatedCache.get('participated')
+        if (!bypassCache && cached && isContestsCacheFresh(cached)) {
+          setParticipated(cached.data)
+          setLoading(false)
+          return
+        }
+        if (seq === reqSeq.current) setLoading(force || !cached)
+        const result = await coalesceRequest(participatedInFlight, 'participated', force, signal =>
+          api<ParticipatedResponse>(force ? '/api/contests/participated/refresh' : '/api/contests/participated', {
+            method: force ? 'POST' : 'GET', signal,
+          }))
+        participatedCache.set('participated', result)
         if (seq !== reqSeq.current) return
-        if (!cached) participatedCache = { at: Date.now(), data: result }
         setParticipated(result)
       } else if (key === 'followed') {
-        const result = await api<FollowsResponse>('/api/contests/follows', { signal: controller.signal })
+        const cached = followsCache.get('follows')
+        if (!bypassCache && cached && isContestsCacheFresh(cached)) {
+          setFollows(cached.data)
+          setLoading(false)
+          return
+        }
+        if (seq === reqSeq.current) setLoading(force || !cached)
+        const result = await coalesceRequest(followsInFlight, 'follows', force, signal =>
+          api<FollowsResponse>('/api/contests/follows', { signal }))
+        followsCache.set('follows', result.follows)
         if (seq !== reqSeq.current) return
         setFollows(result.follows)
       } else {
-        const result = await api<ContestsResponse>(force ? `${key}&refresh=1` : key, { signal: controller.signal })
+        const cached = calendarCache.get(key)
+        if (!bypassCache && cached && isContestsCacheFresh(cached)) {
+          setCalendarState({ key, data: cached.data })
+          setLoading(false)
+          return
+        }
+        if (seq === reqSeq.current) setLoading(force || !cached)
+        const result = await coalesceRequest(calendarInFlight, key, force, signal =>
+          api<ContestsResponse>(force ? `${key}&refresh=1` : key, { signal }))
+        calendarCache.set(key, result)
         if (seq !== reqSeq.current) return
         setCalendarState({ key, data: result })
       }
     } catch (cause) {
-      if (seq === reqSeq.current && !controller.signal.aborted) setError({ key, message: (cause as Error).message })
+      const aborted = (cause as { name?: string } | null)?.name === 'AbortError'
+      if (seq === reqSeq.current && !aborted) setError({ key, message: (cause as Error).message })
     } finally {
       if (seq === reqSeq.current) setLoading(false)
     }
   }, [])
   useEffect(() => { void load(requestKey) }, [requestKey, load])
-  useEffect(() => () => { ++reqSeq.current; activeRequest.current?.abort() }, [])
+  // 切页/卸载不中止在途请求：让它继续写入缓存，返回时直接命中。
+  useEffect(() => () => { ++reqSeq.current; ++officialSeq.current }, [])
 
   const loadOfficial = useCallback(async (force = false) => {
-    setOfficialLoading(true)
+    const seq = ++officialSeq.current
+    const cached = officialCache.get('official')
+    if (!force && cached && isContestsCacheFresh(cached)) {
+      setOfficialBoard(cached.data)
+      setOfficialError(null)
+      setOfficialLoading(false)
+      return
+    }
+    setOfficialLoading(force || !cached)
     try {
-      const result = await api<OfficialBoardResponse>(force ? '/api/contests/official?refresh=1' : '/api/contests/official')
+      const result = await coalesceRequest(officialInFlight, 'official', force, signal =>
+        api<OfficialBoardResponse>(force ? '/api/contests/official?refresh=1' : '/api/contests/official', { signal }))
+      officialCache.set('official', result)
+      if (seq !== officialSeq.current) return
       setOfficialBoard(result)
       setOfficialError(null)
     } catch (cause) {
-      setOfficialError((cause as Error).message)
+      if (seq === officialSeq.current && (cause as { name?: string } | null)?.name !== 'AbortError') {
+        setOfficialError((cause as Error).message)
+      }
     } finally {
-      setOfficialLoading(false)
+      if (seq === officialSeq.current) setOfficialLoading(false)
     }
   }, [])
   useEffect(() => { void loadOfficial() }, [loadOfficial])
@@ -197,31 +281,39 @@ export default function Contests() {
     const key = contest.id
     if (followBusyRef.current === key) return
     followBusyRef.current = key
-    const wasFollowed = follows?.some(f => f.contestKey === key) ?? (calendarState?.data.followed ?? []).includes(key)
+    const knownFollows = follows ?? followsCache.get('follows')?.data ?? null
+    const previousFollowsEntry = followsCache.get('follows')
+    const wasFollowed = knownFollows?.some(f => f.contestKey === key) ?? (calendarState?.data.followed ?? []).includes(key)
+    const nextFollowed = !wasFollowed
     const snapshot = follows
     const asFollowed: FollowedContestView = {
       contestKey: key, platform: contest.platform, name: contest.name,
       startTimeMs: contest.startTimeIso ? Date.parse(contest.startTimeIso) : null,
       durationMinutes: contest.durationMinutes, url: contest.url, createdAt: new Date().toISOString(),
     }
-    setFollows(prev => {
-      const base = prev ?? []
-      return wasFollowed ? base.filter(f => f.contestKey !== key) : [...base, asFollowed]
-    })
-    setCalendarState(prev => {
-      if (!prev) return prev
-      const cur = new Set(prev.data.followed ?? [])
-      if (wasFollowed) cur.delete(key); else cur.add(key)
-      return { ...prev, data: { ...prev.data, followed: [...cur] } }
-    })
+    const optimisticFollows = wasFollowed
+      ? (knownFollows ?? []).filter(f => f.contestKey !== key)
+      : [...(knownFollows ?? []), asFollowed]
+    setFollows(optimisticFollows)
+    followsCache.set('follows', optimisticFollows, previousFollowsEntry?.at ?? 0)
+    calendarCache.updateAll(entry => withFollowedState(entry, key, nextFollowed))
+    setCalendarState(prev => patchCalendarFollowed(prev, key, nextFollowed))
     setFollowBusy(key)
     try {
       const result = wasFollowed
         ? await api<FollowsResponse>(`/api/contests/follows/${encodeURIComponent(key)}`, { method: 'DELETE' })
         : await api<FollowsResponse>(`/api/contests/follows/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(contest) })
+      const confirmedFollowed = result.follows.some(f => f.contestKey === key)
       setFollows(result.follows)
+      followsCache.set('follows', result.follows)
+      calendarCache.updateAll(entry => withFollowedState(entry, key, confirmedFollowed))
+      setCalendarState(prev => patchCalendarFollowed(prev, key, confirmedFollowed))
     } catch (cause) {
       setFollows(snapshot)
+      if (previousFollowsEntry) followsCache.set('follows', previousFollowsEntry.data, previousFollowsEntry.at)
+      else followsCache.delete('follows')
+      calendarCache.updateAll(entry => withFollowedState(entry, key, wasFollowed))
+      setCalendarState(prev => patchCalendarFollowed(prev, key, wasFollowed))
       message.error(`关注操作失败：${(cause as Error).message}`)
     } finally {
       // 收尾同样比对 ref（本次发起时写入的 key），而不是闭包里的旧 state
@@ -244,7 +336,7 @@ export default function Contests() {
       try {
         const result = await api<ParticipatedResponse>('/api/contests/participated', { signal: controller.signal })
         if (seq !== reqSeq.current || controller.signal.aborted) return
-        participatedCache = { at: Date.now(), data: result }
+        participatedCache.set('participated', result)
         setParticipated(result)
       } catch { /* 轮询失败保留已加载记录，下次重试。 */ }
       finally { inFlight = false }
@@ -265,16 +357,17 @@ export default function Contests() {
         const start = Date.parse(c.startTimeIso)
         return tab === 'upcoming' ? start <= Date.now() : start + c.durationMinutes * 60_000 <= Date.now()
       })
-      if (crossed) void load(requestKey)
+      if (crossed) void load(requestKey, false, true)
     }, 30_000)
     return () => window.clearInterval(timer)
   }, [tab, loading, requestKey, load])
 
   // 从旧链接打开超出范围的页，或刷新后总数减少时，回到最后一个有效页。
   useEffect(() => {
-    if (tab === 'participated' || query !== debouncedQuery || data?.total == null || view.page <= Math.max(1, Math.ceil(data.total / PAGE_SIZE))) return
-    setParams(previous => contestViewParams({ ...readContestView(previous), page: Math.max(1, Math.ceil(data.total! / PAGE_SIZE)) }), { replace: true })
-  }, [tab, query, debouncedQuery, data?.total, view.page, setParams])
+    const exactTotal = exactCalendar?.total
+    if (tab === 'participated' || query !== debouncedQuery || exactTotal == null || view.page <= Math.max(1, Math.ceil(exactTotal / PAGE_SIZE))) return
+    setParams(previous => contestViewParams({ ...readContestView(previous), page: Math.max(1, Math.ceil(exactTotal / PAGE_SIZE)) }), { replace: true })
+  }, [tab, query, debouncedQuery, exactCalendar?.total, view.page, setParams])
 
   const history = filterParticipated(participated?.contests ?? [], view)
   const items = data?.contests ?? []
@@ -327,15 +420,32 @@ export default function Contests() {
     let active = true
     const refresh = fitRevision !== 0 && requestedFit.current !== fitRevision
     requestedFit.current = fitRevision
+    const cached = fitCache.get(fitIds)
+    if (!refresh && cached && isContestsCacheFresh(cached)) {
+      setFit(cached.data.fit)
+      setCanFetchFit(cached.data.canFetch)
+      setFitLoading(false)
+      return
+    }
+    if (cached) {
+      setFit(cached.data.fit)
+      setCanFetchFit(cached.data.canFetch)
+    }
     setFitLoading(refresh)
-    api<{ fit: Array<{ id: string; label: string; basis: string }>; canFetch: boolean }>(
-      '/api/training/contest-fit?ids=' + encodeURIComponent(fitIds) + (refresh ? '&refresh=1' : ''))
+    void coalesceRequest(fitInFlight, fitIds, refresh, signal =>
+      api<ContestFitResponse>(
+        '/api/training/contest-fit?ids=' + encodeURIComponent(fitIds) + (refresh ? '&refresh=1' : ''), { signal }))
       .then(value => {
+        const nextFit = Object.fromEntries(value.fit.map(item => [item.id, item]))
+        fitCache.set(fitIds, { fit: nextFit, canFetch: value.canFetch })
         if (!active) return
-        setFit(Object.fromEntries(value.fit.map(item => [item.id, item])))
+        setFit(nextFit)
         setCanFetchFit(value.canFetch)
       })
-      .catch(() => { if (active) setFit({}) })
+      .catch((cause) => {
+        if ((cause as { name?: string } | null)?.name === 'AbortError') return
+        if (active && !cached) setFit({})
+      })
       .finally(() => { if (active) setFitLoading(false) })
     return () => { active = false }
   }, [fitIds, fitRevision])

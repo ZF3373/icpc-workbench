@@ -31,7 +31,7 @@ export const MAX_WIDTH = 760
 export const MIN_SCALE = 50
 export const MAX_SCALE = 200
 export const SCALE_STEP = 10
-export const DEFAULT_WIDTH = 480
+export const DEFAULT_WIDTH = 560
 
 function readWidth(): number {
   try {
