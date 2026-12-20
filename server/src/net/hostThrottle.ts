@@ -201,7 +201,7 @@ export function hostOf(input: string | URL | Request): string {
  * 父子域共用同一桶 → `codeforces.com` 与 `mirror.codeforces.com` 不会被同时打。
  */
 export function bucketOf(host: string, table: Record<string, number>): string {
-  if (host === '') return '';
+  if (typeof host !== 'string' || host === '') return '';
   // 用 hasOwn 而非 table[host] !== undefined：表是普通对象，主机名为 constructor /
   // toString 等时会命中原型属性（一个函数），被误判为「已登记域名」。
   if (Object.hasOwn(table, host)) return host;
@@ -217,7 +217,7 @@ export function intervalForHost(
   table: Record<string, number>,
   fallback: number,
 ): number {
-  if (host === '') return fallback;
+  if (typeof host !== 'string' || host === '') return fallback;
   // hasOwn 守卫：否则主机名为 constructor / toString 时 exact 取到原型上的函数，
   // 当作间隔返回 → 后续算术变 NaN，该域名的节流被静默绕过。
   if (Object.hasOwn(table, host)) return table[host];

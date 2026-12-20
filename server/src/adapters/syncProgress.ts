@@ -22,6 +22,7 @@ import type {
   SyncRun,
 } from '../../../shared/src/index.ts';
 import { hostThrottle } from '../net/hostThrottle.ts';
+import { getPlatform } from '../platform/registry.ts';
 
 /**
  * 平台 → 用于统计请求数的站点（与该平台提交/题库请求的主域名一致，
@@ -44,11 +45,26 @@ const PLATFORM_HOST: Record<PlatformId, string> = {
   pta: 'pintia.cn',
 };
 
+/** 平台对应的统计域名列表：优先已知映射，未命中的外置插件从运行时注册表的 hosts 动态读取 */
+function hostsForPlatform(platform: PlatformId): string[] {
+  if (platform === 'nowcoder') return ['ac.nowcoder.com', 'gw-c.nowcoder.com'];
+  const mapped = PLATFORM_HOST[platform];
+  if (mapped) return [mapped];
+  const entry = getPlatform(platform);
+  return entry ? Object.keys(entry.hosts) : [];
+}
+
 function platformStats(platform: PlatformId): { requests: number; lastRequestAt: number } {
-  const main = statsOf(PLATFORM_HOST[platform]);
-  if (platform !== 'nowcoder') return main;
-  const community = statsOf('gw-c.nowcoder.com');
-  return { requests: main.requests + community.requests, lastRequestAt: Math.max(main.lastRequestAt, community.lastRequestAt) };
+  const hosts = hostsForPlatform(platform);
+  if (hosts.length === 0) return { requests: 0, lastRequestAt: 0 };
+  let requests = 0;
+  let lastRequestAt = 0;
+  for (const host of hosts) {
+    const stat = statsOf(host);
+    requests += stat.requests;
+    if (stat.lastRequestAt > lastRequestAt) lastRequestAt = stat.lastRequestAt;
+  }
+  return { requests, lastRequestAt };
 }
 
 /** 已登记的一次同步（含起算基线，快照时才换算成对外可读字段） */
