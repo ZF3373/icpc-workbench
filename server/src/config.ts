@@ -4,7 +4,6 @@ import type { AiProviderConfig, AiProviderProtocol, SearchProvidersConfig } from
 import {
   AI_PROVIDERS_MAX,
   AI_PROVIDER_MODELS_MAX,
-  guessModelCaps,
   isChatgptProtocol,
   isKeylessProtocol,
   normalizeAiProtocol,
@@ -369,14 +368,6 @@ export function aiConfigFromDb(db: Db, cfg: AppConfig, read?: SettingLookup): Ai
   // 目录条目参数最精确（来自网关真实值或用户手填），提供商级是「当前模型不在目录里」时的档位。
   const global = globalAiTuning(db, cfg, get);
   const entry = active.models?.find((m) => m.id === active.model.trim());
-  // 从默认提供商切换到 Messages 时，旧草稿可能仍带有 DeepSeek 的 384K 输出上限。
-  // 只替换继承的默认值，模型条目上显式填写的上限始终优先。
-  const inheritedLimit = active.maxTokens ?? global.maxTokens;
-  const maxTokens = entry?.maxTokens ?? (
-    active.protocol === 'anthropic' && inheritedLimit === DEFAULT_CONFIG.ai.maxTokens
-      ? guessModelCaps(active.model)?.maxTokens ?? 8192
-      : inheritedLimit
-  );
   const searchEngineRaw = get('ai.searchEngine');
   const searchEngine = searchEngineRaw === 'tavily' || searchEngineRaw === 'brave'
     ? searchEngineRaw
@@ -399,7 +390,8 @@ export function aiConfigFromDb(db: Db, cfg: AppConfig, read?: SettingLookup): Ai
     ...(active.proxy?.trim() ? { proxy: active.proxy.trim() } : {}),
     ...(chatgpt ? { chatgpt } : {}),
     ...(Number.isFinite(timeoutMs) && timeoutMs! > 0 ? { timeoutMs: timeoutMs! } : {}),
-    ...(maxTokens ? { maxTokens } : {}),
+    ...(entry?.maxTokens ?? active.maxTokens ?? global.maxTokens
+      ? { maxTokens: (entry?.maxTokens ?? active.maxTokens ?? global.maxTokens)! } : {}),
     ...(entry?.contextWindow ?? active.contextWindow ?? global.contextWindow
       ? { contextWindow: (entry?.contextWindow ?? active.contextWindow ?? global.contextWindow)! } : {}),
     ...(searchEngine ? { searchEngine } : {}),

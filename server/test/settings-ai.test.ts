@@ -1422,7 +1422,7 @@ test('Anthropic 兼容：自定义地址保存后保留协议和模型', async (
     assert.equal(cfg.protocol, provider.protocol);
     assert.equal(cfg.apiKey, provider.apiKey);
     assert.equal(cfg.model, provider.model);
-    assert.equal(cfg.maxTokens, 128000);
+    assert.equal(cfg.maxTokens, provider.maxTokens);
     const view = await (await fetch(base)).json();
     assert.equal(view.ai.providers[0].protocol, provider.protocol);
     assert.equal(view.ai.providers[0].apiKey, undefined);
