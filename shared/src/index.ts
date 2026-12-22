@@ -944,6 +944,7 @@ export interface ContestReminderConfig {
 export {
   AI_PROVIDER_PRESETS,
   AI_PROVIDER_CUSTOM_PRESET,
+  AI_PROVIDER_CUSTOM_PRESETS,
   AI_PROVIDERS_MAX,
   AI_PROVIDER_MODELS_MAX,
   guessModelCaps,
@@ -952,6 +953,7 @@ export {
   isChatgptProtocol,
   isCodexProtocol,
   isKeylessProtocol,
+  normalizeAiProtocol,
   type AiProviderConfig,
   type AiProviderView,
   type AiProviderPreset,

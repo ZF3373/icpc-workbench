@@ -1400,3 +1400,75 @@ test('ChatGPT 登录端到端：授权 URL 参数 → 回环回调 → code 交�
     fs.rmSync(cfg.dataDir, { recursive: true, force: true });
   }
 });
+
+test('Anthropic 兼容：自定义地址保存后保留协议和模型', async () => {
+  await withServer(async (db, base) => {
+    const provider = {
+      id: 'c1',
+      protocol: 'anthropic',
+      name: '自定义（Anthropic 兼容）',
+      baseURL: 'https://gateway.example/v1',
+      apiKey: 'test-secret',
+      model: 'claude-opus-5-6',
+      maxTokens: DEFAULT_CONFIG.ai.maxTokens,
+    };
+    const save = await fetch(`${base}/ai`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ providers: [provider], activeProviderId: provider.id }),
+    });
+    assert.equal(save.status, 200);
+    const cfg = aiConfigFromDb(db, DEFAULT_CONFIG);
+    assert.equal(cfg.protocol, provider.protocol);
+    assert.equal(cfg.apiKey, provider.apiKey);
+    assert.equal(cfg.model, provider.model);
+    assert.equal(cfg.maxTokens, 128000);
+    const view = await (await fetch(base)).json();
+    assert.equal(view.ai.providers[0].protocol, provider.protocol);
+    assert.equal(view.ai.providers[0].apiKey, undefined);
+  });
+});
+
+test('自定义协议草稿：查询模型和回退探测使用相同网关与鉴权', async () => {
+  const app = express();
+  app.use(express.json());
+  const paths: string[] = [];
+  let withModels = true;
+  app.use((req, res, next) => {
+    paths.push(req.path);
+    if (req.get('x-api-key') !== 'secret' || req.get('anthropic-version') !== '2023-06-01') {
+      return res.sendStatus(401);
+    }
+    next();
+  });
+  app.get('/proxy/v1/models', (_req, res) => {
+    if (!withModels) return res.sendStatus(404);
+    res.json({ data: [{ id: 'test-model' }] });
+  });
+  app.post('/proxy/v1/messages', (req, res) => {
+    res.sendStatus(req.body.model === 'test-model' && req.body.max_tokens === 1 ? 200 : 400);
+  });
+  const upstream = await listenForTest(app);
+  try {
+    await withServer(async (_db, base) => {
+      const port = (upstream.address() as AddressInfo).port;
+      const body = JSON.stringify({
+        baseURL: `http://127.0.0.1:${port}/proxy/v1/messages`,
+        apiKey: 'secret',
+        protocol: 'anthropic',
+        model: 'test-model',
+      });
+      const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body };
+      const catalog = await fetch(`${base}/ai/models`, init);
+      assert.deepEqual((await catalog.json()).models, ['test-model']);
+      withModels = false;
+      const probe = await fetch(`${base}/ai/test`, init);
+      const result = await probe.json();
+      assert.equal(result.ok, true);
+      assert.match(result.message, /messages/);
+      assert.deepEqual(paths, ['/proxy/v1/models', '/proxy/v1/models', '/proxy/v1/messages']);
+    });
+  } finally {
+    upstream.close();
+  }
+});

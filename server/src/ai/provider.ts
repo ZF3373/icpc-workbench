@@ -1,3 +1,4 @@
+import { anthropicChat, anthropicChatStream } from './anthropicProvider.ts';
 import type { AiConfig } from '../config.ts';
 import { codexChat, codexChatStream, type CodexDeps } from './codexProvider.ts';
 import { chatgptChat, chatgptChatStream } from './chatgptProvider.ts';
@@ -411,6 +412,7 @@ export class AiProvider {
    * purpose 固定 user_data（DeepSeek 当前唯一取值）；file_id 可在对话补全中以 file 内容块引用。
    */
   async uploadFile(opts: UploadFileOptions): Promise<AiFileObject> {
+    if (this.cfg.protocol === 'anthropic') throw new Error('Anthropic 兼容模式暂不支持文件上传，请粘贴文本或图片');
     if (this.cfg.protocol === 'codex') {
       throw new Error('本地 Codex 提供商不支持文件上传（Files API）：请切换到 OpenAI 兼容提供商上传文件，或直接把文本粘贴进对话');
     }
@@ -430,6 +432,9 @@ export class AiProvider {
 
   async chat(messages: ChatMessage[], opts: ChatOptions = {}): Promise<string> {
     this.ensureEnabled();
+    if (this.cfg.protocol === 'anthropic') {
+      return anthropicChat(this.cfg, messages, opts, { fetchFn: this.fetchFn });
+    }
     if (this.cfg.protocol === 'codex') {
       return codexChat(this.cfg, messages, opts, { ...this.codexDeps, proxyUrl: this.cfg.proxy });
     }
@@ -534,6 +539,10 @@ export class AiProvider {
    */
   async *chatStream(messages: ChatMessage[], opts: ChatOptions = {}): AsyncGenerator<string, void, void> {
     this.ensureEnabled();
+    if (this.cfg.protocol === 'anthropic') {
+      yield* anthropicChatStream(this.cfg, messages, opts, { fetchFn: this.fetchFn });
+      return;
+    }
     if (this.cfg.protocol === 'codex') {
       yield* codexChatStream(this.cfg, messages, opts, { ...this.codexDeps, proxyUrl: this.cfg.proxy });
       return;
