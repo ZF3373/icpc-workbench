@@ -31,6 +31,7 @@ import {
   RobotOutlined,
 } from '@ant-design/icons'
 import {
+  AI_PROVIDER_CUSTOM_PRESET,
   isKeylessProtocol,
   AI_PROVIDER_CUSTOM_PRESETS,
   AI_PROVIDER_MODELS_MAX,
@@ -47,7 +48,6 @@ import {
 import { mergePickedModels } from '../../aiModelPicker'
 import { get, post } from '../../api'
 import { openExternal } from '../../externalLinks'
-import { providerConnection, providerPreset, providerPresets, savedPresetKey } from './aiProviderForm'
 
 /** 设置页 AI 配置块的数据形状（SettingsData.ai 的原始定义随本卡片迁入，类型单源在这里） */
 export interface SettingsAiData {
@@ -177,6 +177,30 @@ function newModelUiKey(): string {
  */
 function withModelUiKey(m: AiProviderModelEntry & { uiKey?: string }): ModelDraftEntry {
   return { ...m, uiKey: m.uiKey ?? newModelUiKey() }
+}
+
+const providerPresets = [...AI_PROVIDER_PRESETS, ...AI_PROVIDER_CUSTOM_PRESETS]
+const presetsByKey = new Map(providerPresets.map((preset) => [preset.key, preset]))
+
+function providerPreset(key: string) {
+  return presetsByKey.get(key) ?? AI_PROVIDER_CUSTOM_PRESET
+}
+
+/** 同一地址可提供不同协议，只有普通 chat 预设能单凭地址回显。 */
+function savedPresetKey({ protocol, baseURL }: Pick<AiProviderView, 'protocol' | 'baseURL'>) {
+  const preset = protocol && protocol !== 'chat'
+    ? providerPresets.find((item) => item.protocol === protocol)
+    : AI_PROVIDER_PRESETS.find((item) => !item.protocol && item.baseURL === baseURL)
+  return (preset ?? AI_PROVIDER_CUSTOM_PRESET).key
+}
+
+/** 保存、测试、模型查询使用同一协议。空密钥不覆盖旧值，空代理则明确清除。 */
+function providerConnection(draft: ProviderDraft) {
+  const protocol = providerPreset(draft.presetKey).protocol ?? 'chat'
+  const baseURL = protocol === 'codex' ? '' : draft.baseURL.trim()
+  return isKeylessProtocol(protocol)
+    ? { protocol, baseURL, proxy: draft.proxy.trim() }
+    : { protocol, baseURL, apiKey: draft.apiKey.trim() || undefined }
 }
 
 /** 服务端已存提供商视图 → 编辑草稿（密钥原文不下发，草稿里 apiKey 恒从空开始） */
