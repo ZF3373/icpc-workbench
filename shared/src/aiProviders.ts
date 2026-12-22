@@ -209,17 +209,14 @@ export const AI_PROVIDER_CUSTOM_PRESET: AiProviderPreset = {
   consoleUrl: '',
 };
 
-/** 自定义网关按所用协议区分，地址和模型均由用户填写。 */
-export const AI_PROVIDER_CUSTOM_PRESETS: AiProviderPreset[] = [
-  AI_PROVIDER_CUSTOM_PRESET,
-  {
-    ...AI_PROVIDER_CUSTOM_PRESET,
-    key: 'anthropic',
-    name: '自定义（Anthropic 兼容）',
-    protocol: 'anthropic',
-    example: { baseURL: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-6' },
-  },
-];
+/** 自定义 Anthropic 网关和 OpenAI 兼容网关共用表单，按协议区分。 */
+export const AI_PROVIDER_ANTHROPIC_PRESET: AiProviderPreset = {
+  ...AI_PROVIDER_CUSTOM_PRESET,
+  key: 'anthropic',
+  name: '自定义（Anthropic 兼容）',
+  protocol: 'anthropic',
+  example: { baseURL: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-6' },
+};
 
 /** 历史配置未写协议时使用 OpenAI 兼容接口。 */
 export function normalizeAiProtocol(value: unknown): AiProviderProtocol {

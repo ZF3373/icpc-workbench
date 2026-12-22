@@ -32,13 +32,13 @@ import {
 } from '@ant-design/icons'
 import {
   AI_PROVIDER_CUSTOM_PRESET,
-  isKeylessProtocol,
-  AI_PROVIDER_CUSTOM_PRESETS,
+  AI_PROVIDER_ANTHROPIC_PRESET,
   AI_PROVIDER_MODELS_MAX,
   AI_PROVIDER_PRESETS,
   AI_PROVIDERS_MAX,
   MODEL_CAPS_AS_OF,
   guessModelCaps,
+  isKeylessProtocol,
   SEARCH_ENGINES,
   searchEngineMeta,
   type AiProviderModelEntry,
@@ -132,7 +132,7 @@ type ModelDraftEntry = AiProviderModelEntry & {
 /** 卡片内正在编辑的一个提供商草稿（apiKey 只装「本次新输入」；'' = 未改动，保存时不下发） */
 type ProviderDraft = {
   id: string
-  /** 所选预设（AI_PROVIDER_PRESETS 的 key；'custom' = 自定义） */
+  /** 所选内置或自定义提供商的预设 key */
   presetKey: string
   name: string
   baseURL: string
@@ -179,7 +179,8 @@ function withModelUiKey(m: AiProviderModelEntry & { uiKey?: string }): ModelDraf
   return { ...m, uiKey: m.uiKey ?? newModelUiKey() }
 }
 
-const providerPresets = [...AI_PROVIDER_PRESETS, ...AI_PROVIDER_CUSTOM_PRESETS]
+const customPresets = [AI_PROVIDER_CUSTOM_PRESET, AI_PROVIDER_ANTHROPIC_PRESET]
+const providerPresets = [...AI_PROVIDER_PRESETS, ...customPresets]
 const presetsByKey = new Map(providerPresets.map((preset) => [preset.key, preset]))
 
 function providerPreset(key: string) {
@@ -686,7 +687,7 @@ export const AiSettingsCard = ({
     setProviders((ps) =>
       ps.map((p) => {
         if (p.id !== id) return p
-        if (AI_PROVIDER_CUSTOM_PRESETS.includes(preset)) {
+        if (customPresets.includes(preset)) {
           // 从预设切到自定义：名字还挂在预设名上时换成「自定义」，用户改过的名字不动
           const wasPresetName = AI_PROVIDER_PRESETS.some((x) => x.name === p.name)
           return { ...p, presetKey, ...(wasPresetName ? { name: '自定义' } : {}) }
@@ -1176,7 +1177,7 @@ export const AiSettingsCard = ({
                             重填档位
                           </Button>
                         </Popconfirm>
-                        {!AI_PROVIDER_CUSTOM_PRESETS.some((x) => x.key === p.presetKey) && (
+                        {!customPresets.some((x) => x.key === p.presetKey) && (
                           <Button size="small" onClick={() => resetModelCatalog(p.id)}>
                             恢复默认模型
                           </Button>
@@ -1605,7 +1606,7 @@ export const AiSettingsCard = ({
                   <Select
                     style={{ width: '100%' }}
                     value={addModal.presetKey}
-                    options={AI_PROVIDER_CUSTOM_PRESETS.map((x) => ({ value: x.key, label: x.name }))}
+                    options={customPresets.map((x) => ({ value: x.key, label: x.name }))}
                     onChange={(presetKey) => setAddModal({ ...addModal, presetKey })}
                   />
                 </div>
