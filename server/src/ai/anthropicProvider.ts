@@ -58,8 +58,19 @@ export function anthropicRequest(cfg: AiConfig, resource: Resource, init: Reques
   });
 }
 
+// 路由已拒绝非法参数并生成工具错误结果。回放历史时仍需提供合法的 tool_use.input。
+function historyToolInput(raw: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+  } catch {
+    // 仅在回传历史时修复格式，原始参数保留给执行层校验。
+  }
+}
+
 function conversation(messages: ChatMessage[]) {
   const system: string[] = [];
+  const invalidCalls = new Set<string>();
   const turns: { role: string; content: object[] }[] = [];
   for (const m of messages) {
     const parts = typeof m.content === 'string' ? [{ type: 'text' as const, text: m.content }] : m.content;
@@ -81,15 +92,22 @@ function conversation(messages: ChatMessage[]) {
       } else throw new Error('Anthropic 兼容模式暂不支持文件引用');
     }
     for (const call of m.tool_calls ?? []) {
+      const input = historyToolInput(call.function.arguments);
+      if (!input) invalidCalls.add(call.id);
       content.push({
         type: 'tool_use',
         id: call.id,
         name: call.function.name,
-        input: JSON.parse(call.function.arguments || '{}'),
+        input: input ?? {},
       });
     }
     if (m.role === 'tool') {
-      const result = { type: 'tool_result', tool_use_id: m.tool_call_id, content };
+      const result = {
+        type: 'tool_result',
+        tool_use_id: m.tool_call_id,
+        content,
+        ...(m.tool_call_id && invalidCalls.has(m.tool_call_id) ? { is_error: true } : {}),
+      };
       const last = turns.at(-1);
       if (last?.role === 'user') last.content.push(result);
       else turns.push({ role: 'user', content: [result] });
@@ -138,7 +156,7 @@ function toolCall(block: Extract<Block, { type: 'tool_use' }>): ToolCall {
   return {
     id: block.id,
     type: 'function',
-    function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) },
+    function: { name: block.name, arguments: JSON.stringify(block.input === undefined ? {} : block.input) },
   };
 }
 

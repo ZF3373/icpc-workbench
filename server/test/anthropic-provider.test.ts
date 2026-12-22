@@ -38,6 +38,46 @@ test('Anthropic 兼容：端点、认证、系统提示和工具结果', async (
   );
 });
 
+test('工具参数异常时保留原始参数供路由校验，回传错误不影响同轮其他工具', async () => {
+  const calls: ToolCall[] = [];
+  const ai = new AiProvider(cfg, async (_url, init) => {
+    const { messages } = JSON.parse(String(init?.body));
+    if (messages.length === 1) {
+      return Response.json({
+        stop_reason: 'tool_use',
+        content: [
+          { type: 'tool_use', id: 'bad', name: 'lookup', input: null },
+          { type: 'tool_use', id: 'ok', name: 'lookup', input: { id: 7 } },
+        ],
+      });
+    }
+    const [bad, good] = messages[1].content;
+    assert.deepEqual(bad.input, {});
+    assert.deepEqual(good.input, { id: 7 });
+    const [error, result] = messages[2].content;
+    assert.equal(error.tool_use_id, 'bad');
+    assert.equal(error.is_error, true);
+    assert.equal(error.content[0].text, '参数格式错误');
+    assert.equal(result.tool_use_id, 'ok');
+    assert.equal(result.is_error, undefined);
+    return Response.json({ content: [{ type: 'text', text: '继续' }], stop_reason: 'end_turn' });
+  });
+  const user = { role: 'user' as const, content: '查询' };
+  await ai.chat([user], { onFinish: (_, tools) => calls.push(...(tools ?? [])) });
+  assert.equal(calls[0].function.arguments, 'null');
+  for (const raw of ['null', '[]', '{"id":']) {
+    calls[0].function.arguments = raw;
+    const reply = await ai.chat([
+      user,
+      { role: 'assistant', content: '', tool_calls: calls },
+      { role: 'tool', tool_call_id: 'bad', content: '参数格式错误' },
+      { role: 'tool', tool_call_id: 'ok', content: '完成' },
+    ]);
+    assert.equal(reply, '继续');
+    assert.equal(calls[0].function.arguments, raw);
+  }
+});
+
 test('Anthropic 兼容：流式文本、工具参数与用量', async () => {
   const events = [
     { type: 'message_start', message: { usage: { input_tokens: 10 } } },
