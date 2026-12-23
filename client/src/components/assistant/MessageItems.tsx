@@ -199,7 +199,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
           // 正文一开始或流结束后改为非受控，用户可自由开合（issue #27）
           open={streaming && !text.trim() ? true : undefined}
         >
-          <summary className="ai-reasoning-summary">💭 思考过程</summary>
+          <summary className="ai-reasoning-summary">思考过程</summary>
           <div className="assistant-message-text assistant-message-reasoning ai-reasoning-body">
             {m.reasoning}
           </div>
@@ -359,7 +359,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
           流式期间不显示 —— 块还在增长时必然是「未闭合」，每帧提示会闪。 */}
       {issues.length > 0 && !streaming && (
         <div className="ai-block-issues">
-          ⚠️ 有 {issues.length} 个操作块没有通过格式校验，因此没有生成按钮（原文保留在正文里，可复制后让 AI 重写）：
+          有 {issues.length} 个操作块没有通过格式校验，因此没有生成按钮（原文保留在正文里，可复制后让 AI 重写）：
           <ul>
             {issues.map((issue, k) => (
               <li key={`${issue.name}-${k}`}>
@@ -371,7 +371,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
       )}
       {m.usage && (
         <div className="ai-usage">
-          📝 输入 {m.usage.prompt_tokens} / 输出 {m.usage.completion_tokens} token
+          输入 {m.usage.prompt_tokens} tokens · 输出 {m.usage.completion_tokens} tokens
         </div>
       )}
     </div>

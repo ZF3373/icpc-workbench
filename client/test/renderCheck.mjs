@@ -738,15 +738,15 @@ console.log('\n[7] 排版间距（CSS 结构检查）')
  * 所以这里只做**结构检查**：括号配平（防止手改样式表改坏整份 CSS）+ 关键间距声明存在。
  * 真实视觉效果需要用户刷新页面确认。
  */
-check('index.css 括号配平，且章节/段落/代码卡间距已放宽', () => {
+check('index.css 括号配平，且章节/段落/代码卡间距符合当前密度', () => {
   const css = readFileSync(join(clientRoot, 'src', 'index.css'), 'utf8')
   const open = (css.match(/\{/g) ?? []).length
   const close = (css.match(/\}/g) ?? []).length
   assert.equal(open, close, `花括号不配平: { ${open} 个 / } ${close} 个`)
   for (const decl of [
-    'margin: 20px 0 8px;', // 标题上间距
-    'margin-top: 26px;', // h1/h2 更大一层
-    'margin: 10px 0;', // 段落（本轮从 8px 放宽到 10px：治"挤成一坨"）
+    'margin: 18px 0 6px;', // 标题上间距（收敛后靠字阶分层）
+    'margin-top: 22px;', // h1/h2 更大一层
+    'margin: 8px 0;', // 段落（与阅读行距 1.7 配合，密度更紧凑）
     'margin: 13px 0;', // 代码卡
     'margin: 15px 0;', // 块级公式
   ]) {
@@ -1016,9 +1016,9 @@ check('breaks 不拆散表格行', () => {
 
 /* ---------------------------- [12] 排版分层（分块与着色） ---------------------------- */
 
-console.log('\n[12] 排版分层：标题色条 + 粗体着色 + 高亮着色')
+console.log('\n[12] 排版分层：标题字阶 + 粗体着色 + 高亮着色')
 
-check('CSS 定义了三层重点着色（高亮 / 粗体），且用 Token 不用字面量', () => {
+check('CSS 定义了重点着色（高亮 / 粗体），且用 Token 不用字面量', () => {
   const css = readFileSync(join(clientRoot, 'src', 'index.css'), 'utf8')
   // 高亮：文字色 + 同色系淡底。底色走**高亮专用**的 --mark-bg（比徽章用的 --amber-soft
   // 实一档，长文本里的高亮才看得见）；文字色 --mark-text 是正文专用的深一档，不能直接用
@@ -1050,16 +1050,14 @@ check('CSS 定义了三层重点着色（高亮 / 粗体），且用 Token 不�
   assert.ok(/\.md-mark code[\s\S]{0,120}?color:\s*inherit/.test(css), '高亮里的代码没有跟随高亮色')
 })
 
-check('标题层级带左侧色条（h1/h2 实色、h3 半透明）', () => {
+check('标题层级靠字号/字重/间距分层，不再加装饰竖条', () => {
   const css = readFileSync(join(clientRoot, 'src', 'index.css'), 'utf8')
-  assert.ok(
-    /\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3\s*\{[^}]*border-left:\s*3px solid var\(--brand\)/.test(css),
-    '标题缺少左侧色条',
-  )
-  assert.ok(
-    /\.markdown-body h3\s*\{[^}]*border-left-color:\s*var\(--brand-line\)/.test(css),
-    'h3 色条没有用半透明的 --brand-line 做层级区分',
-  )
+  const headingBlock = /\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+  assert.match(headingBlock, /color:\s*var\(--text\)/, '标题没有使用正文主色')
+  assert.match(headingBlock, /font-weight:\s*650/, '标题没有用统一字重分层')
+  assert.doesNotMatch(headingBlock, /border-left/, '标题块不应再加左侧色条')
+  assert.ok(!/\.markdown-body h[1-4][^{]*\{[^}]*border-left/.test(css), '标题不应使用左侧色条')
+  assert.match(css, /\.markdown-body h1,\s*\.markdown-body h2\s*\{[^}]*margin-top:\s*22px/, 'h1/h2 缺少更大的上级留白')
 })
 
 check('渲染出的结构确实分层：标题 / 列表 / 高亮 / 粗体各就各位', () => {
@@ -1140,4 +1138,3 @@ check('issue #18：半截表格分隔行的那一帧渲染成表格，而不是�
 
 console.log(`\n${failures === 0 ? '全部通过' : '存在失败'}：${checks - failures}/${checks} 项断言组通过\n`)
 if (failures > 0) process.exitCode = 1
-

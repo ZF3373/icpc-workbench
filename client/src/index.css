@@ -111,11 +111,11 @@
   --text-on-brand: #10101a;
   --logo-badge-bg: #91adff;
   --pitfall: #e8b4a4;
-  /* Markdown 重点着色专用（暗色）。成对声明，让"重点色"在两套主题里都有单一来源。
-     --mark-bg 是高亮专用底（比 --amber-soft 徽章底实一档：长文本里的高亮要看得见） */
+  /* Markdown 强调色（暗色）。只有 ==关键结论== 用琥珀高亮；普通粗体不再另起色相，
+     直接用与正文 --text-2 拉开明度差的中性字色，避免长回复满屏蓝紫与彩色噪点。 */
   --mark-text: #f0c274;
   --mark-bg: rgba(240, 194, 116, 0.22);
-  --strong-text: #b3b8ff;
+  --strong-text: #f6f7f9;
   /* 代码编辑器配色（CodeEditor.tsx 消费），按暗色底校准对比度 */
   --code-text: #d8dbe4;
   --code-gutter: #5b6068;
@@ -304,14 +304,12 @@
   --text-on-brand: #ffffff;
   --logo-badge-bg: #91adff;
   --pitfall: #a86a55;
-  /* Markdown 重点着色专用（亮色）。正文重点必须过 AA。
-     --mark-text：深琥珀（配合加实的 --mark-bg，白底上"看得见的高亮"）；
-     --strong-text：品牌靛蓝（= --accent-core 同值，白底 5.47:1）。
-     曾用 #111111 —— 与正文 --text 完全同色，"强调靠颜色"的设计等于失效，
-     长回复里的粗体术语全部糊进正文。 */
+  /* Markdown 强调色（亮色）。正文重点必须过 AA：
+     --mark-text：深琥珀（配合 --mark-bg，白底上"看得见的高亮"）；
+     --strong-text：中性深黑，靠字重与明度从灰黑正文里提出来，不再和黑白主题抢色相。 */
   --mark-text: #6b4400;
   --mark-bg: #f6e3c4;
-  --strong-text: #4c55ee;
+  --strong-text: #111111;
   /* 链接：纯黑 + 下划线，极简界面里不再用蓝色链接 */
   --link-text: #111111;
   /* 亮色代码配色：相对 --surface-inset(#f6f6f7) 校准对比度（正文/主要记号 ≥ 4.5:1） */
@@ -2228,15 +2226,15 @@ button.dist-row:hover {
 
 /* AI 对话双方正文同步缩放，按钮、侧栏和页面说明保持原大小。 */
 .assistant-message-reasoning { font-size: calc(13px * var(--ai-reply-text-zoom, 1)); }
-.plan-chat-msg .assistant-message-text .markdown-body { font-size: calc(13px * var(--ai-reply-text-zoom, 1)); }
-.assistant-message-text .markdown-body h1 { font-size: calc(17px * var(--ai-reply-text-zoom, 1)); }
-.assistant-message-text .markdown-body h2 { font-size: calc(15.5px * var(--ai-reply-text-zoom, 1)); }
-.assistant-message-text .markdown-body h3 { font-size: calc(14px * var(--ai-reply-text-zoom, 1)); }
-.assistant-message-text .markdown-body h4 { font-size: calc(13px * var(--ai-reply-text-zoom, 1)); }
+.plan-chat-msg .assistant-message-text .markdown-body { font-size: calc(13.5px * var(--ai-reply-text-zoom, 1)); }
+.assistant-message-text .markdown-body h1 { font-size: calc(18px * var(--ai-reply-text-zoom, 1)); }
+.assistant-message-text .markdown-body h2 { font-size: calc(16px * var(--ai-reply-text-zoom, 1)); }
+.assistant-message-text .markdown-body h3 { font-size: calc(14.5px * var(--ai-reply-text-zoom, 1)); }
+.assistant-message-text .markdown-body h4 { font-size: calc(13.5px * var(--ai-reply-text-zoom, 1)); }
 .assistant-message-text .markdown-body code,
-.assistant-message-text .markdown-body table { font-size: calc(12px * var(--ai-reply-text-zoom, 1)); }
+.assistant-message-text .markdown-body table { font-size: calc(12.5px * var(--ai-reply-text-zoom, 1)); }
 .assistant-message-text .markdown-body pre code,
-.assistant-message-text .md-code-pre code { font-size: calc(12.5px * var(--ai-reply-text-zoom, 1)); }
+.assistant-message-text .md-code-pre code { font-size: calc(13px * var(--ai-reply-text-zoom, 1)); }
 
 .sider-zoom { padding: 8px 12px; }
 .ant-layout-sider-collapsed .sider-zoom { text-align: center; padding-inline: 8px; }
@@ -2279,35 +2277,26 @@ button.dist-row:hover {
 /* 流式增量渲染会把一条回答拆成两个 .markdown-body（已写定的前段 + 还在增长的尾段，
    见 Markdown.tsx 的 MarkdownStreaming）。首尾外边距各自被上面两条清零之后，
    接缝处两段正文之间就变成 0px —— 回答超过 ~660 字时段落会突然挤在一起。
-   这里把段间距补回来，取 .markdown-body p 的 10px 同一个值。 */
+   这里把段间距补回来，取 .markdown-body p 的 8px 同一个值。 */
 .markdown-body + .markdown-body {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
-/* 章节间距：AI 输出常常在标题、正文、代码之间不写空行，只靠字号区分层级太弱，
-   所以块与块之间用更大的上间距分层（首个子元素的上间距由上面的 :first-child 清零）。
-   左侧色条是"分块"的主要视觉锚点：长回复里扫一眼色条就能数出有几节，
-   层级用色条的粗细与深浅区分（h1/h2 实色、h3 半透明、h4 只留字号）。 */
+/* 章节间距：AI 输出常常在标题、正文、代码之间不写空行，靠字号、字重与留白分层。
+   不再给标题加左侧色条：长回复里每条色条都会把版面切碎，短横线与底色反而更干净。 */
 .markdown-body h1,
 .markdown-body h2,
 .markdown-body h3,
 .markdown-body h4 {
-  margin: 20px 0 8px;
+  margin: 18px 0 6px;
   color: var(--text);
-  font-weight: 700;
-  line-height: 1.35;
+  font-weight: 650;
+  line-height: 1.4;
 }
 
 .markdown-body h1,
 .markdown-body h2 {
-  margin-top: 26px;
-}
-
-.markdown-body h1,
-.markdown-body h2,
-.markdown-body h3 {
-  padding-left: 9px;
-  border-left: 3px solid var(--brand);
+  margin-top: 22px;
 }
 
 .markdown-body h1 {
@@ -2322,53 +2311,65 @@ button.dist-row:hover {
 
 .markdown-body h3 {
   font-size: 14px;
-  border-left-color: var(--brand-line);
 }
 
 .markdown-body h4 {
+  margin-top: 14px;
   font-size: 13px;
 }
 
-/* 段落与列表：AI 长回复的主要毛病是"挤成一坨"，这里把块间距放宽到 10px，
-   配合 breaks（段内换行 → 真换行）让版面明显分层 */
+/* 段落与列表：保持 8px 的段间距；中文行距 1.7，阅读密度比 10px 更紧凑。 */
 .markdown-body p {
-  margin: 10px 0;
+  margin: 8px 0;
 }
 
 .markdown-body ul,
 .markdown-body ol {
-  margin: 10px 0;
-  padding-left: 22px;
+  margin: 8px 0;
+  padding-left: 20px;
 }
 
-/* 列表项含公式时容易显得挤：行距与条目间距都放宽一点 */
+/* 列表项含公式时容易显得挤：条目间距与正文对齐，不再额外撑高 */
 .markdown-body li {
-  margin: 7px 0;
-  line-height: 1.8;
+  margin: 4px 0;
+  line-height: 1.7;
 }
 
 /* 嵌套列表的外层项不要额外撑高（否则两层列表看起来是散开的） */
 .markdown-body li > ul,
 .markdown-body li > ol {
+  margin: 2px 0;
+}
+
+/* 松散列表（列表项里再包 <p>）不要叠出正文段间距：否则每一行都被撑成一个小段落 */
+.markdown-body li > p {
   margin: 4px 0;
+}
+
+.markdown-body li > p:first-child {
+  margin-top: 0;
+}
+
+.markdown-body li > p:last-child {
+  margin-bottom: 0;
 }
 
 /* 行内代码与行内公式在混排时保持同一视觉重量：
    两者都加同量级左右外边距，避免 code 药丸紧贴中文、看起来比公式"重" */
 .markdown-body code {
-  margin-inline: 0.1em;
+  margin-inline: 0.08em;
 }
 
 .markdown-body li::marker {
-  color: var(--brand);
+  color: var(--text-3);
 }
 
 .markdown-body code {
   padding: 1px 5px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--surface-3);
-  color: var(--brand-text);
+  border: none;
+  border-radius: 4px;
+  background: var(--overlay-3);
+  color: var(--text);
   /* 末尾两个非等宽字体专门兜底 Unicode 上下标（₀₁ᵢ ⁿ²）等数学符号：
      Cascadia Code / Consolas 都没有这些字形，不兜底会渲染成方框（tofu） */
   font-family: 'Cascadia Code', ui-monospace, 'SFMono-Regular', Consolas, 'Segoe UI Symbol',
@@ -2395,16 +2396,16 @@ button.dist-row:hover {
 }
 
 .markdown-body blockquote {
-  margin: 12px 0;
+  margin: 10px 0;
   padding: 6px 12px;
-  border-left: 3px solid var(--brand);
-  border-radius: 0 8px 8px 0;
-  background: var(--brand-soft);
+  border-left: 2px solid var(--line);
+  border-radius: 0 6px 6px 0;
+  background: var(--overlay-2);
   color: var(--text-2);
 }
 
 .markdown-body blockquote p {
-  margin: 4px 0;
+  margin: 3px 0;
 }
 
 /* ---- 重点标记：`==…==` 高亮 + 粗体着色（长回复的"扫读锚点"） ----
@@ -2441,11 +2442,9 @@ button.dist-row:hover {
   color: inherit;
 }
 
-/* 粗体：品牌色 + 加粗。`font-weight` 用 650 而不是 700：中文在 700 下容易糊成一团，
-   颜色已经承担了"这是重点"的信号，字重只做辅助。
-   文字色走 --strong-text：暗色 = 浅紫蓝（--brand-strong 档）；亮色 = 品牌靛蓝 #4c55ee
-   （与 --accent-core 同值，白底 5.47:1 过 AA）——曾经是 #111111，与正文同色，
-   导致"强调靠颜色"的设计在亮色下完全失效。 */
+/* 粗体：中性高对比 + 字重。`font-weight` 用 600 而不是 700：中文在 700 下容易糊成一团。
+   不再把粗体染成品牌色——长回复里蓝色粗体一多，读者反而找不到真正的结论；
+   需要"扫读锚点"时用 ==高亮==，普通术语只用加粗与明度差。 */
 .markdown-body strong {
   color: var(--strong-text);
   font-weight: 600;
@@ -2458,31 +2457,45 @@ button.dist-row:hover {
 }
 
 .markdown-body table {
-  margin: 12px 0;
+  margin: 0;
   border-collapse: collapse;
   width: 100%;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .markdown-body th,
 .markdown-body td {
-  padding: 5px 10px;
-  border: 1px solid var(--line);
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid var(--line-soft);
   text-align: left;
+  vertical-align: top;
+  line-height: 1.55;
 }
 
 .markdown-body th {
   background: var(--surface-3);
   color: var(--text-2);
   font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
-.markdown-body tr:nth-child(even) td {
-  background: var(--overlay-1);
+.markdown-body tr:last-child td {
+  border-bottom: none;
 }
 
 .markdown-body a {
   color: var(--link-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--brand-line);
+}
+
+.markdown-body a:hover {
+  text-decoration-color: currentColor;
 }
 
 .markdown-body hr {
@@ -2735,9 +2748,12 @@ button.dist-row:hover {
 /* ---- 表格：窄屏横向滚动 ---- */
 
 .md-table-wrap {
-  margin: 12px 0;
+  margin: 10px 0;
   max-width: 100%;
   overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
 }
 
 .md-table-wrap > table {
@@ -5680,7 +5696,11 @@ html.app-hidden *::after {
 .plan-chat-msgs {
   flex: 1;
   overflow-y: auto;
-  padding-right: 4px;
+  /* 阅读栏宽度：窄窗（悬浮窗/分屏）自动贴边，宽屏（全屏展开）把正文收在 900px 内。
+     中文长行超过这个宽度时，视线回扫距离会明显变长，段落再短也显得乱。 */
+  --chat-read-width: 900px;
+  padding-left: max(0px, calc((100% - var(--chat-read-width)) / 2));
+  padding-right: max(6px, calc((100% - var(--chat-read-width)) / 2));
   /* 流式期间每 50ms 一次 scrollTop 赋值：contain 切断布局计算向祖先的传染，
      浏览器只需重排本滚动容器内部，长会话时布局开销不再随页面复杂度放大 */
   contain: layout paint;
@@ -5832,25 +5852,31 @@ html.app-hidden *::after {
 }
 
 .plan-chat-msg {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   max-width: 92%;
+  box-sizing: border-box;
   /* 长会话时视口外的消息与滚动无关：contain 让浏览器跳过它们的重排/重绘参与 */
   contain: content;
 }
 
 .plan-chat-msg-user {
   margin-left: auto;
-  background: var(--accent-bg);
+  /* 用户消息短时按内容收缩，不再把一句「谢谢」撑成一整条空横幅 */
+  width: fit-content;
+  max-width: min(92%, 720px);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
   border-radius: 12px 12px 2px 12px;
   padding: 10px 14px;
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .plan-chat-msg-assistant {
-  background: var(--surface-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 12px 12px 12px 2px;
   padding: 10px 14px;
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 /* 助手消息复制按钮：默认低透明度，hover 消息时显现 */
@@ -5869,10 +5895,6 @@ html.app-hidden *::after {
 .msg-copy-btn:hover {
   opacity: 1 !important;
   color: var(--brand) !important;
-}
-
-.plan-chat-msg-assistant .markdown-body {
-  font-size: 13px;
 }
 
 .plan-chat-msg-assistant .markdown-body p:first-child {
@@ -10518,9 +10540,6 @@ body.is-lecture-floating {
 }
 .assistant-dock.is-expanded .chat-toc-item {
   padding: 6px 8px;
-}
-.assistant-dock.is-expanded .plan-chat-msg {
-  max-width: 94%;
 }
 .assistant-dock.is-expanded .plan-chat-input {
   margin-top: 6px;

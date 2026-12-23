@@ -116,6 +116,7 @@ for (int i = 1; i <= n + 1; i++) {
 const appCss = readFileSync(join(clientRoot, 'src', 'index.css'), 'utf8')
 const katexCss = readFileSync(katexCssPath, 'utf8')
 const body = render(REPLY)
+const userBody = render('用单调栈讲一下柱状图最大矩形，并给一个数值例子。')
 
 const page = (theme, label) => `<!doctype html>
 <html lang="zh-CN" data-theme="${theme}">
@@ -125,22 +126,23 @@ const page = (theme, label) => `<!doctype html>
 <style>${katexCss}</style>
 <style>${appCss}</style>
 <style>
-  html, body { margin: 0; background: var(--surface); }
-  .stage { max-width: 860px; margin: 0 auto; padding: 28px 20px 60px; }
+  html, body { margin: 0; background: var(--bg); }
+  .stage { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
   .caption { margin: 0 0 14px; color: var(--text-3); font: 12px/1.6 system-ui, sans-serif; }
-  /* 复刻助手消息气泡的真实外观（见 index.css 的 .plan-chat-msg-assistant） */
-  .plan-chat-msg-assistant {
-    background: var(--surface-2);
-    border-radius: 10px 10px 10px 2px;
-    padding: 12px 16px;
-  }
+  /* 预览不覆盖消息气泡样式：直接用 index.css 里的 .plan-chat-msg / .assistant-message-text，
+     这样阅读栏宽度、气泡底色与正文间距都和真实助手一致。 */
 </style>
 </head>
 <body>
   <div class="stage">
     <p class="caption">AI 助手回复 · ${label}主题 · 真实 index.css + Markdown 渲染管线</p>
-    <div class="plan-chat-msg-assistant">
-      <div class="markdown-body">${body}</div>
+    <div class="plan-chat-msgs">
+      <div class="plan-chat-msg plan-chat-msg-user">
+        <div class="assistant-message-text">${userBody}</div>
+      </div>
+      <div class="plan-chat-msg plan-chat-msg-assistant">
+        <div class="assistant-message-text">${body}</div>
+      </div>
     </div>
   </div>
 </body>
