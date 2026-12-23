@@ -2,7 +2,7 @@
  * /api/settings/ai/* 子路由：提供商列表、连接测试、模型目录、ChatGPT 登录、自定义提示词。
  *
  * 从原 settings.ts 拆出（原文件 1600+ 行，AI 一块占一半）。行为不变；
- * aiSettingsView / effectiveAiConfig / fetchModelCatalog 仍由本模块导出供聚合 GET 使用。
+ * 模型目录查询和最小对话探测共用提供商的鉴权方式。
  */
 import { Router } from 'express';
 import { AI_CUSTOM_PROMPTS_MAX_TOTAL_CHARS } from '../../../../shared/src/index.ts';
@@ -10,7 +10,8 @@ import {
   AI_PROVIDER_MODELS_MAX,
   guessModelCaps,
   isChatgptProtocol,
-  isCodexProtocol,
+  isKeylessProtocol,
+  normalizeAiProtocol,
   isSearchEngineId,
   normalizeEngineKeys,
   SEARCH_ENGINE_IDS,
@@ -36,6 +37,7 @@ import {
 import { listPluginAiProviders, listReviewSchedulers } from '../../plugins/runtime.ts';
 import { CUSTOM_PROMPTS_KEY, readCustomPrompts } from '../../ai/customPrompts.ts';
 import { chatUrl } from '../../ai/provider.ts';
+import { anthropicRequest } from '../../ai/anthropicProvider.ts';
 import { codexProviderTest } from '../../ai/codexProvider.ts';
 import {
   clearChatgptCredential,
@@ -161,16 +163,16 @@ function effectiveAiConfig(
       baseURL = p.baseURL;
       apiKey = (process.env.AI_API_KEY ?? p.apiKey).trim();
       model = p.model;
-      protocol = isCodexProtocol(p.protocol)
-        ? 'codex'
-        : isChatgptProtocol(p.protocol)
-          ? 'chatgpt'
-          : undefined;
+      protocol = p.protocol;
       proxy = p.proxy;
     }
   }
-  if (!pidMatched && (b.protocol === 'codex' || b.protocol === 'chatgpt')) {
-    protocol = b.protocol;
+  // HTTP 草稿允许在保存前切换协议。已存的免密钥登录方式由 providerId 决定。
+  if (b.protocol !== undefined) {
+    const draftProtocol = normalizeAiProtocol(b.protocol);
+    if (draftProtocol === b.protocol && (!pidMatched || !isKeylessProtocol(draftProtocol))) {
+      protocol = draftProtocol;
+    }
   }
   const pick = (v: unknown, fallback: string): string =>
     typeof v === 'string' && v.trim() !== '' ? v.trim() : fallback;
@@ -192,6 +194,23 @@ function effectiveAiConfig(
     },
     blockedSavedKeyReuse: providedKey === '' && !sameOrigin && apiKey !== '',
   };
+}
+
+function requestProvider(
+  cfg: AiConfig,
+  resource: 'models' | 'messages',
+  init: RequestInit,
+  query?: Record<string, string>,
+) {
+  if (cfg.protocol === 'anthropic') return anthropicRequest(cfg, resource, init, fetch, query);
+  const url = resource === 'models' ? modelsUrl(cfg.baseURL) : chatUrl(cfg.baseURL);
+  return fetch(url, {
+    ...init,
+    headers: {
+      ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
+      ...(resource === 'messages' ? { 'Content-Type': 'application/json' } : {}),
+    },
+  });
 }
 
 /** baseURL → /models 地址：容忍用户把完整 chat/completions 端点粘进 baseURL。 */
@@ -235,27 +254,43 @@ function capsOfModelEntry(m: Record<string, unknown>): { maxTokens?: number; con
   };
 }
 
-async function fetchModelCatalog(baseURL: string, apiKey: string): Promise<ModelCatalog> {
-  const res = await fetch(modelsUrl(baseURL), {
-    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
+async function fetchModelCatalog(cfg: AiConfig): Promise<ModelCatalog> {
+  const items: unknown[] = [];
+  let after: string | undefined;
+  // Anthropic List Models 默认 20 条/页，需按 has_more + last_id（after 游标）翻页取全；
+  // 其它协议保持单次查询。最多 20 页（limit=1000 时足以覆盖一切正常目录），防异常网关死循环。
+  for (let page = 0; page < 20; page++) {
+    const query = cfg.protocol === 'anthropic' ? { limit: '1000', ...(after ? { after } : {}) } : undefined;
+    const res = await requestProvider(cfg, 'models', { signal: AbortSignal.timeout(15_000) }, query);
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
+    }
+    const payload: unknown = await res.json().catch(() => {
+      throw new Error('响应不是合法 JSON');
+    });
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray((payload as { data?: unknown })?.data)
+        ? (payload as { data: unknown[] }).data
+        : Array.isArray((payload as { models?: unknown })?.models)
+          ? (payload as { models: unknown[] }).models
+          : [];
+    items.push(...list);
+    const meta = payload as { has_more?: unknown; last_id?: unknown } | null;
+    if (
+      cfg.protocol !== 'anthropic' ||
+      meta?.has_more !== true ||
+      typeof meta.last_id !== 'string' ||
+      !meta.last_id ||
+      meta.last_id === after
+    ) {
+      break;
+    }
+    after = meta.last_id;
   }
-  const payload: unknown = await res.json().catch(() => {
-    throw new Error('响应不是合法 JSON');
-  });
-  const list = Array.isArray(payload)
-    ? payload
-    : Array.isArray((payload as { data?: unknown })?.data)
-      ? (payload as { data: unknown[] }).data
-      : Array.isArray((payload as { models?: unknown })?.models)
-        ? (payload as { models: unknown[] }).models
-        : [];
   const caps: ModelCatalog['caps'] = {};
-  const ids = list
+  const ids = items
     .map((m) => {
       if (typeof m === 'string') return m;
       if (typeof m !== 'object' || m === null) return undefined;
@@ -273,13 +308,9 @@ async function fetchModelCatalog(baseURL: string, apiKey: string): Promise<Model
   return { ids: [...new Set(ids)].sort((a, b) => a.localeCompare(b)), caps };
 }
 
-async function probeChat(cfg: AiConfig): Promise<void> {
-  const res = await fetch(chatUrl(cfg.baseURL), {
+async function probeChat(cfg: AiConfig): Promise<string> {
+  const res = await requestProvider(cfg, 'messages', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
-    },
     body: JSON.stringify({
       ...(cfg.model ? { model: cfg.model } : {}),
       messages: [{ role: 'user', content: 'ping' }],
@@ -291,6 +322,7 @@ async function probeChat(cfg: AiConfig): Promise<void> {
     const text = await res.text().catch(() => '');
     throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
   }
+  return cfg.protocol === 'anthropic' ? 'messages' : 'chat/completions';
 }
 
 export function aiSettingsRoutes(db: Db, config: AppConfig): Router {
@@ -353,8 +385,8 @@ export function aiSettingsRoutes(db: Db, config: AppConfig): Router {
         const name = typeof o.name === 'string' ? o.name.trim() : '';
         const baseURL = typeof o.baseURL === 'string' ? o.baseURL.trim() : '';
         const model = typeof o.model === 'string' ? o.model.trim() : '';
-        const codex = o.protocol === 'codex';
-        const chatgpt = o.protocol === 'chatgpt';
+        const protocol = normalizeAiProtocol(o.protocol);
+        const codex = protocol === 'codex';
         if (!id) return res.status(400).json({ error: 'providers[].id 必填' });
         if (!name) return res.status(400).json({ error: `提供商 ${id} 缺少名称` });
         if (!codex && !/^https?:\/\//.test(baseURL)) {
@@ -364,7 +396,7 @@ export function aiSettingsRoutes(db: Db, config: AppConfig): Router {
         }
         const prev = stored.find((p) => p.id === id);
         const apiKey =
-          codex || chatgpt ? '' : typeof o.apiKey === 'string' ? o.apiKey.trim() : (prev?.apiKey ?? '');
+          isKeylessProtocol(protocol) ? '' : typeof o.apiKey === 'string' ? o.apiKey.trim() : (prev?.apiKey ?? '');
         const proxyInput = typeof o.proxy === 'string' ? o.proxy.trim() : undefined;
         if (proxyInput && !/^https?:\/\//.test(proxyInput)) {
           return res.status(400).json({
@@ -385,7 +417,7 @@ export function aiSettingsRoutes(db: Db, config: AppConfig): Router {
           ...(mt !== undefined && Number.isFinite(mt) && mt > 0 ? { maxTokens: mt } : {}),
           ...(cw !== undefined && Number.isFinite(cw) && cw > 0 ? { contextWindow: cw } : {}),
           ...(models !== undefined ? { models } : {}),
-          ...(codex ? { protocol: 'codex' as const } : chatgpt ? { protocol: 'chatgpt' as const } : {}),
+          ...(protocol !== 'chat' ? { protocol } : {}),
         });
       }
       if (drafts.length === 0) {
@@ -543,14 +575,14 @@ export function aiSettingsRoutes(db: Db, config: AppConfig): Router {
       const started = Date.now();
       let models: string[] = [];
       try {
-        models = (await fetchModelCatalog(cfg.baseURL, cfg.apiKey)).ids;
+        models = (await fetchModelCatalog(cfg)).ids;
       } catch {
         try {
-          await probeChat(cfg);
+          const endpoint = await probeChat(cfg);
           const ms = Date.now() - started;
           return res.json({
             ok: true,
-            message: `连接成功（${ms}ms，经 chat/completions 验证；该服务未提供 /models 列表）`,
+            message: `连接成功（${ms}ms，经 ${endpoint} 验证；该服务未提供 /models 列表）`,
             models: [],
           });
         } catch (chatErr) {
@@ -602,7 +634,7 @@ export function aiSettingsRoutes(db: Db, config: AppConfig): Router {
           .json({ error: `Base URL 需为 http(s) 地址，当前：${cfg.baseURL || '（空）'}` });
       }
       try {
-        const { ids, caps } = await fetchModelCatalog(cfg.baseURL, cfg.apiKey);
+        const { ids, caps } = await fetchModelCatalog(cfg);
         res.json({ models: ids, ...(Object.keys(caps).length > 0 ? { caps } : {}) });
       } catch (e) {
         sendRouteError(res, 502, e, '获取模型列表失败');

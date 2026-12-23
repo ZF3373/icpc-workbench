@@ -32,6 +32,7 @@ import {
 } from '@ant-design/icons'
 import {
   AI_PROVIDER_CUSTOM_PRESET,
+  AI_PROVIDER_ANTHROPIC_PRESET,
   AI_PROVIDER_MODELS_MAX,
   AI_PROVIDER_PRESETS,
   AI_PROVIDERS_MAX,
@@ -130,7 +131,7 @@ type ModelDraftEntry = AiProviderModelEntry & {
 /** 卡片内正在编辑的一个提供商草稿（apiKey 只装「本次新输入」；'' = 未改动，保存时不下发） */
 type ProviderDraft = {
   id: string
-  /** 所选预设（AI_PROVIDER_PRESETS 的 key；'custom' = 自定义） */
+  /** 所选预设（AI_PROVIDER_PRESETS 的 key；'custom' / 'anthropic' = 自定义） */
   presetKey: string
   name: string
   baseURL: string
@@ -177,17 +178,24 @@ function withModelUiKey(m: AiProviderModelEntry & { uiKey?: string }): ModelDraf
   return { ...m, uiKey: m.uiKey ?? newModelUiKey() }
 }
 
+const customPresets = [AI_PROVIDER_CUSTOM_PRESET, AI_PROVIDER_ANTHROPIC_PRESET]
+const providerPresets = [...AI_PROVIDER_PRESETS, ...customPresets]
+const providerProtocol = (key: string) => providerPresets.find((x) => x.key === key)?.protocol ?? 'chat'
+
 /** 服务端已存提供商视图 → 编辑草稿（密钥原文不下发，草稿里 apiKey 恒从空开始） */
 function draftOf(p: AiProviderView): ProviderDraft {
   // 预设回显：无密钥类（codex/chatgpt）按 protocol 识别（chatgpt 的 baseURL 与 OpenAI
   // 预设相同，必须先看 protocol 再按 baseURL 匹配，否则会被误归成 OpenAI 预设）；
+  // 自定义 Anthropic 网关也按协议识别，同一地址可能支持多种协议；
   // 其余 baseURL 命中内置预设就显示该预设（用户改名不影响），否则归为「自定义」
   const presetKey =
     p.protocol === 'codex'
       ? 'codex'
       : p.protocol === 'chatgpt'
         ? 'chatgpt'
-        : (AI_PROVIDER_PRESETS.find((x) => x.baseURL === p.baseURL)?.key ?? 'custom')
+        : p.protocol === 'anthropic'
+          ? 'anthropic'
+          : (AI_PROVIDER_PRESETS.find((x) => x.baseURL === p.baseURL)?.key ?? 'custom')
   return {
     id: p.id,
     presetKey,
@@ -519,8 +527,10 @@ export const AiSettingsCard = ({
    *  明确填写后保存才创建——不静默预建任何默认提供商的草稿 */
   const [addModal, setAddModal] = useState<
     | null
-    | { tab: 'preset' | 'custom'; presetKey: string; name: string; baseURL: string; apiKey: string; model: string }
+    | { tab: 'preset' | 'custom'; presetKey: string; customKey?: string; name: string; baseURL: string; apiKey: string; model: string }
   >(null)
+
+  const customPreset = customPresets.find((x) => x.key === addModal?.customKey) ?? AI_PROVIDER_CUSTOM_PRESET
 
   const openAddModal = () => {
     setAddModal({ tab: 'preset', presetKey: '', name: '', baseURL: '', apiKey: '', model: '' })
@@ -560,8 +570,8 @@ export const AiSettingsCard = ({
       message.error(`API 地址需为 http(s) 地址，当前：${baseURL || '（空）'}`)
       return
     }
-    const presetKey = isPreset ? addModal.presetKey : 'custom'
-    const preset = [...AI_PROVIDER_PRESETS, AI_PROVIDER_CUSTOM_PRESET].find((x) => x.key === presetKey) ?? AI_PROVIDER_CUSTOM_PRESET
+    const presetKey = isPreset ? addModal.presetKey : customPreset.key
+    const preset = providerPresets.find((x) => x.key === presetKey) ?? AI_PROVIDER_CUSTOM_PRESET
     const model = addModal.model.trim() || preset.defaultModel
     // 同名不打架：自动追加序号
     let name = addModal.name.trim()
@@ -629,7 +639,7 @@ export const AiSettingsCard = ({
     setProviders((ps) =>
       ps.map((p) => {
         if (p.id !== pid) return p
-        const preset = [...AI_PROVIDER_PRESETS, AI_PROVIDER_CUSTOM_PRESET].find((x) => x.key === p.presetKey)
+        const preset = providerPresets.find((x) => x.key === p.presetKey)
         if (!preset || preset.defaultModels.length === 0) return p
         return { ...p, models: preset.defaultModels.map((id) => ({ id, ...(guessModelCaps(id) ?? {}), uiKey: newModelUiKey() })) }
       }),
@@ -663,12 +673,12 @@ export const AiSettingsCard = ({
 
   /** 选预设：名称 / Base URL / 默认模型 / 参数档位一键带入；「自定义」保留当前值由用户手填 */
   const applyPreset = (id: string, presetKey: string) => {
-    const preset = [...AI_PROVIDER_PRESETS, AI_PROVIDER_CUSTOM_PRESET].find((x) => x.key === presetKey)
+    const preset = providerPresets.find((x) => x.key === presetKey)
     if (!preset) return
     setProviders((ps) =>
       ps.map((p) => {
         if (p.id !== id) return p
-        if (presetKey === 'custom') {
+        if (presetKey === 'custom' || presetKey === 'anthropic') {
           // 从预设切到自定义：名字还挂在预设名上时换成「自定义」，用户改过的名字不动
           const wasPresetName = AI_PROVIDER_PRESETS.some((x) => x.name === p.name)
           return { ...p, presetKey, ...(wasPresetName ? { name: '自定义' } : {}) }
@@ -706,7 +716,11 @@ export const AiSettingsCard = ({
         providerId: storedIds.has(p.id) ? p.id : undefined,
         ...(keylessProtocol
           ? { protocol: keylessProtocol, proxy: p.proxy.trim() || undefined }
-          : { baseURL: p.baseURL.trim(), apiKey: p.apiKey.trim() || undefined }),
+          : {
+              protocol: providerProtocol(p.presetKey),
+              baseURL: p.baseURL.trim(),
+              apiKey: p.apiKey.trim() || undefined,
+            }),
         model: p.model.trim(),
       })
       setTestResultBy((m) => ({ ...m, [p.id]: r }))
@@ -735,6 +749,7 @@ export const AiSettingsCard = ({
     try {
       const r = await post<{ models: string[]; caps?: Record<string, ModelCaps> }>('/api/settings/ai/models', {
         providerId: storedIds.has(p.id) ? p.id : undefined,
+        protocol: providerProtocol(p.presetKey),
         baseURL: p.baseURL.trim(),
         apiKey: p.apiKey.trim() || undefined,
       })
@@ -870,7 +885,7 @@ export const AiSettingsCard = ({
         providers: providers.map((p) => ({
           id: p.id,
           name: p.name.trim(),
-          protocol: p.presetKey === 'codex' ? 'codex' : p.presetKey === 'chatgpt' ? 'chatgpt' : 'chat',
+          protocol: providerProtocol(p.presetKey),
           baseURL: p.presetKey === 'codex' ? '' : p.baseURL.trim(),
           model: p.model.trim(),
           ...(p.presetKey !== 'codex' && p.presetKey !== 'chatgpt' && p.apiKey.trim() ? { apiKey: p.apiKey.trim() } : {}),
@@ -928,7 +943,7 @@ export const AiSettingsCard = ({
         <div className="settings-subsection">
           <div className="settings-subsection-title">模型提供商</div>
           <p style={{ fontSize: 12, color: 'var(--text-3)', margin: '0 0 12px' }}>
-            可配置多个 OpenAI 兼容提供商，各自维护模型目录。「当前使用」选完
+            可配置多个 OpenAI 或 Anthropic 兼容提供商，各自维护模型目录。「当前使用」选完
             <b>立即生效</b>（不用保存），其余改动点下方「保存 AI 配置」生效。
           </p>
           <Row gutter={8} align="middle" style={{ marginBottom: 8 }}>
@@ -1021,7 +1036,7 @@ export const AiSettingsCard = ({
                         onChange={(k) => applyPreset(p.id, k)}
                         options={[
                           ...AI_PROVIDER_PRESETS.map((x) => ({ value: x.key, label: x.name })),
-                          { value: AI_PROVIDER_CUSTOM_PRESET.key, label: AI_PROVIDER_CUSTOM_PRESET.name },
+                          ...customPresets.map((x) => ({ value: x.key, label: x.name })),
                         ]}
                       />
                     </Form.Item>
@@ -1104,7 +1119,9 @@ export const AiSettingsCard = ({
                                 <Input
                                   value={p.baseURL}
                                   onChange={(e) => patchProvider(p.id, { baseURL: e.target.value })}
-                                  placeholder="https://api.deepseek.com/v1"
+                                  placeholder={p.presetKey === 'anthropic'
+                                    ? AI_PROVIDER_ANTHROPIC_PRESET.example?.baseURL
+                                    : 'https://api.deepseek.com/v1'}
                                 />
                               </Form.Item>
                             )}
@@ -1168,7 +1185,7 @@ export const AiSettingsCard = ({
                             重填档位
                           </Button>
                         </Popconfirm>
-                        {p.presetKey !== 'custom' && (
+                        {p.presetKey !== 'custom' && p.presetKey !== 'anthropic' && (
                           <Button size="small" onClick={() => resetModelCatalog(p.id)}>
                             恢复默认模型
                           </Button>
@@ -1593,8 +1610,17 @@ export const AiSettingsCard = ({
             ) : (
               <>
                 <p style={{ fontSize: 12, color: 'var(--text-3)', margin: '0 0 12px' }}>
-                  接入任意 OpenAI 兼容网关（one-api / new-api / 本地 Ollama 等）。
+                  接入 OpenAI 或 Anthropic 兼容网关（one-api / new-api / 本地 Ollama 等）。
                 </p>
+                <div style={{ marginBottom: 12 }}>
+                  <div style={{ fontSize: 13, marginBottom: 6 }}>提供商</div>
+                  <Select
+                    style={{ width: '100%' }}
+                    value={customPreset.key}
+                    options={customPresets.map((x) => ({ value: x.key, label: x.name }))}
+                    onChange={(customKey) => setAddModal({ ...addModal, customKey })}
+                  />
+                </div>
                 <div style={{ marginBottom: 12 }}>
                   <div style={{ fontSize: 13, marginBottom: 6 }}>提供商名称</div>
                   <Input
@@ -1617,7 +1643,7 @@ export const AiSettingsCard = ({
                   <Input
                     value={addModal.baseURL}
                     onChange={(e) => setAddModal({ ...addModal, baseURL: e.target.value })}
-                    placeholder="http://localhost:11434/v1"
+                    placeholder={customPreset.example?.baseURL}
                   />
                 </div>
                 <div style={{ marginBottom: 12 }}>
@@ -1625,7 +1651,7 @@ export const AiSettingsCard = ({
                   <Input
                     value={addModal.model}
                     onChange={(e) => setAddModal({ ...addModal, model: e.target.value })}
-                    placeholder="如：qwen2.5:7b"
+                    placeholder={customPreset.example?.model ? '如：' + customPreset.example.model : undefined}
                   />
                 </div>
               </>

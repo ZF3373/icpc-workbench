@@ -4,8 +4,10 @@ import type { AiProviderConfig, AiProviderProtocol, SearchProvidersConfig } from
 import {
   AI_PROVIDERS_MAX,
   AI_PROVIDER_MODELS_MAX,
+  guessModelCaps,
   isChatgptProtocol,
-  isCodexProtocol,
+  isKeylessProtocol,
+  normalizeAiProtocol,
   parseSearchProvidersConfig,
 } from '../../shared/src/index.ts';
 import {
@@ -235,11 +237,9 @@ function sanitizeProviders(list: unknown[]): AiProviderConfig[] {
     const name = typeof o.name === 'string' ? o.name.trim() : '';
     const baseURL = typeof o.baseURL === 'string' ? o.baseURL.trim() : '';
     // 无密钥类口径：codex 无 baseURL/apiKey 概念（地址允许为空）；chatgpt 的 baseURL 是
-    // 官方 Responses API 地址（http(s)，正常校验）。其余口径仍是 OpenAI 兼容 HTTP。
-    const protocolValue = isCodexProtocol(o.protocol) || isChatgptProtocol(o.protocol)
-      ? (o.protocol as AiProviderProtocol)
-      : undefined;
-    const keyless = protocolValue !== undefined;
+    // 官方 Responses API 地址（http(s)，正常校验）。其余 HTTP 协议均需保留密钥。
+    const protocolValue = normalizeAiProtocol(o.protocol);
+    const keyless = isKeylessProtocol(protocolValue);
     if (keyless ? (!id || !name) : (!id || !name || !baseURL || !/^https?:\/\//.test(baseURL))) continue;
     if (seen.has(id)) continue;
     seen.add(id);
@@ -259,7 +259,7 @@ function sanitizeProviders(list: unknown[]): AiProviderConfig[] {
       ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
       // 模型目录：仅接受数组形态，条目内部自行净化；空数组 = 明确清空目录
       ...(Array.isArray(o.models) ? { models: sanitizeModelEntries(o.models) } : {}),
-      ...(protocolValue ? { protocol: protocolValue } : {}),
+      ...(protocolValue !== 'chat' ? { protocol: protocolValue } : {}),
     });
     if (out.length >= AI_PROVIDERS_MAX) break;
   }
@@ -369,6 +369,15 @@ export function aiConfigFromDb(db: Db, cfg: AppConfig, read?: SettingLookup): Ai
   // 目录条目参数最精确（来自网关真实值或用户手填），提供商级是「当前模型不在目录里」时的档位。
   const global = globalAiTuning(db, cfg, get);
   const entry = active.models?.find((m) => m.id === active.model.trim());
+  // Anthropic Messages 会校验 max_tokens 不超过模型输出上限；全局默认（384K）是按 OpenAI/DeepSeek
+  // 口径给的，直接继承会让未单独调参的 Claude 请求 400。因此 Anthropic 在提供商级/目录条目级
+  // 都未显式设置时，不直接沿用全局档位：取「全局档位（若更小则沿用）与模型静态上限（未知模型用
+  // 8192 保守值）」的较小者；显式设置始终优先（与其他协议口径一致）。
+  const maxTokens = entry?.maxTokens ?? active.maxTokens ?? (
+    active.protocol === 'anthropic'
+      ? Math.min(global.maxTokens ?? Infinity, guessModelCaps(active.model.trim())?.maxTokens ?? 8192)
+      : global.maxTokens
+  );
   const searchEngineRaw = get('ai.searchEngine');
   const searchEngine = searchEngineRaw === 'tavily' || searchEngineRaw === 'brave'
     ? searchEngineRaw
@@ -387,16 +396,11 @@ export function aiConfigFromDb(db: Db, cfg: AppConfig, read?: SettingLookup): Ai
     baseURL: active.baseURL.trim(),
     model: active.model.trim(),
     apiKey: (process.env.AI_API_KEY ?? active.apiKey).trim(),
-    ...(isChatgptProtocol(active.protocol)
-      ? { protocol: 'chatgpt' as const }
-      : isCodexProtocol(active.protocol)
-        ? { protocol: 'codex' as const }
-        : {}),
+    ...(active.protocol ? { protocol: active.protocol } : {}),
     ...(active.proxy?.trim() ? { proxy: active.proxy.trim() } : {}),
     ...(chatgpt ? { chatgpt } : {}),
     ...(Number.isFinite(timeoutMs) && timeoutMs! > 0 ? { timeoutMs: timeoutMs! } : {}),
-    ...(entry?.maxTokens ?? active.maxTokens ?? global.maxTokens
-      ? { maxTokens: (entry?.maxTokens ?? active.maxTokens ?? global.maxTokens)! } : {}),
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(entry?.contextWindow ?? active.contextWindow ?? global.contextWindow
       ? { contextWindow: (entry?.contextWindow ?? active.contextWindow ?? global.contextWindow)! } : {}),
     ...(searchEngine ? { searchEngine } : {}),

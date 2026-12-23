@@ -1400,3 +1400,168 @@ test('ChatGPT 登录端到端：授权 URL 参数 → 回环回调 → code 交�
     fs.rmSync(cfg.dataDir, { recursive: true, force: true });
   }
 });
+
+test('Anthropic 兼容：自定义地址保存后保留协议和模型', async () => {
+  await withServer(async (db, base) => {
+    const provider = {
+      id: 'c1',
+      protocol: 'anthropic',
+      name: '自定义（Anthropic 兼容）',
+      baseURL: 'https://gateway.example/v1',
+      apiKey: 'test-secret',
+      model: 'claude-opus-5-6',
+      maxTokens: DEFAULT_CONFIG.ai.maxTokens,
+    };
+    const save = await fetch(`${base}/ai`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ providers: [provider], activeProviderId: provider.id }),
+    });
+    assert.equal(save.status, 200);
+    const cfg = aiConfigFromDb(db, DEFAULT_CONFIG);
+    assert.equal(cfg.protocol, provider.protocol);
+    assert.equal(cfg.apiKey, provider.apiKey);
+    assert.equal(cfg.model, provider.model);
+    assert.equal(cfg.maxTokens, provider.maxTokens);
+    const view = await (await fetch(base)).json();
+    assert.equal(view.ai.providers[0].protocol, provider.protocol);
+    assert.equal(view.ai.providers[0].apiKey, undefined);
+  });
+});
+
+test('自定义协议草稿：查询模型和回退探测使用相同网关与鉴权', async () => {
+  const app = express();
+  app.use(express.json());
+  const paths: string[] = [];
+  let withModels = true;
+  app.use((req, res, next) => {
+    paths.push(req.path);
+    if (req.get('x-api-key') !== 'secret' || req.get('anthropic-version') !== '2023-06-01') {
+      return res.sendStatus(401);
+    }
+    next();
+  });
+  app.get('/proxy/v1/models', (_req, res) => {
+    if (!withModels) return res.sendStatus(404);
+    res.json({ data: [{ id: 'test-model' }] });
+  });
+  app.post('/proxy/v1/messages', (req, res) => {
+    res.sendStatus(req.body.model === 'test-model' && req.body.max_tokens === 1 ? 200 : 400);
+  });
+  const upstream = await listenForTest(app);
+  try {
+    await withServer(async (_db, base) => {
+      const port = (upstream.address() as AddressInfo).port;
+      const body = JSON.stringify({
+        baseURL: `http://127.0.0.1:${port}/proxy/v1/messages`,
+        apiKey: 'secret',
+        protocol: 'anthropic',
+        model: 'test-model',
+      });
+      const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body };
+      const catalog = await fetch(`${base}/ai/models`, init);
+      assert.deepEqual((await catalog.json()).models, ['test-model']);
+      withModels = false;
+      const probe = await fetch(`${base}/ai/test`, init);
+      const result = await probe.json();
+      assert.equal(result.ok, true);
+      assert.match(result.message, /messages/);
+      assert.deepEqual(paths, ['/proxy/v1/models', '/proxy/v1/models', '/proxy/v1/messages']);
+    });
+  } finally {
+    upstream.close();
+  }
+});
+
+test('Anthropic 未显式设置输出上限：不继承全局 384K，按模型静态档位/保守值兜底', async () => {
+  await withServer(async (db, base) => {
+    const save = async (provider: Record<string, unknown>) => {
+      const res = await fetch(`${base}/ai`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        // 显式 null/[] = 清除上一条同名用例留下的提供商级档位与目录，保证每个变体独立
+        body: JSON.stringify({
+          providers: [{ maxTokens: null, contextWindow: null, models: [], ...provider }],
+          activeProviderId: provider.id,
+        }),
+      });
+      assert.equal(res.status, 200);
+      return aiConfigFromDb(db, DEFAULT_CONFIG);
+    };
+    const baseProvider = {
+      id: 'c1',
+      name: 'Anthropic 网关',
+      protocol: 'anthropic',
+      baseURL: 'https://gateway.example/v1',
+      apiKey: 'test-secret',
+    };
+
+    const claude46 = await save({ ...baseProvider, model: 'claude-sonnet-4-6' });
+    assert.equal(claude46.maxTokens, 128000, '按静态模型档位兜底，而不是全局 384K');
+
+    const alias = await save({ ...baseProvider, model: 'gateway-alias' });
+    assert.equal(alias.maxTokens, 8192, '认不出的模型用保守值');
+
+    const explicit = await save({ ...baseProvider, model: 'claude-sonnet-4-6', maxTokens: 4000 });
+    assert.equal(explicit.maxTokens, 4000, '提供商级显式值始终优先');
+
+    const entryLevel = await save({
+      ...baseProvider,
+      model: 'claude-sonnet-4-6',
+      models: [{ id: 'claude-sonnet-4-6', maxTokens: 2000 }],
+    });
+    assert.equal(entryLevel.maxTokens, 2000, '目录条目级显式值优先于提供商级/兜底');
+
+    // 显式调小全局档位时，Anthropic 也尊重比模型上限更小的全局值
+    saveAiConfig(db, DEFAULT_CONFIG, { maxTokens: 4000 });
+    const globalSmall = await save({ ...baseProvider, model: 'claude-sonnet-4-6' });
+    assert.equal(globalSmall.maxTokens, 4000);
+  });
+});
+
+test('Anthropic 模型目录：按 has_more/last_id 翻页汇总并去重排序', async () => {
+  const app = express();
+  app.use(express.json());
+  const seen: Array<{ limit?: string; after?: string }> = [];
+  app.get('/v1/models', (req, res) => {
+    if (req.get('x-api-key') !== 'secret' || req.get('anthropic-version') !== '2023-06-01') {
+      return res.sendStatus(401);
+    }
+    seen.push({
+      limit: typeof req.query.limit === 'string' ? req.query.limit : undefined,
+      after: typeof req.query.after === 'string' ? req.query.after : undefined,
+    });
+    if (!req.query.after) {
+      return res.json({ data: [{ id: 'claude-b' }, { id: 'claude-a' }], has_more: true, last_id: 'claude-a' });
+    }
+    if (req.query.after === 'claude-a') {
+      return res.json({ data: [{ id: 'claude-c' }, { id: 'claude-a' }], has_more: false, last_id: 'claude-c' });
+    }
+    res.sendStatus(400);
+  });
+  const upstream = await listenForTest(app);
+  try {
+    await withServer(async (_db, base) => {
+      const port = (upstream.address() as AddressInfo).port;
+      const res = await fetch(`${base}/ai/models`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          baseURL: `http://127.0.0.1:${port}/v1`,
+          apiKey: 'secret',
+          protocol: 'anthropic',
+          model: 'claude-a',
+        }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { models: string[] };
+      assert.deepEqual(body.models, ['claude-a', 'claude-b', 'claude-c']);
+      assert.deepEqual(seen, [
+        { limit: '1000', after: undefined },
+        { limit: '1000', after: 'claude-a' },
+      ]);
+    });
+  } finally {
+    upstream.close();
+  }
+});

@@ -6,7 +6,7 @@
  * settings 路由）——两端必须用同一份类型与预设表，客户端预设改名/换地址而
  * 服务端不认，会静默写出错误配置。
  *
- * 除「本地 Codex」外所有预设都是 OpenAI 兼容接口（chat/completions 接入口径）；
+ * Anthropic 兼容预设使用 Anthropic Messages API；
  * 「自定义」= 用户手填 Base URL 的任意兼容网关（one-api / new-api / 本地 Ollama 等）。
  * 「本地 Codex」不走 HTTP，而是调用本机 Codex CLI（`codex exec`，登录态由 Codex 管理，
  * 见 protocol 字段说明）。
@@ -14,6 +14,7 @@
 
 /**
  * 提供商的接入口径：
+ * - `'anthropic'`：Anthropic Messages API，可自定义网关地址；
  * - `'chat'`（缺省）：OpenAI 兼容 chat/completions，baseURL + apiKey 直连；
  * - `'codex'`：本机 Codex CLI 子进程（issue 67）。无 baseURL/apiKey 概念——
  *   工作台调用已通过 `codex login` 登录 ChatGPT 的 Codex CLI，登录与凭据刷新
@@ -23,7 +24,7 @@
  *   （api.openai.com/v1/responses）；access_token 1h / refresh_token 30d 轮换，
  *   由工作台持有并加密存储。预览期限制见 chatgptProvider.ts 头注。
  */
-export type AiProviderProtocol = 'chat' | 'codex' | 'chatgpt';
+export type AiProviderProtocol = 'chat' | 'anthropic' | 'codex' | 'chatgpt';
 
 /**
  * 模型目录条目（对齐 deepseek-harness 的模型管理）：一个提供商可登记多个可用模型，
@@ -45,7 +46,7 @@ export interface AiProviderConfig {
   id: string;
   /** 展示名（如「DeepSeek」「公司网关」），允许重复 */
   name: string;
-  /** OpenAI 兼容 Base URL（如 https://api.deepseek.com/v1） */
+  /** HTTP 接口 Base URL（如 https://api.deepseek.com/v1） */
   baseURL: string;
   /** API Key 原文（DB settings 表内与旧版 ai.apiKey 同等明文级别，接口层一律打码回传） */
   apiKey: string;
@@ -102,6 +103,8 @@ export interface AiProviderPreset {
   consoleUrl: string;
   /** 接入口径；缺省 'chat'（OpenAI 兼容 HTTP） */
   protocol?: AiProviderProtocol;
+  /** 自定义网关的输入示例，不作为配置默认值。 */
+  example?: { baseURL: string; model: string };
 }
 
 /**
@@ -198,12 +201,34 @@ export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
 /** 「自定义」选项（跟在预设后面渲染）：Base URL / 模型由用户手填 */
 export const AI_PROVIDER_CUSTOM_PRESET: AiProviderPreset = {
   key: 'custom',
+  example: { baseURL: 'http://localhost:11434/v1', model: 'qwen2.5:7b' },
   name: '自定义（OpenAI 兼容）',
   baseURL: '',
   defaultModel: '',
   defaultModels: [],
   consoleUrl: '',
 };
+
+/** 自定义 Anthropic 网关和 OpenAI 兼容网关共用表单，按协议区分。 */
+export const AI_PROVIDER_ANTHROPIC_PRESET: AiProviderPreset = {
+  ...AI_PROVIDER_CUSTOM_PRESET,
+  key: 'anthropic',
+  name: '自定义（Anthropic 兼容）',
+  protocol: 'anthropic',
+  example: { baseURL: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-6' },
+};
+
+/** 历史配置未写协议时使用 OpenAI 兼容接口。 */
+export function normalizeAiProtocol(value: unknown): AiProviderProtocol {
+  switch (value) {
+    case 'anthropic':
+    case 'codex':
+    case 'chatgpt':
+      return value;
+    default:
+      return 'chat';
+  }
+}
 
 /** 是否为「本地 Codex」接入口径（缺省/未知值一律按 chat HTTP 口径处理） */
 export function isCodexProtocol(p: unknown): boolean {
