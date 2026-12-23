@@ -196,8 +196,13 @@ function effectiveAiConfig(
   };
 }
 
-function requestProvider(cfg: AiConfig, resource: 'models' | 'messages', init: RequestInit) {
-  if (cfg.protocol === 'anthropic') return anthropicRequest(cfg, resource, init);
+function requestProvider(
+  cfg: AiConfig,
+  resource: 'models' | 'messages',
+  init: RequestInit,
+  query?: Record<string, string>,
+) {
+  if (cfg.protocol === 'anthropic') return anthropicRequest(cfg, resource, init, fetch, query);
   const url = resource === 'models' ? modelsUrl(cfg.baseURL) : chatUrl(cfg.baseURL);
   return fetch(url, {
     ...init,
@@ -250,25 +255,42 @@ function capsOfModelEntry(m: Record<string, unknown>): { maxTokens?: number; con
 }
 
 async function fetchModelCatalog(cfg: AiConfig): Promise<ModelCatalog> {
-  const res = await requestProvider(cfg, 'models', {
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
+  const items: unknown[] = [];
+  let after: string | undefined;
+  // Anthropic List Models 默认 20 条/页，需按 has_more + last_id（after 游标）翻页取全；
+  // 其它协议保持单次查询。最多 20 页（limit=1000 时足以覆盖一切正常目录），防异常网关死循环。
+  for (let page = 0; page < 20; page++) {
+    const query = cfg.protocol === 'anthropic' ? { limit: '1000', ...(after ? { after } : {}) } : undefined;
+    const res = await requestProvider(cfg, 'models', { signal: AbortSignal.timeout(15_000) }, query);
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
+    }
+    const payload: unknown = await res.json().catch(() => {
+      throw new Error('响应不是合法 JSON');
+    });
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray((payload as { data?: unknown })?.data)
+        ? (payload as { data: unknown[] }).data
+        : Array.isArray((payload as { models?: unknown })?.models)
+          ? (payload as { models: unknown[] }).models
+          : [];
+    items.push(...list);
+    const meta = payload as { has_more?: unknown; last_id?: unknown } | null;
+    if (
+      cfg.protocol !== 'anthropic' ||
+      meta?.has_more !== true ||
+      typeof meta.last_id !== 'string' ||
+      !meta.last_id ||
+      meta.last_id === after
+    ) {
+      break;
+    }
+    after = meta.last_id;
   }
-  const payload: unknown = await res.json().catch(() => {
-    throw new Error('响应不是合法 JSON');
-  });
-  const list = Array.isArray(payload)
-    ? payload
-    : Array.isArray((payload as { data?: unknown })?.data)
-      ? (payload as { data: unknown[] }).data
-      : Array.isArray((payload as { models?: unknown })?.models)
-        ? (payload as { models: unknown[] }).models
-        : [];
   const caps: ModelCatalog['caps'] = {};
-  const ids = list
+  const ids = items
     .map((m) => {
       if (typeof m === 'string') return m;
       if (typeof m !== 'object' || m === null) return undefined;

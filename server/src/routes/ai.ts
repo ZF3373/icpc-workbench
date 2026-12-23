@@ -9,6 +9,7 @@ import { asyncHandler } from '../asyncHandler.ts';
 import {
   AiProvider,
   describeError,
+  nextContinuationMaxTokens,
   type ChatContentBlock,
   type ChatMessage,
   type ToolCall,
@@ -1249,7 +1250,8 @@ export function aiRoutes(
          * 并不受用户配置影响，配置已经拉到 384K 也照样会截断；而且模板块/计划块一旦
          * 被截断，JSON 就是半截、前端整条回复作废。唯一能保证「不因截断作废」的做法是
          * 接着上下文往下写：把已输出正文作为 assistant 消息回传，再附一条续写指令，
-         * 每次把 max_tokens 放宽一档（翻倍，封顶 384K）并强调「不要重复」。
+         * 每次把 max_tokens 放宽一档（翻倍；OpenAI 路径封顶 384K，Anthropic 以模型输出上限封顶）
+         * 并强调「不要重复」。
          *
          * 上限 3 次：既能让 8K 模型稳定产出 20K+ 的长回复，又不至于在
          * 循环退化（模型一直写不完）时无限烧配额。
@@ -1257,13 +1259,15 @@ export function aiRoutes(
         const MAX_CONTINUATIONS = 3;
         let continuations = 0;
         let continueLimit = maxTokens;
+        /** 续写失败/无产出时回复仍停留在截断状态：必须继续向通知前端 truncated */
+        let continuationTruncated = false;
         while (
           finishReason === 'length' &&
           continuations < MAX_CONTINUATIONS &&
           !abortController.signal.aborted
         ) {
           continuations++;
-          continueLimit = Math.min(Math.max(continueLimit * 2, 8192), 393216);
+          continueLimit = nextContinuationMaxTokens(continueLimit, aiCfg);
           console.log('[AI chat] 输出被截断，自动续写', continuations, 'max_tokens=', continueLimit);
           const contMsgs: ChatMessage[] = [
             ...finalContext,
@@ -1296,21 +1300,23 @@ export function aiRoutes(
           } catch (eCont) {
             // 用户「停止」：交给外层 aborted 分支收尾
             if (abortController.signal.aborted) throw eCont;
-            // 续写本身失败：保留已经输出的内容正常收尾，不把整条回复变成错误
+            // 续写本身失败：保留已经输出的内容收尾，但这条回复仍是被截断的不完整回复
             console.error('[AI chat] 自动续写失败:', describeError(eCont));
             finishReason = 'stop';
+            continuationTruncated = true;
             break;
           }
           if (!contText.trim()) {
             finishReason = 'stop';
+            continuationTruncated = true;
             break;
           }
           // 续写内容并入最终答复：下一轮续写的 assistant 消息要包含全部已输出文本
           roundContent += contText;
         }
 
-        // 仍然被截断（续写次数用尽/续写无产出）：通知前端给出可操作提示
-        if (finishReason === 'length') {
+        // 仍然被截断（续写次数用尽/续写失败/续写无产出）：通知前端给出可操作提示
+        if (finishReason === 'length' || continuationTruncated) {
           res.write(`data: ${JSON.stringify({ truncated: true })}\n\n`);
         }
         // token 用量统计（在 [DONE] 前发送，前端展示消耗）

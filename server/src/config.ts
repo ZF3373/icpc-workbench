@@ -4,6 +4,7 @@ import type { AiProviderConfig, AiProviderProtocol, SearchProvidersConfig } from
 import {
   AI_PROVIDERS_MAX,
   AI_PROVIDER_MODELS_MAX,
+  guessModelCaps,
   isChatgptProtocol,
   isKeylessProtocol,
   normalizeAiProtocol,
@@ -368,6 +369,15 @@ export function aiConfigFromDb(db: Db, cfg: AppConfig, read?: SettingLookup): Ai
   // 目录条目参数最精确（来自网关真实值或用户手填），提供商级是「当前模型不在目录里」时的档位。
   const global = globalAiTuning(db, cfg, get);
   const entry = active.models?.find((m) => m.id === active.model.trim());
+  // Anthropic Messages 会校验 max_tokens 不超过模型输出上限；全局默认（384K）是按 OpenAI/DeepSeek
+  // 口径给的，直接继承会让未单独调参的 Claude 请求 400。因此 Anthropic 在提供商级/目录条目级
+  // 都未显式设置时，不直接沿用全局档位：取「全局档位（若更小则沿用）与模型静态上限（未知模型用
+  // 8192 保守值）」的较小者；显式设置始终优先（与其他协议口径一致）。
+  const maxTokens = entry?.maxTokens ?? active.maxTokens ?? (
+    active.protocol === 'anthropic'
+      ? Math.min(global.maxTokens ?? Infinity, guessModelCaps(active.model.trim())?.maxTokens ?? 8192)
+      : global.maxTokens
+  );
   const searchEngineRaw = get('ai.searchEngine');
   const searchEngine = searchEngineRaw === 'tavily' || searchEngineRaw === 'brave'
     ? searchEngineRaw
@@ -390,8 +400,7 @@ export function aiConfigFromDb(db: Db, cfg: AppConfig, read?: SettingLookup): Ai
     ...(active.proxy?.trim() ? { proxy: active.proxy.trim() } : {}),
     ...(chatgpt ? { chatgpt } : {}),
     ...(Number.isFinite(timeoutMs) && timeoutMs! > 0 ? { timeoutMs: timeoutMs! } : {}),
-    ...(entry?.maxTokens ?? active.maxTokens ?? global.maxTokens
-      ? { maxTokens: (entry?.maxTokens ?? active.maxTokens ?? global.maxTokens)! } : {}),
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(entry?.contextWindow ?? active.contextWindow ?? global.contextWindow
       ? { contextWindow: (entry?.contextWindow ?? active.contextWindow ?? global.contextWindow)! } : {}),
     ...(searchEngine ? { searchEngine } : {}),

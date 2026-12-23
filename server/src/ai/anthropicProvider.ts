@@ -46,8 +46,15 @@ export function anthropicUrl(baseURL: string, resource: Resource = 'messages'): 
 }
 
 /** 探测、模型目录和对话共用鉴权。禁止重定向，避免自定义密钥头被转发。 */
-export function anthropicRequest(cfg: AiConfig, resource: Resource, init: RequestInit, fetchFn = fetch) {
-  return fetchFn(anthropicUrl(cfg.baseURL, resource), {
+export function anthropicRequest(
+  cfg: AiConfig,
+  resource: Resource,
+  init: RequestInit,
+  fetchFn = fetch,
+  query?: Record<string, string>,
+) {
+  const base = anthropicUrl(cfg.baseURL, resource);
+  return fetchFn(query && Object.keys(query).length > 0 ? `${base}?${new URLSearchParams(query)}` : base, {
     ...init,
     redirect: 'error',
     headers: {
@@ -122,6 +129,8 @@ function buildPayload(cfg: AiConfig, messages: ChatMessage[], opts: ChatOptions,
     ...conversation(messages),
     stream,
     max_tokens: opts.maxTokens ?? cfg.maxTokens ?? 8192,
+    // Anthropic 默认 temperature=1.0；与 OpenAI 兼容路径保持同一口径，并透传调用方要求。
+    temperature: opts.temperature ?? 0.2,
     tools: opts.tools?.length
       ? opts.tools.map(({ function: f }) => ({
           name: f.name,
@@ -185,7 +194,11 @@ export async function anthropicChat(
   const timeout = AbortSignal.timeout(cfg.timeoutMs ?? 120_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const res = await send(cfg, buildPayload(cfg, messages, opts, false), signal, deps);
-  const data = (await res.json()) as Message;
+  const data = (await res.json()) as Message & { type?: string; error?: { message?: string } };
+  // 部分网关以 HTTP 200 + error 体返回失败：必须显式抛错，不能静默当空回复。
+  if (data?.type === 'error' || data?.error) {
+    throw new Error(`Anthropic 返回错误：${data.error?.message ?? JSON.stringify(data.error ?? data).slice(0, 200)}`);
+  }
   if (!Array.isArray(data?.content)) throw new Error('Anthropic 响应缺少 content 数组');
   const calls: ToolCall[] = [];
   let text = '';
@@ -194,6 +207,7 @@ export async function anthropicChat(
     if (block.type === 'tool_use') calls.push(toolCall(block));
     if (block.type === 'thinking') opts.onReasoning?.(block.thinking);
   }
+  if (calls.length === 0 && !text.trim()) throw new Error('Anthropic 返回空内容');
   finish(opts, data.stop_reason, calls, data.usage);
   return text;
 }
@@ -217,7 +231,16 @@ async function* readEvents(body: ReadableStream<Uint8Array>, stallMs: number): A
       for (const line of lines) {
         if (!line.startsWith('data:')) continue;
         const data = line.slice(5).trim();
-        if (data) yield JSON.parse(data) as MessageEvent;
+        if (!data) continue;
+        // 单条无法解析的数据行（网关噪音/畸形帧）直接跳过；若因此缺少 message_stop，
+        // 上层仍会按「流提前中断」报错，不会把半截输出当正常完成。
+        let event: MessageEvent;
+        try {
+          event = JSON.parse(data) as MessageEvent;
+        } catch {
+          continue;
+        }
+        yield event;
       }
       if (done) return;
     }

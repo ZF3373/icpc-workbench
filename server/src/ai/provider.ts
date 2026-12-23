@@ -2,6 +2,7 @@ import { anthropicChat, anthropicChatStream } from './anthropicProvider.ts';
 import type { AiConfig } from '../config.ts';
 import { codexChat, codexChatStream, type CodexDeps } from './codexProvider.ts';
 import { chatgptChat, chatgptChatStream } from './chatgptProvider.ts';
+import { guessModelCaps } from '../../../shared/src/index.ts';
 
 export interface ToolCall {
   id: string;
@@ -86,6 +87,22 @@ export interface ChatOptions {
  * 阈值取 120s：远大于正常 token 间隔（含长思考、工具执行之间的间隙），不会误杀。
  */
 export const STREAM_STALL_TIMEOUT_MS = 120_000;
+
+/**
+ * 输出被 max_tokens 截断后，自动续写的下一档 max_tokens 上限。
+ * OpenAI 兼容路径沿用 384K 硬上限；Anthropic Messages 会校验 max_tokens 不超过模型输出上限，
+ * 续写若照旧翻倍（如 64K → 128K、128K → 256K）会被 400 拒绝，因此以模型静态档位封顶；
+ * 认不出的模型退回当前解析出的档位（至少保证不比已发出的首轮请求更大）。
+ */
+export function nextContinuationMaxTokens(
+  current: number,
+  cfg: Pick<AiConfig, 'protocol' | 'model' | 'maxTokens'>,
+): number {
+  const ceiling = cfg.protocol === 'anthropic'
+    ? Math.min(393216, guessModelCaps(cfg.model)?.maxTokens ?? cfg.maxTokens ?? 8192)
+    : 393216;
+  return Math.min(Math.max(current * 2, 8192), ceiling);
+}
 
 /** baseURL → chat/completions 端点：容忍用户直接粘贴完整端点地址 */
 export function chatUrl(base: string): string {

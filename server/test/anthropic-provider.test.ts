@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AiProvider, type ToolCall } from '../src/ai/provider.ts';
+import { AiProvider, nextContinuationMaxTokens, type ToolCall } from '../src/ai/provider.ts';
 import { anthropicUrl } from '../src/ai/anthropicProvider.ts';
 
 const cfg = {
@@ -164,4 +164,67 @@ test('流式服务返回错误时透传消息', async () => {
     async () => new Response('data: {"type":"error","error":{"message":"overloaded"}}\n\n'),
   );
   await assert.rejects(ai.chatStream([]).next(), /overloaded/);
+});
+
+test('Anthropic 兼容：temperature 默认与 OpenAI 路径同口径，并透传调用方低温度', async () => {
+  const temps: number[] = [];
+  const chatAi = new AiProvider(cfg, async (_url, init) => {
+    temps.push(JSON.parse(String(init?.body)).temperature);
+    return Response.json({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' });
+  });
+  await chatAi.chat([{ role: 'user', content: 'a' }]);
+  await chatAi.chat([{ role: 'user', content: 'a' }], { temperature: 0.1 });
+  assert.deepEqual(temps, [0.2, 0.1]);
+  const streamAi = new AiProvider(cfg, async (_url, init) => {
+    temps.push(JSON.parse(String(init?.body)).temperature);
+    return new Response('data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\ndata: {"type":"message_stop"}\n\n');
+  });
+  for await (const chunk of streamAi.chatStream([{ role: 'user', content: 'a' }], { temperature: 0.3 })) void chunk;
+  assert.deepEqual(temps, [0.2, 0.1, 0.3]);
+});
+
+test('Anthropic 兼容：200 + error 体与空回复显式报错', async () => {
+  const errorAi = new AiProvider(cfg, async () =>
+    Response.json({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }),
+  );
+  await assert.rejects(errorAi.chat([{ role: 'user', content: 'hi' }]), /Anthropic 返回错误：Overloaded/);
+  const emptyAi = new AiProvider(cfg, async () =>
+    Response.json({ content: [{ type: 'text', text: '   ' }], stop_reason: 'end_turn' }),
+  );
+  await assert.rejects(emptyAi.chat([{ role: 'user', content: 'hi' }]), /Anthropic 返回空内容/);
+});
+
+test('流式响应跳过无法解析的数据行，仍按 message_stop 正常完成', async () => {
+  const body =
+    [
+      'data: {broken',
+      'data: ' + JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '正常' } }),
+      'data: ' + JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }),
+      'data: ' + JSON.stringify({ type: 'message_stop' }),
+    ].join('\n\n') + '\n\n';
+  const ai = new AiProvider(cfg, async () => new Response(body));
+  let text = '';
+  for await (const chunk of ai.chatStream([{ role: 'user', content: 'hi' }])) text += chunk;
+  assert.equal(text, '正常');
+});
+
+test('截断续写上限：Anthropic 以模型输出上限封顶，其它协议沿用 384K 硬顶', () => {
+  const claude45 = { protocol: 'anthropic' as const, model: 'claude-sonnet-4-5', maxTokens: 64000 };
+  assert.equal(nextContinuationMaxTokens(8192, claude45), 16384);
+  assert.equal(nextContinuationMaxTokens(64000, claude45), 64000, '到达模型上限后不再翻倍');
+  const claude46 = { protocol: 'anthropic' as const, model: 'claude-sonnet-4-6', maxTokens: 128000 };
+  assert.equal(nextContinuationMaxTokens(32768, claude46), 65536);
+  assert.equal(nextContinuationMaxTokens(128000, claude46), 128000);
+  // 认不出的模型：不超过当前解析档位（契约：首轮能发出去的值，续写不能突然超限）
+  assert.equal(
+    nextContinuationMaxTokens(8192, { protocol: 'anthropic', model: 'custom-alias', maxTokens: 8192 }),
+    8192,
+  );
+  assert.equal(
+    nextContinuationMaxTokens(65536, { protocol: 'anthropic', model: 'custom-alias', maxTokens: 131072 }),
+    131072,
+  );
+  // 其它协议（OpenAI 兼容）维持既有行为
+  assert.equal(nextContinuationMaxTokens(65536, { protocol: undefined, model: 'deepseek-flash' }), 131072);
+  assert.equal(nextContinuationMaxTokens(384000, { protocol: 'chat', model: 'deepseek-flash' }), 393216);
 });

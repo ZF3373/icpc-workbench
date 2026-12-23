@@ -69,6 +69,8 @@ interface ProviderStub {
   replies?: string[];
   /** 按调用次数给出 finish_reason（缺省不回调 onFinish）：'length' 触发续写 */
   finishReasons?: Array<string | null>;
+  /** 这些调用序号（从 0 起）的 chatStream 直接抛错：模拟续写请求被上游拒绝 */
+  throwCalls?: number[];
 }
 
 async function withServer(
@@ -111,7 +113,9 @@ async function withServer(
                 const prompt = (messages[messages.length - 1]?.content ?? '') as string;
                 const reply = nextReply(prompt);
                 const finishReason = provider.finishReasons?.[calls] ?? null;
+                const fail = provider.throwCalls?.includes(calls) ?? false;
                 calls++;
+                if (fail) throw new Error('HTTP 400: max_tokens exceeds model limit');
                 yield reply;
                 if (finishReason !== null) opts?.onFinish?.(finishReason);
               },
@@ -691,5 +695,25 @@ test('chat: 连续截断用尽续写次数后仍标记 truncated（保留已输�
       assert.equal(events.some((e) => e.truncated === true), true);
     },
     { enabled: true, reply: 'x', replies: ['a', 'b', 'c', 'd'], finishReasons: ['length', 'length', 'length', 'length'] },
+  );
+});
+
+test('chat: 续写失败时保留已输出内容并仍标记 truncated（不再伪装正常结束）', async () => {
+  await withServer(
+    async ({ aiBase }) => {
+      const res = await fetch(`${aiBase}/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: '长文' }] }),
+      });
+      assert.equal(res.status, 200);
+      const events = await readSseEvents(res);
+      const text = events
+        .map((e) => (typeof e.delta === 'string' ? e.delta : ''))
+        .join('');
+      assert.equal(text, '前半段');
+      assert.equal(events.some((e) => e.truncated === true), true, '续写失败必须告知前端回复仍被截断');
+    },
+    { enabled: true, reply: 'x', replies: ['前半段'], finishReasons: ['length'], throwCalls: [1] },
   );
 });
