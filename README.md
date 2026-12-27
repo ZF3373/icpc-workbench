@@ -218,7 +218,7 @@ node server/scripts/build-exe.mjs
 ## AI 配置（内置生成器）
 
 1. 「设置」→ 启用 AI 生成，在「模型提供商」里添加提供商并填入其 API 密钥
-   - 内置预设一键带入：DeepSeek / OpenAI / Kimi / 智谱 / 通义千问 / 硅基流动 / OpenRouter，也可选「自定义」接任意 OpenAI 兼容网关（one-api / new-api / Ollama 等）
+   - 内置预设一键带入：DeepSeek / OpenAI / Kimi / 智谱 / 通义千问 / 硅基流动 / OpenRouter / TrustedRouter，也可选「自定义」接任意 OpenAI 兼容网关（one-api / new-api / Ollama 等）
    - **可添加多个提供商**，各自保存 API Key 与默认模型，卡片顶部下拉一键切换当前使用；未选中的提供商配置完整保留
    - **模型目录**：每个提供商可维护一份模型清单（含上下文窗口 / 最大输出档位）——「获取可用模型」拉取后勾选添加（OpenRouter / DeepSeek / 百炼等网关会带真实档位），或手工添加；目录条目可一键「设为当前使用」，内置预设可「恢复默认模型」；条目参数优先于提供商级默认档位生效；模型 ID 失焦时按内置参数表智能填写档位，老配置可用「重填档位」按现行参数表覆盖一次
    - 每个提供商卡片内可「测试连接」
