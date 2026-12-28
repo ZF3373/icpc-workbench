@@ -72,6 +72,7 @@ console.log(`      BUILD_COMMIT = ${buildCommit}`);
 // import.meta 的改写由 scripts/esbuild-import-meta.mjs 提供，与 Docker 的
 // build-server-bundle.mjs 共用同一份实现（两份正则会悄悄漂移）。
 const { build } = await import('esbuild');
+const { serverBundleExternal } = await import('./esbuild-external.mjs');
 const { rewriteImportMetaPlugin } = await import('./esbuild-import-meta.mjs');
 await build({
   entryPoints: [path.join(serverRoot, 'src', 'sea.ts')],
@@ -80,7 +81,7 @@ await build({
   format: 'cjs',
   target: 'node22',
   outfile: path.join(outDir, 'sea-bundle.cjs'),
-  external: ['node:*'],
+  external: serverBundleExternal,
   minify: true,
   plugins: [rewriteImportMetaPlugin],
   define: {
