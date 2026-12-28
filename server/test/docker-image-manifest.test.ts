@@ -55,6 +55,33 @@ test('bundle 构建脚本存在且与 SEA 打包共用 import.meta 重写插件'
 });
 
 /**
+ * 构建脚本自身的依赖同样要走 Dockerfile 的 COPY 清单。
+ *
+ * server-bundle 阶段只拷 scripts/ 下被 build-server-bundle.mjs 直接或间接 import 的
+ * .mjs：把共享模块抽出来（如 esbuild-external.mjs）而忘了同步 Dockerfile 时，
+ * 镜像构建会以 ERR_MODULE_NOT_FOUND 失败。这个错误只有 Docker 流水线会暴露，
+ * 本地 npm test / build 都看不出来，所以在这里按 import 关系静态校验一遍。
+ */
+test('Dockerfile 拷入了 build-server-bundle.mjs 直接与间接 import 的全部本地脚本', () => {
+  const entry = 'server/scripts/build-server-bundle.mjs';
+  const seen = new Set<string>();
+  const queue = [entry];
+  while (queue.length > 0) {
+    const rel = queue.pop()!;
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    const source = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+    for (const m of source.matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      queue.push(path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1]!)));
+    }
+  }
+  assert.ok(seen.size > 1, '构建脚本应当至少 import 一个共享模块');
+  for (const rel of seen) {
+    assert.ok(copies.has(rel), `Dockerfile 未 COPY ${rel} —— server-bundle 阶段会 ERR_MODULE_NOT_FOUND`);
+  }
+});
+
+/**
  * sea.ts 非 SEA 分支（Docker 入口）按 SERVER_ROOT 读取的磁盘资源。
  * 这些文件必须被 Dockerfile COPY 到镜像里的同一相对路径。
  */

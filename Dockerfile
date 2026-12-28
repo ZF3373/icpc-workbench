@@ -42,7 +42,10 @@ RUN npm run build
 # 保证产物一定来自当前源码而不是宿主机的陈旧文件。
 FROM deps AS server-bundle
 COPY server/src/ server/src/
-COPY server/scripts/build-server-bundle.mjs server/scripts/esbuild-import-meta.mjs server/scripts/
+# 只拷 bundle 真正 import 的脚本（含共享模块 esbuild-import-meta / esbuild-external）。
+# 漏一个就会在镜像构建阶段 ERR_MODULE_NOT_FOUND，而本地跑 'npm test' 看不出来——
+# server/test/docker-image-manifest.test.ts 会按 import 关系校验这份清单。
+COPY server/scripts/build-server-bundle.mjs server/scripts/esbuild-import-meta.mjs server/scripts/esbuild-external.mjs server/scripts/
 COPY shared/ shared/
 RUN node server/scripts/build-server-bundle.mjs \
  && node -e "require('node:fs').accessSync('server/dist/sea.cjs')"
