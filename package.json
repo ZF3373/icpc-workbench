@@ -35,6 +35,11 @@
     "katex": "^0.19.1",
     "body-parser": "1.20.9",
     "react-router": "^7.18.7",
-    "cross-spawn": "^7.1.1"
+    "cross-spawn": "^7.1.1",
+    "hono": "^4.13.26",
+    "hast-util-from-html": "^2.1.0",
+    "parse5": "^8.1.1",
+    "es-toolkit": "^1.53.1",
+    "unzipper": "^0.12.5"
   }
 }
