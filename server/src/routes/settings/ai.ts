@@ -5,7 +5,7 @@
  * 模型目录查询和最小对话探测共用提供商的鉴权方式。
  */
 import { Router } from 'express';
-import { AI_CUSTOM_PROMPTS_MAX_TOTAL_CHARS } from '../../../../shared/src/index.ts';
+import { AI_CUSTOM_PROMPTS_MAX_TOTAL_CHARS, presetHeaders } from '../../../../shared/src/index.ts';
 import {
   AI_PROVIDER_MODELS_MAX,
   guessModelCaps,
@@ -207,6 +207,7 @@ function requestProvider(
   return fetch(url, {
     ...init,
     headers: {
+      ...presetHeaders(cfg.baseURL),
       ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
       ...(resource === 'messages' ? { 'Content-Type': 'application/json' } : {}),
     },

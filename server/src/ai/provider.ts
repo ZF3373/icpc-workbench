@@ -2,7 +2,7 @@ import { anthropicChat, anthropicChatStream } from './anthropicProvider.ts';
 import type { AiConfig } from '../config.ts';
 import { codexChat, codexChatStream, type CodexDeps } from './codexProvider.ts';
 import { chatgptChat, chatgptChatStream } from './chatgptProvider.ts';
-import { guessModelCaps } from '../../../shared/src/index.ts';
+import { guessModelCaps, presetHeaders } from '../../../shared/src/index.ts';
 
 export interface ToolCall {
   id: string;
@@ -463,6 +463,7 @@ export class AiProvider {
     const buildInit = (limit: number): RequestInit => ({
       method: 'POST',
       headers: {
+        ...presetHeaders(this.cfg.baseURL),
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.cfg.apiKey}`,
       },
@@ -603,6 +604,7 @@ export class AiProvider {
         res = await this.fetchFn(chatUrl(this.cfg.baseURL), {
           method: 'POST',
           headers: {
+            ...presetHeaders(this.cfg.baseURL),
             'Content-Type': 'application/json',
             Authorization: `Bearer ${this.cfg.apiKey}`,
           },

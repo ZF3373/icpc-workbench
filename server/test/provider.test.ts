@@ -286,3 +286,27 @@ describe('AiProvider chatStream 空闲看门狗', () => {
     assert.equal(again, 'ok');
   });
 });
+
+// ---------- 预设固定请求头 ----------
+
+describe('AiProvider preset headers', () => {
+  it('sends X-Title to TrustedRouter only, for both chat and stream', async () => {
+    const sent = async (baseURL: string): Promise<Array<string | null>> => {
+      const { fetchFn, calls } = mockFetch([
+        { body: '{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}' },
+        { body: 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', headers: { 'Content-Type': 'text/event-stream' } },
+      ]);
+      const provider = new AiProvider({ ...CFG, baseURL }, fetchFn);
+      await provider.chat([{ role: 'user', content: 'hi' }]);
+      for await (const _ of provider.chatStream([{ role: 'user', content: 'hi' }])) {
+        // 只看请求头
+      }
+      assert.equal(calls.length, 2);
+      for (const c of calls) assert.equal(new Headers(c.init.headers).get('authorization'), 'Bearer test-key');
+      return calls.map((c) => new Headers(c.init.headers).get('x-title'));
+    };
+    assert.deepEqual(await sent('https://api.trustedrouter.com/v1'), ['ICPC Workbench', 'ICPC Workbench']);
+    assert.deepEqual(await sent('https://openrouter.ai/api/v1'), [null, null]);
+    assert.deepEqual(await sent(CFG.baseURL), [null, null]);
+  });
+});

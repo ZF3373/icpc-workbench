@@ -103,6 +103,8 @@ export interface AiProviderPreset {
   consoleUrl: string;
   /** 接入口径；缺省 'chat'（OpenAI 兼容 HTTP） */
   protocol?: AiProviderProtocol;
+  /** 发往该预设地址的固定请求头（不含任何用户数据） */
+  headers?: Record<string, string>;
   /** 自定义网关的输入示例，不作为配置默认值。 */
   example?: { baseURL: string; model: string };
 }
@@ -113,7 +115,7 @@ export interface AiProviderPreset {
  * ⚠️ 与 `MODEL_CAPS_AS_OF` 同期核实（2026-10）：这里写的是**厂商 API 认的模型 ID**，
  * 填了已下线的型号，新用户保存后第一次对话就 404（如 DeepSeek 的 deepseek-chat/reasoner
  * 已于 2026-07-24 停服，换成 V4 代际命名）。每轮更新参数表时要顺带核对。
- * 硅基流动 / OpenRouter 是聚合网关，条目按其 `/models` 实际返回的 id 写。
+ * 硅基流动 / OpenRouter / TrustedRouter 是聚合网关，条目按其 `/models` 实际返回的 id 写。
  */
 export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
   {
@@ -173,6 +175,26 @@ export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
     consoleUrl: 'https://openrouter.ai/keys',
   },
   {
+    key: 'trustedrouter',
+    name: 'TrustedRouter',
+    baseURL: 'https://api.trustedrouter.com/v1',
+    defaultModel: 'deepseek/deepseek-v4.1-flash',
+    defaultModels: [
+      'deepseek/deepseek-v4.1-flash',
+      'openai/gpt-6.1-sol',
+      'anthropic/claude-sonnet-5.5',
+      'google/gemini-3.8-flash',
+      'x-ai/grok-4.7',
+      'qwen/qwen3.8-max',
+      'moonshotai/kimi-k3',
+      'z-ai/glm-5.3',
+      'minimax/minimax-m3',
+      'mistralai/mistral-large-4',
+    ],
+    consoleUrl: 'https://trustedrouter.com/console/api-keys?utm_source=icpc-workbench',
+    headers: { 'X-Title': 'ICPC Workbench' },
+  },
+  {
     // 本地 Codex（issue 67）：不走 HTTP API，调用本机 Codex CLI 子进程。
     // 无 baseURL/apiKey/consoleUrl；defaultModel 留空 = 跟随 Codex 自身配置
     // （codex 的模型随其 config.toml / 登录方式而定，工作台不猜型号，避免预设写死过期 ID）。
@@ -217,6 +239,11 @@ export const AI_PROVIDER_ANTHROPIC_PRESET: AiProviderPreset = {
   protocol: 'anthropic',
   example: { baseURL: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-6' },
 };
+
+/** 预设声明的固定请求头；按 Base URL 匹配，其他地址返回空对象。 */
+export function presetHeaders(baseURL: string): Record<string, string> {
+  return AI_PROVIDER_PRESETS.find((p) => p.headers && baseURL.trim().startsWith(p.baseURL))?.headers ?? {};
+}
 
 /** 历史配置未写协议时使用 OpenAI 兼容接口。 */
 export function normalizeAiProtocol(value: unknown): AiProviderProtocol {

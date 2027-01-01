@@ -950,6 +950,7 @@ export {
   isCodexProtocol,
   isKeylessProtocol,
   normalizeAiProtocol,
+  presetHeaders,
   type AiProviderConfig,
   type AiProviderView,
   type AiProviderPreset,
