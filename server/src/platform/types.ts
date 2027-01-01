@@ -107,6 +107,8 @@ export interface PlatformCapabilities {
   userAgentField?: string;
   /** 转发站：本应用平台 → 转发站上的 OJ 字面量（VJudge 题单导出用；无则 null） */
   forwarding?: { vjudgeOj: string };
+  /** 从题目链接解析本平台题号（插件可选；不提供时主程序按已声明域名做通用解析） */
+  parseProblemUrl?: (url: string) => { problemKey: string; url?: string } | null;
   /**
    * 题号 → 比赛标识（参赛记录推导用）。
    *

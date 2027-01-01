@@ -15,11 +15,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          # 与本地开发（node:sqlite / 内置 fetch 行为）和 windows-preview 任务保持一致。
+          # 22 与 24 在 node:sqlite 的 API 与 fetch 禁用端口集合上有差异，统一到 24 才不会
+          # 出现「本地通过、CI 失败」或反之。
+          node-version: '24'
           cache: 'npm'
 
+      # 用 npm ci 而不是 npm install：锁文件是唯一的依赖真相，
+      # npm install 会在锁文件与 package.json 有偏差时静默改写依赖树，CI 就失去回归意义。
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Typecheck (server + client)
         run: npm run typecheck
@@ -32,6 +37,12 @@ jobs:
 
       - name: Test (server + client)
         run: npm test
+
+      - name: Build production client
+        run: npm run build -w client
+
+      - name: Entry asset budget (client)
+        run: npm run check:entry -w client
 
   windows-preview:
     name: Windows PR 安装包

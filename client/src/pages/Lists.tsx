@@ -29,6 +29,7 @@ import {
   EditOutlined,
   ExperimentOutlined,
   HolderOutlined,
+  MergeCellsOutlined,
   PlusOutlined,
   SortAscendingOutlined,
   TagsOutlined,
@@ -50,7 +51,7 @@ import { difficultyColor } from '../ui'
 import { mergeSuggestedOrder } from '../listOrder'
 import { moveListCard, swapListCard } from '../listCardOrder'
 import { saveTextAsFile } from '../download'
-import { platformVjudgeOjOf } from '../platformCatalog'
+import { platformVjudgeOjOf, useVisiblePlatforms } from '../platformCatalog'
 import { platformName } from '../uiPlatform'
 
 /**
@@ -228,6 +229,8 @@ const ListRow = memo(function ListRow({
 export default function Lists() {
   // React 19 下 antd 静态 message 静默失效，必须用 App 上下文实例
   const { message } = AntdApp.useApp()
+  const installedPlatforms = useVisiblePlatforms('entry')
+  const installedPlatformNames = installedPlatforms.map((p) => p.name).join(' / ')
   const [lists, setLists] = useState<ListItemRow[]>([])
   const [loading, setLoading] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
@@ -241,8 +244,10 @@ export default function Lists() {
   /** 详情抽屉视图：按分类分组（默认）/ 按练习顺序平铺——交错顺序只有平铺视图能如实展示 */
   const [view, setView] = useState<'group' | 'order'>('group')
   const [addItemOpen, setAddItemOpen] = useState(false) // 向已有题单追加题目
+  const [mergeOpen, setMergeOpen] = useState(false)
   const [importForm] = Form.useForm()
   const [addItemForm] = Form.useForm()
+  const [mergeForm] = Form.useForm()
   /** 列表取数失败原因：与「一道题单都没有」严格区分（失败给重试，空给下一步动作） */
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -327,6 +332,30 @@ export default function Lists() {
       )
       importForm.resetFields()
       setImportOpen(false)
+      load()
+      void openDetail(r.id)
+    } catch (e) {
+      message.error((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  // 合并多个题单：第一个选中的作为保留题单，其余题单并入后删除；服务端按候选身份去重
+  const submitMerge = async () => {
+    const v = (await mergeForm.validateFields().catch(() => null)) as { ids: number[]; title?: string } | null
+    if (!v) return
+    setBusy('merge')
+    try {
+      const r = await post<{ id: number; mergedLists: number; added: number; duplicates: number; totalItems: number }>(
+        '/api/lists/merge',
+        { ids: v.ids, title: v.title?.trim() || undefined },
+      )
+      message.success(
+        '已合并 ' + r.mergedLists + ' 个题单，共 ' + r.totalItems + ' 题' + (r.duplicates > 0 ? '（去重 ' + r.duplicates + ' 道）' : ''),
+      )
+      mergeForm.resetFields()
+      setMergeOpen(false)
       load()
       void openDetail(r.id)
     } catch (e) {
@@ -882,11 +911,27 @@ export default function Lists() {
     <div>
       <PageHeader
         title="题单整理"
-        description="导入平台题单（支持洛谷 / Codeforces / AtCoder / 代码源 / 牛客的题号或链接，每行一题），按知识点分类；AI 可读取题单内容结合你的弱项给出练习建议。卡片可拖动左上角手柄调整顺序（也可用卡片上的 ↑↓），点 ✎ 可重命名。"
+        description={
+          '导入题单（支持已安装 OJ 插件的题号或链接' +
+          (installedPlatformNames ? '：' + installedPlatformNames : '；当前没有启用的 OJ 插件，请先到插件页安装') +
+          '，每行一题），按知识点分类；AI 可读取题单内容结合你的弱项给出练习建议。卡片可拖动左上角手柄调整顺序（也可用卡片上的 ↑↓），点 ✎ 可重命名，支持将多个题单合并为一个。'
+        }
         extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setImportOpen(true)}>
-            导入题单
-          </Button>
+          <Space>
+            <Button
+              icon={<MergeCellsOutlined />}
+              disabled={lists.length < 2}
+              onClick={() => {
+                mergeForm.resetFields()
+                setMergeOpen(true)
+              }}
+            >
+              合并题单
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setImportOpen(true)}>
+              导入题单
+            </Button>
+          </Space>
         }
       />
       <TargetQueue />
@@ -1045,7 +1090,7 @@ export default function Lists() {
         <Card style={{ marginTop: 16 }}>
           <EmptyState
             title="还没有题单"
-            description="导入平台题单后可以按知识点分类，AI 还能结合你的弱项给出练习建议。支持洛谷 / Codeforces / AtCoder / 代码源 / 牛客的题号或链接，每行一题。"
+            description="导入平台题单后可以按知识点分类，AI 还能结合你的弱项给出练习建议。支持已安装 OJ 插件平台的题号或链接，每行一题。"
             action={{ label: '导入题单', type: 'primary', icon: <PlusOutlined />, onClick: () => setImportOpen(true) }}
           />
         </Card>
@@ -1191,6 +1236,49 @@ export default function Lists() {
       </Modal>
 
       <Modal
+        title="合并题单"
+        open={mergeOpen}
+        onCancel={() => setMergeOpen(false)}
+        onOk={() => void submitMerge()}
+        okText="合并"
+        cancelText="取消"
+        confirmLoading={busy === 'merge'}
+        width={560}
+      >
+        <Form form={mergeForm} layout="vertical">
+          <Form.Item
+            name="ids"
+            label="选择要合并的题单（按选择顺序）"
+            rules={[
+              { required: true, message: '请至少选择两个题单' },
+              {
+                validator: (_, value: unknown) =>
+                  Array.isArray(value) && value.length >= 2
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('请至少选择两个题单')),
+              },
+            ]}
+          >
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="选择至少两个题单"
+              optionFilterProp="label"
+              options={lists.map((l) => ({ value: l.id, label: l.title + '（' + l.item_count + ' 题）' }))}
+            />
+          </Form.Item>
+          <Form.Item name="title" label="合并后的题单名称（可选）" rules={[{ max: 60, message: '最多 60 字' }]}>
+            <Input placeholder="留空则沿用第一个选中的题单名称" maxLength={60} showCount />
+          </Form.Item>
+        </Form>
+        <Alert
+          type="info"
+          showIcon
+          message="第一个选中的题单作为保留题单，其余题单合并后删除；重复题目只保留首次出现，题目顺序、分类与链接保持不变。"
+        />
+      </Modal>
+
+      <Modal
         title="导入题单"
         open={importOpen}
         onCancel={() => setImportOpen(false)}
@@ -1215,14 +1303,14 @@ export default function Lists() {
             <Input.TextArea
               rows={10}
               placeholder={
-                '支持题号或链接，自动识别平台：\nP1001 A+B Problem\nhttps://www.luogu.com.cn/problem/P1001\nCF1234A\nhttps://codeforces.com/contest/1234/problem/A\nabc300_a\nhttps://bs.daimayuan.top/p/7'
+                '支持题号或已安装 OJ 插件平台的链接，自动识别平台：\nP1001 A+B Problem\nhttps://www.luogu.com.cn/problem/P1001\nCF1234A\nhttps://codeforces.com/contest/1234/problem/A\nabc300_a\nhttps://bs.daimayuan.top/p/7'
               }
             />
           </Form.Item>
           <Alert
             type="info"
             showIcon
-            message="从平台题单页全选复制粘贴即可；无法识别的行会自动跳过并在导入结果中提示。"
+            message="从平台题单页全选复制粘贴即可；仅识别当前已安装且启用的 OJ 插件对应平台的链接与题号，无法识别的行会自动跳过并在导入结果中提示。"
           />
         </Form>
       </Modal>

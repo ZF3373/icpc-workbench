@@ -9,6 +9,8 @@ import type { NormalizedSubmission } from '../../shared/src/index.ts';
 import { listsRoutes } from '../src/routes/lists.ts';
 import { parseProblemListText } from '../src/problems/parseProblemList.ts';
 import { DEFAULT_USER_ID } from '../src/constants.ts';
+import { registerPlatform, unregisterPlatform } from '../src/platform/registry.ts';
+import type { PlatformEntry } from '../src/platform/types.ts';
 
 // ---------- 解析器 ----------
 
@@ -30,6 +32,16 @@ test('parseProblemList: URLs of all supported platforms', () => {
     rows.map((r) => `${r.platform}:${r.problemKey}`),
     ['luogu:P1001', 'codeforces:1234A', 'atcoder:abc300_a', 'daimayuan:7', 'nowcoder:51000', 'jisuanke:T1001', 'jisuanke:37176-12345', 'qoj:9242', 'qoj:3588-17753'],
   );
+});
+
+test('parseProblemList: Codeforces problemset 两种链接写法与适配器生成地址往返一致', () => {
+  const raw = [
+    'https://codeforces.com/problemset/problem/1234/A',
+    'https://codeforces.com/problemset/problem/4A',
+    'https://codeforces.com/problemset/problem/12',
+  ].join(String.fromCharCode(10));
+  const rows = parseProblemListText(raw);
+  assert.deepEqual(rows.map((r) => r.platform + ':' + r.problemKey), ['codeforces:1234A', 'codeforces:4A', 'codeforces:12']);
 });
 
 test('parseProblemList: VJudge 转发链接映射回原始平台', () => {
@@ -894,5 +906,153 @@ test('lists: DELETE /:id/items 清空题目并作废 AI 建议缓存，题单本
     const missing = await fetch(`${base}/999999/items`, { method: 'DELETE' });
     assert.equal(missing.status, 404);
     assert.deepEqual(await missing.json(), { error: '题单不存在' });
+  });
+});
+
+// ---------- 题单链接：按运行时已安装的 OJ 插件识别 ----------
+
+test('parseProblemList: 只识别已安装 OJ 插件平台的链接与题号', () => {
+  const raw = [
+    'https://www.luogu.com.cn/problem/P1001',
+    'https://codeforces.com/contest/1234/problem/A',
+    'https://dashoj.com/p/123',
+    'https://atcoder.jp/tasks/abc300_a',
+    'P1002',
+    'CF1234A',
+  ].join(String.fromCharCode(10));
+  const partial = parseProblemListText(raw, { installedPlatforms: ['luogu', 'dashoj'] });
+  assert.deepEqual(
+    partial.map((r) => r.platform + ':' + r.problemKey),
+    ['luogu:P1001', 'dashoj:123', 'luogu:P1002'],
+  );
+  const withAtcoder = parseProblemListText('https://atcoder.jp/tasks/abc300_a', { installedPlatforms: ['atcoder'] });
+  assert.deepEqual(withAtcoder.map((r) => r.platform + ':' + r.problemKey), ['atcoder:abc300_a']);
+});
+
+test('parseProblemList: VJudge 链接随 VJudge/目标 OJ 插件装卸变化', () => {
+  const link = 'https://vjudge.net/problem/CodeForces-1234A';
+  const vjOnly = parseProblemListText(link, { installedPlatforms: ['vjudge'] });
+  assert.deepEqual(vjOnly.map((r) => r.platform + ':' + r.problemKey), ['vjudge:CodeForces-1234A']);
+  assert.equal(vjOnly[0]!.url, link);
+  const both = parseProblemListText(link, { installedPlatforms: ['vjudge', 'codeforces'] });
+  assert.deepEqual(both.map((r) => r.platform + ':' + r.problemKey), ['codeforces:1234A']);
+  const noVjudge = parseProblemListText(link, { installedPlatforms: ['codeforces'] });
+  assert.equal(noVjudge.length, 0);
+});
+
+test('lists: 已安装插件声明域名的链接可导入，卸载后不再识别', async () => {
+  await withServer(async ({ base }) => {
+    const entry: PlatformEntry = {
+      id: 'acmeoj',
+      meta: {
+        id: 'acmeoj', name: 'AcmeOJ', nameEn: 'AcmeOJ', hasOfficialApi: false,
+        homepage: 'https://acme.example', sync: 'manual', hasBank: false,
+        difficultyScale: 'none', syncSources: ['none'],
+      },
+      color: '#123456',
+      hosts: { 'acme.example': 1000 },
+      autoContinueDelayMs: 60000,
+      origin: { kind: 'plugin', pluginId: 'test-acme' },
+      caps: {
+        parseProblemUrl: (url: string) => {
+          const marker = '/arena/q/';
+          const idx = url.indexOf(marker);
+          if (idx === -1) return null;
+          const key = url.slice(idx + marker.length).split('/')[0] ?? '';
+          return key ? { problemKey: key } : null;
+        },
+      },
+    };
+    const reg = registerPlatform(entry);
+    assert.equal(reg.ok, true);
+    try {
+      const raw = ['https://acme.example/problem/X42', 'https://acme.example/arena/q/Q7'].join(String.fromCharCode(10));
+      const res = await fetch(base + '/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: '自定义插件题单', raw }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { id: number; imported: number };
+      assert.equal(body.imported, 2);
+      const detail = (await (await fetch(base + '/' + body.id)).json()) as {
+        items: Array<{ platform: string; problem_key: string }>;
+      };
+      assert.deepEqual(
+        detail.items.map((i) => i.platform + ':' + i.problem_key),
+        ['acmeoj:X42', 'acmeoj:Q7'],
+      );
+    } finally {
+      unregisterPlatform('acmeoj');
+    }
+    const afterUninstall = await fetch(base + '/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: '卸载后', raw: 'https://acme.example/problem/X42' }),
+    });
+    assert.equal(afterUninstall.status, 400);
+  });
+});
+
+test('lists: 合并多个题单保留顺序、去重、删除来源题单并作废 AI 缓存', async () => {
+  await withServer(async ({ base, db }) => {
+    const create = async (title: string, lines: string[]) => {
+      const res = await fetch(base + '/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title, raw: lines.join(String.fromCharCode(10)) }),
+      });
+      assert.equal(res.status, 200);
+      return ((await res.json()) as { id: number }).id;
+    };
+    const a = await create('A', ['P1001', 'CF1234A', 'https://www.luogu.com.cn/problem/CF351E']);
+    const b = await create('B', ['P1002', 'CF1234A', 'https://codeforces.com/contest/351/problem/E']);
+    const c = await create('C', ['abc300_a', 'P1001']);
+    const detailA = (await (await fetch(base + '/' + a)).json()) as {
+      items: Array<{ id: number; problem_key: string }>;
+    };
+    const p1001 = detailA.items.find((i) => i.problem_key === 'P1001')!;
+    const patchRes = await fetch(base + '/items/' + p1001.id, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ category: '数据结构' }),
+    });
+    assert.equal(patchRes.status, 200);
+    db.prepare("UPDATE problem_lists SET ai_suggestion = 'old', ai_suggestion_at = datetime('now'), ai_suggestion_order = '[1]' WHERE id = ?").run(a);
+
+    const mergePost = (body: unknown) => fetch(base + '/merge', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal((await mergePost({ ids: [a] })).status, 400);
+    assert.equal((await mergePost({ ids: [a, a] })).status, 400);
+    assert.equal((await mergePost({ ids: [a, 999999] })).status, 404);
+    assert.equal((await mergePost({ ids: [a, b], targetId: c })).status, 400);
+
+    const res = await mergePost({ ids: [a, b, c], title: '合并题单' });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      ok: boolean; id: number; mergedLists: number; added: number; duplicates: number; totalItems: number;
+    };
+    assert.deepEqual(body, { ok: true, id: a, mergedLists: 3, added: 2, duplicates: 3, totalItems: 5 });
+
+    const cards = await listCards(base);
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0]!.id, a);
+    assert.equal(cards[0]!.title, '合并题单');
+    assert.equal(cards[0]!.item_count, 5);
+    const detail = (await (await fetch(base + '/' + a)).json()) as {
+      items: Array<{ platform: string; problem_key: string; category: string; position: number }>;
+      aiSuggestion: string | null;
+      aiSuggestionOrder: number[] | null;
+    };
+    assert.deepEqual(detail.items.map((i) => i.platform + ':' + i.problem_key), [
+      'luogu:P1001', 'codeforces:1234A', 'luogu:CF351E', 'luogu:P1002', 'atcoder:abc300_a',
+    ]);
+    assert.deepEqual(detail.items.map((i) => i.position), [0, 1, 2, 3, 4]);
+    assert.equal(detail.items[0]!.category, '数据结构');
+    assert.equal(detail.aiSuggestion, null);
+    assert.equal(detail.aiSuggestionOrder, null);
   });
 });

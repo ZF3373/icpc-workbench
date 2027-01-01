@@ -78,6 +78,16 @@ function candidateIdentities(platform: string, problemKey: string): Array<[strin
   return out;
 }
 
+/** 一道题的候选身份集合（用于追加/合并题单时去重，含洛谷镜像题回退） */
+function identitySetOf(platform: string, key: string): Set<string> {
+  return new Set(candidateIdentities(platform, key).map(([pf, k]) => `${pf}\u0000${k}`));
+}
+
+function identitySetsIntersect(a: Set<string>, b: Set<string>): boolean {
+  for (const x of a) if (b.has(x)) return true;
+  return false;
+}
+
 /** 批量分组查询的 IN 占位符 */
 function placeholders(n: number): string {
   return Array.from({ length: n }, () => '?').join(', ');
@@ -291,7 +301,7 @@ export function listsRoutes(
     }
     const parsed = parseProblemListText(raw);
     if (parsed.length === 0) {
-      return res.status(400).json({ error: '未解析到任何题目：请确认每行包含题号或题目链接' });
+      return res.status(400).json({ error: '未解析到任何题目：请确认每行包含题号或已安装 OJ 插件对应平台的题目链接' });
     }
     const ins = db.prepare(
       // position 取「当前用户最小值 - 1」：新导入的题单排在最前（保持「刚导入的在最上面」的既有观感）。
@@ -363,6 +373,108 @@ export function listsRoutes(
     }
   });
 
+  // POST /api/lists/merge  body: { ids: number[], targetId?: number, title?: string }
+  // 合并多个题单：默认以 ids[0] 为保留题单，其余题单的题目按顺序并入后删除；
+  // 重复题目按候选身份（含洛谷镜像回退）去重，保留首次出现；目标题单 AI 建议缓存作废。
+  r.post('/merge', (req, res) => {
+    const rawIds = req.body?.ids;
+    const rawTargetId = req.body?.targetId;
+    const rawTitle = req.body?.title;
+    if (
+      !Array.isArray(rawIds) ||
+      rawIds.length < 2 ||
+      !rawIds.every((v: unknown) => Number.isInteger(v) && (v as number) > 0)
+    ) {
+      return res.status(400).json({ error: 'ids 需为至少两个题单 id' });
+    }
+    const ids = rawIds as number[];
+    if (new Set(ids).size !== ids.length) {
+      return res.status(400).json({ error: 'ids 不能包含重复题单' });
+    }
+    const targetId = rawTargetId === undefined ? ids[0]! : rawTargetId;
+    if (!Number.isInteger(targetId) || !ids.includes(targetId as number)) {
+      return res.status(400).json({ error: 'targetId 必须是 ids 之一' });
+    }
+    let title: string | null = null;
+    if (rawTitle !== undefined && rawTitle !== null && rawTitle !== '') {
+      if (typeof rawTitle !== 'string' || !rawTitle.trim() || rawTitle.trim().length > 60) {
+        return res.status(400).json({ error: 'title 需为 1–60 字' });
+      }
+      title = rawTitle.trim();
+    }
+    const placeholders = ids.map(() => '?').join(', ');
+    const owned = db
+      .prepare('SELECT id FROM problem_lists WHERE user_id = ? AND id IN (' + placeholders + ')')
+      .all(DEFAULT_USER_ID, ...ids) as Array<{ id: number }>;
+    if (owned.length !== ids.length) return res.status(404).json({ error: '题单不存在' });
+
+    const target = targetId as number;
+    const order = [target, ...ids.filter((id) => id !== target)];
+    const selectItems = db.prepare(
+      'SELECT platform, problem_key, title, url, category FROM problem_list_items WHERE list_id = ? ORDER BY position, id',
+    );
+    const insItem = db.prepare(
+      'INSERT INTO problem_list_items (list_id, platform, problem_key, title, url, category, position) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    );
+    try {
+      db.exec('BEGIN');
+      const targetItems = selectItems.all(target) as Array<{ platform: string; problem_key: string }>;
+      const seen = targetItems.map((it) => identitySetOf(it.platform, it.problem_key));
+      let nextPos = (
+        db.prepare('SELECT COALESCE(MAX(position), -1) AS maxPos FROM problem_list_items WHERE list_id = ?').get(target) as {
+          maxPos: number;
+        }
+      ).maxPos + 1;
+      let added = 0;
+      let duplicates = 0;
+      for (const sourceId of order.slice(1)) {
+        const rows = selectItems.all(sourceId) as Array<{
+          platform: string;
+          problem_key: string;
+          title: string | null;
+          url: string | null;
+          category: string;
+        }>;
+        for (const it of rows) {
+          const identities = identitySetOf(it.platform, it.problem_key);
+          if (seen.some((s) => identitySetsIntersect(identities, s))) {
+            duplicates += 1;
+            continue;
+          }
+          seen.push(identities);
+          insItem.run(target, it.platform, it.problem_key, it.title, it.url, it.category, nextPos);
+          nextPos += 1;
+          added += 1;
+        }
+      }
+      if (title !== null) {
+        db.prepare('UPDATE problem_lists SET title = ? WHERE id = ?').run(title, target);
+      }
+      if (added > 0) {
+        db.prepare(
+          'UPDATE problem_lists SET ai_suggestion = NULL, ai_suggestion_at = NULL, ai_suggestion_order = NULL WHERE id = ?',
+        ).run(target);
+      }
+      const delList = db.prepare('DELETE FROM problem_lists WHERE id = ? AND user_id = ?');
+      for (const sourceId of order.slice(1)) delList.run(sourceId, DEFAULT_USER_ID);
+      const total = (
+        db.prepare('SELECT COUNT(*) AS c FROM problem_list_items WHERE list_id = ?').get(target) as { c: number }
+      ).c;
+      db.exec('COMMIT');
+      return res.json({
+        ok: true,
+        id: target,
+        mergedLists: ids.length,
+        added,
+        duplicates,
+        totalItems: Number(total),
+      });
+    } catch (e) {
+      db.exec('ROLLBACK');
+      return sendRouteError(res, 400, e, '合并失败');
+    }
+  });
+
   // POST /api/lists/:id/items  body: { raw } → 向已有题单追加题目（解析与分类规则和导入一致）
   // 题单已有的题按「候选身份」（含洛谷 CF/AtCoder 镜像回退）去重跳过——同一道题换个平台
   // 粘贴不算新题；position 接在现有条目之后，不影响已有顺序与分类。
@@ -379,23 +491,17 @@ export function listsRoutes(
     if (!list) return res.status(404).json({ error: '题单不存在' });
     const parsed = parseProblemListText(raw);
     if (parsed.length === 0) {
-      return res.status(400).json({ error: '未解析到任何题目：请确认每行包含题号或题目链接' });
+      return res.status(400).json({ error: '未解析到任何题目：请确认每行包含题号或已安装 OJ 插件对应平台的题目链接' });
     }
-    const identitySet = (platform: string, key: string) =>
-      new Set(candidateIdentities(platform, key).map(([pf, k]) => `${pf}\u0000${k}`));
-    const intersects = (a: Set<string>, b: Set<string>): boolean => {
-      for (const x of a) if (b.has(x)) return true;
-      return false;
-    };
     const existing = db
       .prepare('SELECT platform, problem_key FROM problem_list_items WHERE list_id = ?')
       .all(id) as Array<{ platform: string; problem_key: string }>;
-    const seen = existing.map((it) => identitySet(it.platform, it.problem_key));
+    const seen = existing.map((it) => identitySetOf(it.platform, it.problem_key));
     const fresh: typeof parsed = [];
     let duplicates = 0;
     for (const it of parsed) {
-      const ids = identitySet(it.platform, it.problemKey);
-      if (seen.some((s) => intersects(ids, s))) {
+      const ids = identitySetOf(it.platform, it.problemKey);
+      if (seen.some((s) => identitySetsIntersect(ids, s))) {
         duplicates += 1;
         continue;
       }

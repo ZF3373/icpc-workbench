@@ -39,11 +39,18 @@ export default function FeatureModal({ feature, contestId, open, onClose }: {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
+  // 只依赖插件标识与地址等原始值：父组件每次重渲染给的新 feature 对象不会触发重复挂载
+  const featureId = feature?.id
+  const featurePluginId = feature?.pluginId
+  const featureUiUrl = feature?.uiUrl
+
   useEffect(() => {
-    if (!open || !feature) return
+    if (!open || !featureId || !featureUiUrl || !featurePluginId) return
     let active = true
     let cleanup: (() => void) | undefined
     let moduleRef: FeatureUiModule | null = null
+    // 挂载时的宿主容器：cleanup 读这个局部变量而不是 ref.current，避免容器已被卸载后取到 null
+    let hostEl: HTMLDivElement | null = null
     let frame: number | undefined
     let attempts = 0
     setLoading(true)
@@ -66,17 +73,18 @@ export default function FeatureModal({ feature, contestId, open, onClose }: {
         frame = window.requestAnimationFrame(mountWhenReady)
         return
       }
+      hostEl = host
       host.innerHTML = ''
-      void import(/* @vite-ignore */ feature.uiUrl)
+      void import(/* @vite-ignore */ featureUiUrl)
         .then((module: FeatureUiModule) => {
           if (!active) return
           if (typeof module.mount !== 'function') throw new Error('功能插件 UI 没有导出 mount()')
           moduleRef = module
           return module.mount(host, {
-            featureId: feature.id,
-            pluginId: feature.pluginId,
+            featureId,
+            pluginId: featurePluginId,
             contestId,
-            apiBase: `/api/features/${encodeURIComponent(feature.id)}`,
+            apiBase: `/api/features/${encodeURIComponent(featureId)}`,
             onClose: () => onCloseRef.current(),
             openLocalCodeRunner: () => setRunnerOpen(true),
           })
@@ -98,10 +106,10 @@ export default function FeatureModal({ feature, contestId, open, onClose }: {
       active = false
       if (frame !== undefined) window.cancelAnimationFrame(frame)
       if (cleanup) cleanup()
-      else if (hostRef.current) moduleRef?.unmount?.(hostRef.current)
-      if (hostRef.current) hostRef.current.innerHTML = ''
+      else if (hostEl) moduleRef?.unmount?.(hostEl)
+      if (hostEl) hostEl.innerHTML = ''
     }
-  }, [open, feature?.id, feature?.uiUrl, contestId])
+  }, [open, featureId, featurePluginId, featureUiUrl, contestId])
 
   useEffect(() => {
     if (!open) setRunnerOpen(false)

@@ -164,6 +164,7 @@ export interface PluginFetchOptions {
 /** 一次提交（与 shared 的 NormalizedSubmission 同构） */
 export interface PluginSubmission {
   externalId: string;
+  remoteExternalId?: string;
   problem: {
     platform: string;
     problemKey: string;
@@ -281,6 +282,8 @@ export interface PluginPlatformModule {
   contestIdOf?: (problemKey: string, url: string | null) => string | null;
   /** 比赛链接（与 contestIdOf 配对） */
   contestUrl?: (contestId: string) => string;
+  /** 从题目链接解析本平台题号（可选；返回 null 表示不是本平台题目链接） */
+  parseProblemUrl?: (url: string) => { problemKey: string; url?: string } | null;
   /** 该平台需要复刻的浏览器 User-Agent 字段键（设置页据此渲染 UA 输入框） */
   userAgentField?: string;
 }
