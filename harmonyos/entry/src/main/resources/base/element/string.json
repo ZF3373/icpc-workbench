@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "ICPC 备赛工作台鸿蒙客户端"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "连接 ICPC 备赛工作台服务"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "ICPC 工作台"
+    }
+  ]
+}

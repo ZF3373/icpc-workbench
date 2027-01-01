@@ -1,0 +1,11 @@
+{
+  "network-security-config": {
+    "base-config": {
+      "cleartextTrafficPermitted": true
+    },
+    "component-config": {
+      "ArkWeb": true,
+      "Network Kit": true
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "com.icpc.workbench.harmony",
+    "vendor": "icpc-workbench",
+    "versionCode": 7001,
+    "versionName": "0.7.1",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name"
+  }
+}

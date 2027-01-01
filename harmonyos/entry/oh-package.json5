@@ -1,0 +1,10 @@
+{
+  "name": "entry",
+  "version": "0.7.1",
+  "description": "ICPC 备赛工作台 HarmonyOS 入口模块",
+  "main": "",
+  "author": "",
+  "license": "GPL-3.0-only",
+  "dependencies": {},
+  "modelVersion": "6.0.0"
+}

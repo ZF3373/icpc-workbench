@@ -19,7 +19,8 @@
     "test": "npm run test -w server && npm run test -w client",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "build:desktop": "node server/scripts/build-desktop.mjs"
+    "build:desktop": "node server/scripts/build-desktop.mjs",
+    "build:harmony": "node harmonyos/scripts/build-hap.mjs"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
