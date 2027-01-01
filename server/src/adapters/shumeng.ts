@@ -1,13 +1,22 @@
 import type {
   NormalizedSubmission,
   PlatformId,
-  Verdict,
 } from '../../../shared/src/index.ts';
 import { difficultyFields } from '../../../shared/src/difficulty.ts';
 import { ManualImportRequiredError, SyncError } from './types.ts';
 import type { PlatformAdapter } from './types.ts';
 import { pagedFetch } from './pagination.ts';
 import { asHttpClient, type HttpInit } from './http.ts';
+import {
+  hydroVerdictOf,
+  isLoginRedirect,
+  objectIdToTimestamp,
+  submissionTimeIso,
+  type HydroRecordBody,
+} from './hydro.ts';
+
+// 协议纯函数已抽到 hydro.ts 的公共层；此处继续导出，既有测试与调用点的引用路径不变。
+export { isLoginRedirect, objectIdToTimestamp, submissionTimeIso };
 
 /**
  * 曙梦 OJ（oj.shumeng.tech，基于 Hydro OJ 搭建）适配器。
@@ -39,52 +48,12 @@ const PAGE_DELAY_MS = 400; // 页间限速
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
-/**
- * Hydro STATUS 数字枚举 → 统一 Verdict（与代码源/DashOJ 同表）。
- * 评测中（Waiting/Judging/Compiling/Fetched）与 Cancelled/Hacked/Ignored 等落 null 跳过。
- *   0=Waiting 1=Accepted 2=Wrong Answer 3=Time Exceeded 4=Memory Exceeded
- *   5=Output Exceeded 6=Runtime Error 7=Compile Error 8=System Error 9=Cancelled
- *   10=Unknown 11=Hacked 20=Judging 21=Compiling 22=Fetched 30=Ignored
- *   31=Format Error 32=Hack Successful 33=Hack Unsuccessful
- */
-const STATUS_TO_VERDICT: Record<number, Verdict> = {
-  1: 'AC',
-  2: 'WA',
-  3: 'TLE',
-  4: 'MLE',
-  5: 'RE', // Output Exceeded 与代码源同口径归 RE
-  6: 'RE',
-  7: 'CE',
-  31: 'WA', // Format Error
-};
-
 /** Hydro 题目文档（pdict 值） */
 interface HydroPdoc {
   docId?: number;
   /** 站点对外题号（AAA1000 / thu1001 …）；新版本 Hydro 必带 */
   pid?: string;
   title?: string;
-}
-
-/** Hydro rdoc（PROJECTION_LIST 投影后的字段） */
-interface HydroRdoc {
-  _id: string; // ObjectId 十六进制字符串
-  pid: number; // 题目 docId（数字）
-  status: number; // STATUS 枚举
-  lang: string;
-  score?: number;
-  /** 新版 Hydro 直接下发的评测时间（ISO8601） */
-  judgeAt?: string;
-}
-
-/** Hydro /record JSON 响应体 */
-interface HydroRecordResponse {
-  page: number;
-  rdocs: HydroRdoc[];
-  /** docId → 题目信息；键可能是数字或字符串，统一按 String(docId) 取 */
-  pdict?: Record<string, HydroPdoc>;
-  /** 登录失效时 Hydro 返回跳转地址而非 rdocs */
-  url?: string;
 }
 
 /** fetchPage 返回的富行：rdoc 关联上题目标题与站点题号（只有 fetchPage 能拿到 pdict） */
@@ -96,20 +65,6 @@ interface HydroRow {
   lang: string;
   title: string;
   judgeAt?: string;
-}
-
-/** MongoDB ObjectId 前 4 字节（前 8 位十六进制）= 提交时间戳（epoch 秒） */
-export function objectIdToTimestamp(objectId: string): number {
-  return Number.parseInt(objectId.slice(0, 8), 16);
-}
-
-/** 判断 JSON 响应是否为登录失效（Hydro 以 200 + {url:"/login?..."} 而非 302 表示） */
-export function isLoginRedirect(body: unknown): body is { url: string } {
-  return (
-    typeof body === 'object' && body !== null &&
-    typeof (body as { url?: unknown }).url === 'string' &&
-    (body as { url: string }).url.includes('/login')
-  );
 }
 
 /**
@@ -124,7 +79,7 @@ export function shumengPidOf(pdoc: HydroPdoc | undefined, docId: number): string
 }
 
 /** 把 Hydro JSON 响应里的 rdocs + pdict 合并为带题号/标题的行列表 */
-export function parseShumengJson(body: HydroRecordResponse): HydroRow[] {
+export function parseShumengJson(body: HydroRecordBody<HydroPdoc>): HydroRow[] {
   const pdict = body.pdict ?? {};
   return (body.rdocs ?? []).map((rdoc) => {
     const pdoc = pdict[String(rdoc.pid)];
@@ -138,21 +93,6 @@ export function parseShumengJson(body: HydroRecordResponse): HydroRow[] {
       ...(typeof rdoc.judgeAt === 'string' ? { judgeAt: rdoc.judgeAt } : {}),
     };
   });
-}
-
-/**
- * 提交时间归一：优先 rdoc.judgeAt，缺失/非法时回退 ObjectId 前缀（epoch 秒）。
- * 返回合法 ISO8601，无法解析返回 null。
- */
-export function submissionTimeIso(row: { _id: string; judgeAt?: string }): string | null {
-  if (row.judgeAt) {
-    const t = Date.parse(row.judgeAt);
-    if (Number.isFinite(t)) return new Date(t).toISOString();
-  }
-  if (!/^[0-9a-fA-F]{8}/.test(row._id)) return null;
-  const ts = objectIdToTimestamp(row._id);
-  if (!Number.isFinite(ts) || ts <= 0) return null;
-  return new Date(ts * 1000).toISOString();
 }
 
 /** Hydro 页内嵌的当前用户上下文（window.UserContext 的 JSON 解码结果） */
@@ -257,11 +197,11 @@ export function createShumengAdapter(fetchFn: HttpInit = fetch): PlatformAdapter
             throw new SyncError('schema_changed', '曙梦 OJ 返回非 JSON 响应（可能页面结构变化），请反馈或使用手动导入');
           }
           if (isLoginRedirect(body)) throw new SyncError('auth_expired', EXPIRED_MSG);
-          return parseShumengJson(body as HydroRecordResponse);
+          return parseShumengJson(body as HydroRecordBody<HydroPdoc>);
         },
         externalIdOf: (row) => row._id,
         normalize: (row) => {
-          const verdict = STATUS_TO_VERDICT[row.status] ?? null;
+          const verdict = hydroVerdictOf(row.status);
           if (verdict === null) return null; // 评测中/Hack/取消等不落库
           const submittedAt = submissionTimeIso(row);
           if (submittedAt === null) return null; // 坏时间行跳过，保住其余行

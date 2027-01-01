@@ -96,10 +96,16 @@ npx tsx server/scripts/build-official-plugins.ts --key <私钥.pem> --only qoj -
   `www.luogu.com.cn`，而该域名由洛谷插件登记（两个插件不能声明同一域名），因此未接入。
 - **参赛记录**：清单里声明了 `participation`，但主程序的参赛推导目前只覆盖内置平台，插件平台暂不会
   生成「参加过的比赛」；`contestIdOf` / `contestUrl`（计蒜客、QOJ 声明了）已由主程序按插件声明生效。
+- **题单链接识别**：主程序按「运行时已加载的平台」门控——装了插件才认该平台的链接与题号，卸载后立即失效；
+  插件可选实现 `parseProblemUrl(url)` 自定义特殊链接形态，未实现时按清单里的 `hosts` / `homepage`
+  域名 + 通用题目路由兜底（现有 13 个官方插件都走兜底，尚未声明该能力）。
 - **适配器请求走插件自带的节流层**，与主程序的全局节流表是两套状态（题库 / 日历 / 回填三条链路
   仍用主程序传入的节流 fetch）。QOJ 的直连回退与难度回填共用 `qojTransport.ts` 的单例节奏桶。
 - **QOJ / VJudge 依赖桌面壳**：`ctx.shell` 只在桌面版存在。Docker / 网页版拿不到它 —— QOJ 会回退到
   「Cookie + UA 直连」（能否过 Cloudflare 由站点决定），VJudge 的记录接口与原站提交号去重会直接跳过
   并给出引导文案。
+- **VJudge 原站提交号由插件自己补**（v1.0.2 起）：详情返回的 `runId` 必须与请求一致、原站号需通过
+  占位值过滤，且只有成功结果进进程内缓存（网络失败不会永久记成「没有原站号」）。主程序不再对特定
+  插件版本做条件替换。
 - **VJudge 只认官方插件登记的 OJ 字面量**：`ctx.listPlatforms()` 提供运行时平台 id 与转发字面量，
   第三方插件声明的自定义 `forwarding.vjudgeOj` 不会被 VJudge 插件看到。

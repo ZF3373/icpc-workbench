@@ -1,12 +1,21 @@
 import type {
   NormalizedSubmission,
   PlatformId,
-  Verdict,
 } from '../../../shared/src/index.ts';
 import { difficultyFields } from '../../../shared/src/difficulty.ts';
 import type { PlatformAdapter } from './types.ts';
 import { pagedFetch } from './pagination.ts';
 import { asHttpClient, type HttpInit } from './http.ts';
+import {
+  hydroVerdictOf,
+  isLoginRedirect,
+  objectIdToTimestamp,
+  submissionTimeIso,
+  type HydroRecordBody,
+} from './hydro.ts';
+
+// 协议纯函数已抽到 hydro.ts 的公共层；此处继续导出，既有测试与调用点的引用路径不变。
+export { objectIdToTimestamp, isLoginRedirect, submissionTimeIso };
 
 /**
  * DashOJ（dashoj.com，基于 Hydro OJ 搭建）适配器。
@@ -39,47 +48,6 @@ const PAGE_DELAY_MS = 400; // 页间限速，降低对站点的压力
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
-/**
- * Hydro STATUS 数字枚举 → 统一 Verdict（与代码源同表）。
- * 评测中（Waiting/Judging/Compiling/Fetched）与 Cancelled/Hacked/Ignored 等落 null 跳过。
- *   0=Waiting 1=Accepted 2=Wrong Answer 3=Time Exceeded 4=Memory Exceeded
- *   5=Output Exceeded 6=Runtime Error 7=Compile Error 8=System Error 9=Cancelled
- *   10=Unknown 11=Hacked 20=Judging 21=Compiling 22=Fetched 30=Ignored
- *   31=Format Error 32=Hack Successful 33=Hack Unsuccessful
- */
-const STATUS_TO_VERDICT: Record<number, Verdict> = {
-  1: 'AC', // STATUS_ACCEPTED
-  2: 'WA', // STATUS_WRONG_ANSWER
-  3: 'TLE', // STATUS_TIME_LIMIT_EXCEEDED
-  4: 'MLE', // STATUS_MEMORY_LIMIT_EXCEEDED
-  5: 'RE', // STATUS_OUTPUT_LIMIT_EXCEEDED（与代码源同口径归 RE）
-  6: 'RE', // STATUS_RUNTIME_ERROR
-  7: 'CE', // STATUS_COMPILE_ERROR
-  31: 'WA', // STATUS_FORMAT_ERROR
-  // 其余状态（0/8/9/10/11/20/21/22/30/32/33）不在表中 → null，评测中/取消/Hack 等不落库
-};
-
-/** Hydro rdoc（PROJECTION_LIST 投影后的字段） */
-interface HydroRdoc {
-  _id: string; // ObjectId 十六进制字符串
-  pid: number; // 题目 docId
-  status: number; // STATUS 枚举
-  lang: string;
-  score?: number;
-  /** DashOJ 直接下发的评测时间（ISO8601 UTC） */
-  judgeAt?: string;
-}
-
-/** Hydro /record JSON 响应体 */
-interface HydroRecordResponse {
-  page: number;
-  rdocs: HydroRdoc[];
-  /** pid → 题目信息（含 title）；键可能是数字或字符串，统一按 String(pid) 取 */
-  pdict?: Record<string, { pid: number; title: string }>;
-  /** 登录失效时 Hydro 返回跳转地址而非 rdocs */
-  url?: string;
-}
-
 /** fetchPage 返回的富行：rdoc 关联上题目标题（pdict 在 fetchPage 内可得，normalize 不可） */
 interface HydroRow {
   _id: string;
@@ -90,22 +58,8 @@ interface HydroRow {
   judgeAt?: string;
 }
 
-/** MongoDB ObjectId 前 4 字节（前 8 位十六进制）= 提交时间戳（epoch 秒） */
-export function objectIdToTimestamp(objectId: string): number {
-  return Number.parseInt(objectId.slice(0, 8), 16);
-}
-
-/** 判断 JSON 响应是否为登录失效（Hydro 以 200 + {url:"/login?..."} 而非 302 表示） */
-export function isLoginRedirect(body: unknown): body is { url: string } {
-  return (
-    typeof body === 'object' && body !== null &&
-    typeof (body as { url?: unknown }).url === 'string' &&
-    (body as { url: string }).url.includes('/login')
-  );
-}
-
 /** 把 Hydro JSON 响应里的 rdocs + pdict 合并为带标题的行列表 */
-export function parseDashojJson(body: HydroRecordResponse): HydroRow[] {
+export function parseDashojJson(body: HydroRecordBody): HydroRow[] {
   const pdict = body.pdict ?? {};
   return (body.rdocs ?? []).map((rdoc) => ({
     _id: rdoc._id,
@@ -115,21 +69,6 @@ export function parseDashojJson(body: HydroRecordResponse): HydroRow[] {
     title: pdict[String(rdoc.pid)]?.title ?? String(rdoc.pid),
     ...(typeof rdoc.judgeAt === 'string' ? { judgeAt: rdoc.judgeAt } : {}),
   }));
-}
-
-/**
- * 提交时间归一：优先 rdoc.judgeAt（DashOJ 直接下发的 ISO8601 UTC），
- * 缺失/非法时回退 ObjectId 前缀（epoch 秒）。返回合法 ISO8601，无法解析返回 null。
- */
-export function submissionTimeIso(row: { _id: string; judgeAt?: string }): string | null {
-  if (row.judgeAt) {
-    const t = Date.parse(row.judgeAt);
-    if (Number.isFinite(t)) return new Date(t).toISOString();
-  }
-  if (!/^[0-9a-fA-F]{8}/.test(row._id)) return null;
-  const ts = objectIdToTimestamp(row._id);
-  if (!Number.isFinite(ts) || ts <= 0) return null;
-  return new Date(ts * 1000).toISOString();
 }
 
 export function createDashojAdapter(fetchFn: HttpInit = fetch): PlatformAdapter {
@@ -177,11 +116,11 @@ export function createDashojAdapter(fetchFn: HttpInit = fetch): PlatformAdapter 
           if (isLoginRedirect(body)) {
             throw new Error('DashOJ 评测记录页跳转登录（站点可能已收紧为仅本人可查），请稍后重试或反馈');
           }
-          return parseDashojJson(body as HydroRecordResponse);
+          return parseDashojJson(body as HydroRecordBody);
         },
         externalIdOf: (row) => row._id,
         normalize: (row) => {
-          const verdict = STATUS_TO_VERDICT[row.status] ?? null;
+          const verdict = hydroVerdictOf(row.status);
           if (verdict === null) return null; // 评测中/Hack/取消等不落库
           const submittedAt = submissionTimeIso(row);
           if (submittedAt === null) return null; // 时间无法解析的坏行按跳过处理，保住其余行

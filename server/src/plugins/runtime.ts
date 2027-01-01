@@ -113,6 +113,8 @@ export interface PluginPlatformModule {
   contestIdOf?: unknown;
   /** 比赛链接（与 contestIdOf 配对） */
   contestUrl?: unknown;
+  /** 从题目链接解析本平台题号（可选） */
+  parseProblemUrl?: unknown;
   /** 该平台需要复刻的浏览器 User-Agent 字段（见 shared/credentials.ts 的 CREDENTIAL_UA_FIELDS） */
   userAgentField?: unknown;
 }
@@ -527,7 +529,6 @@ function registerPluginPlatformEntry(
     if (typeof (adapter as { problemUrl?: unknown }).problemUrl !== 'function') {
       throw new Error('adapter 缺少 problemUrl()');
     }
-    // 适配器接口里的 platform 字段以插件清单为准（插件不必自己重复写一遍 id）
     // 适配器接口里的 platform 字段以插件清单为准（插件不必自己重复写一遍 id）；
     // 登记到适配器视图由 registerPlatform 统一完成（见 platform/registry.ts）
     caps.adapter = { ...(adapter as object), platform: spec.meta.id } as PlatformCapabilities['adapter'];
@@ -558,6 +559,9 @@ function registerPluginPlatformEntry(
   }
   if (typeof produced.contestUrl === 'function') {
     caps.contestUrl = produced.contestUrl as PlatformCapabilities['contestUrl'];
+  }
+  if (typeof produced.parseProblemUrl === 'function') {
+    caps.parseProblemUrl = produced.parseProblemUrl as PlatformCapabilities['parseProblemUrl'];
   }
   if (typeof produced.userAgentField === 'string' && produced.userAgentField !== '') {
     caps.userAgentField = produced.userAgentField;

@@ -2,24 +2,6 @@
   "version": 1,
   "plugins": [
     {
-      "id": "icpc-oj-daimayuan",
-      "name": "代码源",
-      "version": "1.0.0",
-      "kind": "platform",
-      "file": "icpc-oj-daimayuan-1.0.0.zip",
-      "sha256": "b2b087998e86911568790483cdc1734ca35b597671c8c9b1349cf7121a7f7613",
-      "size": 25272
-    },
-    {
-      "id": "icpc-oj-dashoj",
-      "name": "DashOJ",
-      "version": "1.0.0",
-      "kind": "platform",
-      "file": "icpc-oj-dashoj-1.0.0.zip",
-      "sha256": "7ab6c788abb1fe13f790b2d7cb065e232efaa280b35863d179c28fc1f0aa258b",
-      "size": 22767
-    },
-    {
       "id": "icpc-oj-jisuanke",
       "name": "计蒜客",
       "version": "1.0.0",
@@ -83,24 +65,6 @@
       "size": 19993
     },
     {
-      "id": "icpc-oj-vjudge",
-      "name": "VJudge",
-      "version": "1.0.1",
-      "kind": "platform",
-      "file": "icpc-oj-vjudge-1.0.1.zip",
-      "sha256": "7847b869a2c1323dfacf281fec5505124143746769f70421ed0a0cc810fc4b6c",
-      "size": 10699
-    },
-    {
-      "id": "icpc-oj-shumeng",
-      "name": "曙梦OJ",
-      "version": "1.0.1",
-      "kind": "platform",
-      "file": "icpc-oj-shumeng-1.0.1.zip",
-      "sha256": "aaa3a17447975c810ab4a94d576c7edbd7b59d4df6c2167d1442e25e165a771b",
-      "size": 26387
-    },
-    {
       "id": "icpc-oj-qoj",
       "name": "QOJ",
       "version": "1.0.1",
@@ -117,6 +81,42 @@
       "file": "icpc-feature-virtual-contest-1.0.2.zip",
       "sha256": "9970288ae068543565c025f360e8daea7d8520211395b6e1853a213f7e5a1692",
       "size": 13312
+    },
+    {
+      "id": "icpc-oj-daimayuan",
+      "name": "代码源",
+      "version": "1.0.1",
+      "kind": "platform",
+      "file": "icpc-oj-daimayuan-1.0.1.zip",
+      "sha256": "f2c27b227598d7d3af93987bc141a6ab9b29a225f5db83ac98100f20e014f4fe",
+      "size": 25331
+    },
+    {
+      "id": "icpc-oj-dashoj",
+      "name": "DashOJ",
+      "version": "1.0.1",
+      "kind": "platform",
+      "file": "icpc-oj-dashoj-1.0.1.zip",
+      "sha256": "c256169fa186d1389d50687b9b2d1c1b75e3b0bc3d75691faf0a0b8072ee1854",
+      "size": 22804
+    },
+    {
+      "id": "icpc-oj-shumeng",
+      "name": "曙梦OJ",
+      "version": "1.0.2",
+      "kind": "platform",
+      "file": "icpc-oj-shumeng-1.0.2.zip",
+      "sha256": "450569e1a8f388f10dad596cdbd7d2c85ef7f1550cd764c0e1514514659379f9",
+      "size": 26592
+    },
+    {
+      "id": "icpc-oj-vjudge",
+      "name": "VJudge",
+      "version": "1.0.2",
+      "kind": "platform",
+      "file": "icpc-oj-vjudge-1.0.2.zip",
+      "sha256": "e3cf5765253915987fd5a58e0a4147caf36378f3984e41d5736f81d56eb90c6b",
+      "size": 10915
     }
   ]
 }
