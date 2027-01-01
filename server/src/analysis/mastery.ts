@@ -20,7 +20,6 @@ import { filterNoiseTags } from './tags.ts';
 import { allPoints } from '../knowledge/taxonomy.ts';
 import { getConfidenceThreshold, READABLE_SOURCES_SQL } from '../knowledge/store.ts';
 import { loadPracticeEvidence } from './practiceEvidence.ts';
-import { problemIdentity } from '../problems/identity.ts';
 
 const RECENT_WINDOW_DAYS = 56;
 
@@ -107,12 +106,11 @@ export function computeMastery(db: Db, userId: number, opts: MasteryOptions = {}
     solved: Set<string>;
     recentSolved: Set<string>;
     attempted: Set<string>;
-    evidenceSolved: Set<string>;
   }
   /**
    * 按题聚合后的一次性累加：attempts/ac 为整题合计；
    * attempted 记录「练过的题」（无论是否 AC，与旧实现逐提交 bump 的集合内容一致），
-   * solved/recentSolved/evidenceSolved 只在该题至少一次 AC 时计入。
+   * solved/recentSolved 只在该题至少一次 AC 时计入。
    */
   const bumpProblem = (
     map: Map<string, Acc>,
@@ -120,22 +118,19 @@ export function computeMastery(db: Db, userId: number, opts: MasteryOptions = {}
     attempts: number,
     ac: number,
     hadRecentAc: boolean,
-    platform: string,
-    problemKey: string,
+    identity: string,
   ): void => {
     let acc = map.get(key);
     if (!acc) {
-      acc = { attempts: 0, ac: 0, solved: new Set(), recentSolved: new Set(), attempted: new Set(), evidenceSolved: new Set() };
+      acc = { attempts: 0, ac: 0, solved: new Set(), recentSolved: new Set(), attempted: new Set() };
       map.set(key, acc);
     }
     acc.attempts += attempts;
-    const identity = problemIdentity({ platform, problemKey });
     acc.attempted.add(identity);
     if (ac > 0) {
       acc.ac += ac;
-      acc.solved.add(`${platform}:${problemKey}`);
-      acc.evidenceSolved.add(identity);
-      if (hadRecentAc) acc.recentSolved.add(`${platform}:${problemKey}`);
+      acc.solved.add(identity);
+      if (hadRecentAc) acc.recentSolved.add(identity);
     }
   };
 
@@ -161,17 +156,17 @@ export function computeMastery(db: Db, userId: number, opts: MasteryOptions = {}
   const rows = db
     .prepare(
       `WITH sub AS MATERIALIZED (
-         SELECT s.problem_id AS problem_id, s.platform AS platform,
+         SELECT s.problem_id AS problem_id,
                 COUNT(*) AS attempts,
                 SUM(CASE WHEN s.verdict = 'AC' THEN 1 ELSE 0 END) AS ac,
                 MAX(CASE WHEN s.verdict = 'AC' AND s.submitted_at >= ? THEN 1 ELSE 0 END) AS recent_ac
            FROM submissions s
           WHERE s.user_id = ?${clause.sql}
-          GROUP BY s.problem_id, s.platform
+          GROUP BY s.problem_id
        ), tot AS (
          SELECT COALESCE(SUM(attempts), 0) AS attempts, COALESCE(SUM(ac), 0) AS ac FROM sub
        )
-       SELECT sub.platform AS platform, p.problem_key AS problem_key, p.tags AS tags,
+       SELECT p.identity, p.tags,
               sub.attempts AS attempts, sub.ac AS ac, sub.recent_ac AS recent_ac,
               tot.attempts AS total_attempts, tot.ac AS total_ac,
               COALESCE((SELECT json_group_array(pk.code) FROM problem_keypoints pk
@@ -180,8 +175,7 @@ export function computeMastery(db: Db, userId: number, opts: MasteryOptions = {}
          FROM sub JOIN problems p ON p.id = sub.problem_id CROSS JOIN tot`,
     )
     .all(recentCutoff, userId, ...clause.params, threshold) as unknown as Array<{
-    platform: string;
-    problem_key: string;
+    identity: string;
     tags: string;
     attempts: number;
     ac: number;
@@ -205,7 +199,7 @@ export function computeMastery(db: Db, userId: number, opts: MasteryOptions = {}
     if (codes.length > 0) {
       // 知识点口径：problem_keypoints 达标标注（一题多 code 各自计入）
       for (const code of codes) {
-        bumpProblem(byCode, code, r.attempts, r.ac, hadRecentAc, r.platform, r.problem_key);
+        bumpProblem(byCode, code, r.attempts, r.ac, hadRecentAc, r.identity);
       }
       continue;
     }
@@ -213,8 +207,8 @@ export function computeMastery(db: Db, userId: number, opts: MasteryOptions = {}
     // （CF 等平台的英文标签归并到课程中文知识点：binary search → 二分，避免同一知识点拆成两个点）
     for (const tag of new Set(filterNoiseTags(safeTags(r.tags)).map((t) => canonicalTag(t)))) {
       const code = nameToCode.get(tag);
-      if (code) bumpProblem(byCode, code, r.attempts, r.ac, hadRecentAc, r.platform, r.problem_key);
-      else bumpProblem(byTag, tag, r.attempts, r.ac, hadRecentAc, r.platform, r.problem_key);
+      if (code) bumpProblem(byCode, code, r.attempts, r.ac, hadRecentAc, r.identity);
+      else bumpProblem(byTag, tag, r.attempts, r.ac, hadRecentAc, r.identity);
     }
   }
 
@@ -230,7 +224,7 @@ export function computeMastery(db: Db, userId: number, opts: MasteryOptions = {}
     const attempts = acc?.attempts ?? 0;
     const ac = acc?.ac ?? 0;
     const acRate = attempts > 0 ? rate(attempts, ac) : 0;
-    const evidence = evidenceFor(acc?.attempted ?? new Set(), acc?.evidenceSolved ?? new Set(), code ?? codeOfTag(tag));
+    const evidence = evidenceFor(acc?.attempted ?? new Set(), acc?.solved ?? new Set(), code ?? codeOfTag(tag));
     const gap = round2(avgAcRate - acRate);
     points.push({
       tag,

@@ -25,13 +25,15 @@ const outfile = path.join(serverRoot, 'dist', 'sea.cjs');
 
 fs.mkdirSync(path.dirname(outfile), { recursive: true });
 
-await build({
+const result = await build({
   entryPoints: [path.join(serverRoot, 'src', 'sea.ts')],
   bundle: true,
   platform: 'node',
   format: 'cjs',
   target: 'node22',
   outfile,
+  // 部分 Windows 工作区里 esbuild 子进程无法直接写 dist，由启动构建的 Node 进程统一落盘。
+  write: false,
   external: serverBundleExternal,
   minify: true,
   // 不注入 APP_VERSION / BUILD_COMMIT（build-exe.mjs 才有）：容器内版本号保持
@@ -39,5 +41,6 @@ await build({
   plugins: [rewriteImportMetaPlugin],
 });
 
+for (const file of result.outputFiles) fs.writeFileSync(file.path, file.contents);
 const sizeMb = (fs.statSync(outfile).size / 1024 / 1024).toFixed(1);
 console.log(`完成: ${outfile} (${sizeMb} MB)`);

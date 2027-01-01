@@ -69,7 +69,10 @@ export function accountClause(
 }
 
 export interface SubmissionRow {
+  /** 提交来源平台（s.platform）；题目所属平台请读 identity 或 SQL 的 p.platform */
   platform: PlatformId;
+  /** 题目身份（problems.identity：已归一洛谷 CF/AtCoder 镜像）；所有已解题去重都读它 */
+  identity: string;
   verdict: string;
   submitted_at: string;
   problem_key: string;
@@ -132,7 +135,7 @@ export function fetchRows(
 ): SubmissionRow[] {
   const where = rowWhere(userId, filter);
   const sql = `
-    SELECT s.platform, s.verdict, s.submitted_at, p.problem_key, p.difficulty,
+    SELECT s.platform, p.identity, s.verdict, s.submitted_at, p.problem_key, p.difficulty,
            ${tagsSql ?? knowledgeTagsSql(db)}
     FROM submissions s JOIN problems p ON s.problem_id = p.id${where.sql}
   `;
@@ -152,7 +155,7 @@ export function fetchLiteRows(
 ): SubmissionLiteRow[] {
   const where = rowWhere(userId, filter);
   let sql = `
-    SELECT s.platform, s.verdict, s.submitted_at, p.problem_key, p.difficulty
+    SELECT s.platform, p.identity, s.verdict, s.submitted_at, p.problem_key, p.difficulty
     FROM submissions s JOIN problems p ON s.problem_id = p.id${where.sql}
   `;
   if (orderBy) sql += ` ORDER BY ${orderBy}`;
@@ -193,12 +196,11 @@ export function computeOverall(
   const rows = db
     .prepare(
       // 两个平台维度必须分开取：
-      // - `platform`（题目归属，p.platform）→ 已解题目去重的身份口径
+      // - `identity`（题目身份，已归一镜像）→ 已解题目去重
       // - `source_platform`（提交来源，s.platform）→ 平台分布的归属口径
       // VJudge 是转发站：题目映射回原 OJ 后，若平台分布也按题目平台统计，
       // VJudge 账号的全部提交会被算进原 OJ，VJudge 自己永远显示 0（见 importService.sourcePlatform）。
-      `SELECT p.platform AS platform, s.platform AS source_platform,
-              p.difficulty AS difficulty, p.problem_key AS problem_key,
+      `SELECT p.identity, s.platform AS source_platform, p.difficulty,
               COUNT(*) AS attempts,
               SUM(CASE WHEN s.verdict = 'AC' THEN 1 ELSE 0 END) AS ac,
               MIN(${rowOrderKey(time.sql !== '')}) AS first_seen,
@@ -209,10 +211,9 @@ export function computeOverall(
         ORDER BY first_seen`,
     )
     .all(userId, ...scope.params, ...time.params) as unknown as Array<{
-    platform: PlatformId;
+    identity: string;
     source_platform: PlatformId;
     difficulty: number | null;
-    problem_key: string;
     attempts: number;
     ac: number;
     tags: string;
@@ -259,16 +260,16 @@ export function computeOverall(
       byTag.set(tag, t);
       if (isAc) {
         if (!solvedByTag.has(tag)) solvedByTag.set(tag, new Set());
-        solvedByTag.get(tag)!.add(`${r.platform}:${r.problem_key}`);
+        solvedByTag.get(tag)!.add(r.identity);
       }
     }
     if (isAc) {
       // 已解题目按**题目身份**去重：同一道题经 VJudge 和原站各同步一次不能算两题
-      solvedSet.add(`${r.platform}:${r.problem_key}`);
+      solvedSet.add(r.identity);
       // 平台下的已解数按来源归集（与上面 byPlatform 同口径）；
       // 去重键仍是题目身份，避免同一题在 VJudge 与原站重复计数
       if (!solvedByPlatform.has(source)) solvedByPlatform.set(source, new Set());
-      solvedByPlatform.get(source)!.add(`${r.platform}:${r.problem_key}`);
+      solvedByPlatform.get(source)!.add(r.identity);
     }
   }
 

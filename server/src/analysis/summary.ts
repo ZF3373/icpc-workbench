@@ -179,13 +179,13 @@ export function buildPracticeSummary(db: Db, userId: number): PracticeSummary {
 
   for (const r of rows) {
     const isAc = r.verdict === 'AC';
-    const key = `${r.platform}:${r.problem_key}`;
+    const key = r.identity;
     if (isAc) solvedKeys.add(key);
     const plat = byPlatform.get(r.platform);
     if (plat) {
       plat.submissions += 1;
-      plat.touched.add(r.problem_key);
-      if (isAc) plat.solved.add(r.problem_key);
+      plat.touched.add(key);
+      if (isAc) plat.solved.add(key);
       if (!plat.lastAt || r.submitted_at > plat.lastAt) plat.lastAt = r.submitted_at;
     }
     const bucket = bucketForDifficulty(r.difficulty);
@@ -239,7 +239,7 @@ export function buildPracticeSummary(db: Db, userId: number): PracticeSummary {
     range: { firstSubmissionAt: firstAt, lastSubmissionAt: lastAt, activeDays: activeDays.size },
     overall: {
       submissions: rows.length,
-      problems: new Set(rows.map((r) => `${r.platform}:${r.problem_key}`)).size,
+      problems: new Set(rows.map((r) => r.identity)).size,
       solved: solvedKeys.size,
       acRate: rate(rows.length, totalAc),
     },

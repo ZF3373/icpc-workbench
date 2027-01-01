@@ -5,6 +5,8 @@ import { problemUpsertSql, purifyTags } from './problemWritePolicy.ts';
 import { mergeProblemRow } from './problemMerge.ts';
 import { createTombstoneMatcher } from './tombstones.ts';
 import { resolveSubmissionUrl } from '../adapters/submissionUrl.ts';
+import { validRemoteId } from '../adapters/vjudgeRemoteId.ts';
+import { prepareVjudgeLink, reconcileVjudgeForwards } from '../db/vjudgeRemoteFix.ts';
 
 export interface InsertResult {
   imported: number;
@@ -12,25 +14,27 @@ export interface InsertResult {
 }
 
 /**
- * 转发站配对的时间容差（毫秒）。
- *
- * VJudge 把提交转发给原站时，两边记录的提交时刻会差几秒到几分钟（实测 0–30s，比赛
- * 高峰期因为排队转发更久）。15 分钟足够覆盖真实抖动，又足够窄到不会把「同一道题上
- * 先后两次不同的提交」错配成一次（后者间隔通常在几秒到几分钟）。
- *
- * 配对还要求判定相同，并且只在「原站这一行还没入库、但库里有一条 VJudge 转发行」时才
- * 启用 —— 正常数据里它几乎不会触发，触发时的错误代价也就被压到最低。
- */
-const FORWARD_PAIR_WINDOW_MS = 15 * 60 * 1000;
-
-/**
- * 转发站平台（把提交中转给别的判题机、自己不留独立提交号的平台）。
+ * 转发站平台（本地 runId 与原站提交号分属两套编号）。
  *
  * 目前只有 VJudge：它在已绑定的原 OJ 账号上提交时，只是把请求转发出去，原站会留下真正的
  * 提交记录。这些平台的行**本身**就是「转发记录」，不能反过来参与「谁是被转发的那条」的
  * 匹配 —— 否则同一批 VJudge 记录之间会互相吞掉（同一道题的两次不同提交被并成一次）。
  */
 const FORWARDING_PLATFORMS: ReadonlySet<PlatformId> = new Set<PlatformId>(['vjudge']);
+
+interface SubmittedProblem {
+  id: number;
+  platform: string;
+  problemKey: string;
+  submissionId: number;
+  remote_external_id: string | null;
+}
+
+interface LinkedOrigin {
+  id: number;
+  problemKey: string;
+  external_id: string;
+}
 
 /**
  * language 列兜底守卫（同步与导入共用此写入路径）：
@@ -52,7 +56,7 @@ export function normalizeLanguageCell(v: string | number | null | undefined): st
  * - submissions 按 (user_id, platform, account, external_id) INSERT OR IGNORE 去重；
  *   去重命中时检测平台侧改题号（洛谷比赛 T 号 → 赛后 P 号），变了则把旧题行并入新键行
  *   并重定向既有提交（见 import/problemMerge.ts），与改判刷新同属「既有行不冻结」口径
- * - opts.account：归属账号 handle（多账号隔离）；省略 = 手动导入等无账号来源（account NULL）
+ * - opts.account：归属账号 handle（多账号隔离）；省略 = 手动导入等无账号来源（空串）
  * - opts.clearPlatform：先删除该平台旧提交再插入（保留给显式重置场景；多账号同步不再清库）
  * 供平台同步与手动导入共用。
  *
@@ -82,6 +86,8 @@ export function insertNormalized(
      * 因此两个维度必须分开：problem.platform = 题目归属，opts.sourcePlatform = 提交来源。
      */
     sourcePlatform?: PlatformId;
+    /** 增量同步顺带核对的旧转发。仅补原站号，不重写题目、不占本次新增/跳过计数。 */
+    rechecks?: NormalizedSubmission[];
   } = {},
 ): InsertResult {
   const upsertSync = db.prepare(problemUpsertSql('sync'));
@@ -107,26 +113,43 @@ export function insertNormalized(
    */
   const adoptForwardedRow = db.prepare(
     `UPDATE submissions
-        SET platform = ?, external_id = ?, submission_url = ?, language = COALESCE(?, language),
-            verdict = ?
+        SET platform = ?, account = ?, external_id = ?, submission_url = ?, language = COALESCE(?, language),
+            verdict = ?, submitted_at = ?, context = ?
       WHERE id = ?`,
   );
-  /**
-   * 「把这次提交转发进来的那条 VJudge 记录」找出来。
-   *
-   * 匹配口径刻意宽松一档：`remote_external_id` 有值就用它（新数据路径，精确）；
-   * 还没回填的老行（v0.17 之前由 VJudge 同步进来的行）改按「同题目行 + 时间邻近」
-   * 兜底 —— 首次同步接上之后会顺带回填 remote_external_id，此后走精确匹配。
-   */
-  const findForwardedRow = db.prepare(
-    `SELECT id FROM submissions
-      WHERE user_id = ? AND platform = 'vjudge' AND problem_id = ? AND verdict = ?
-        AND (remote_external_id = ?
-             OR (remote_external_id IS NULL AND submitted_at >= ? AND submitted_at <= ?))
-      ORDER BY (remote_external_id IS NULL), ABS(julianday(submitted_at) - julianday(?)), id
-      LIMIT 1`,
+  // 同题、同判定甚至同秒都可能是不同提交。只配对同一用户、同一原站题目上的明确提交号。
+  const findForwardedRows = db.prepare(
+    `SELECT id, account, external_id FROM submissions
+      WHERE user_id = ? AND platform = 'vjudge' AND problem_id = ? AND remote_external_id = ?
+      ORDER BY id`,
   );
-  const stampRemote = db.prepare('UPDATE submissions SET remote_external_id = ? WHERE id = ?');
+  const link = prepareVjudgeLink(db);
+  const linkedOrigin = db.prepare(
+    `SELECT p.id, p.problem_key AS problemKey, o.external_id
+       FROM vjudge_submission_links l
+       JOIN submissions o ON o.id = l.submission_id AND o.user_id = l.user_id
+       JOIN problems p ON p.id = o.problem_id AND p.platform = o.platform
+      WHERE l.user_id = ? AND l.account = ? AND l.run_id = ? AND o.platform = ?`,
+  );
+  const recordConflict = db.prepare(
+    `INSERT OR IGNORE INTO vjudge_problem_conflicts (problem_id, user_id, account, run_id)
+     VALUES (?, ?, ?, ?)`,
+  );
+  const hasConflict = db.prepare(
+    `SELECT 1 FROM vjudge_problem_conflicts
+      WHERE problem_id = ? AND user_id = ? AND account = ? AND run_id = ?`,
+  );
+  // 首次没拿到原站号，后续补抓成功时只补这一条 VJudge run，不能波及同题的其他提交。
+  const backfillRemote = db.prepare(
+    `UPDATE submissions SET remote_external_id = ?
+      WHERE user_id = ? AND platform = 'vjudge' AND account = ? AND external_id = ?
+        AND problem_id = ? AND remote_external_id IS NULL`,
+  );
+  const removeConfirmedForward = db.prepare(
+    `DELETE FROM submissions
+      WHERE user_id = ? AND platform = 'vjudge' AND account = ? AND external_id = ?
+        AND problem_id = ? AND remote_external_id = ?`,
+  );
   // 老行回填语境：INSERT OR IGNORE 会跳过已存在的同账号提交号，而 context 列是后加的
   //（历史行全为 NULL）。同步数据天然重复出现，跳过插入时顺手把语境补上，下次同步即完成回填。
   const backfillContext = db.prepare(
@@ -150,10 +173,48 @@ export function insertNormalized(
   const findProblem = db.prepare('SELECT id, title, tags FROM problems WHERE platform = ? AND problem_key = ?');
   // 平台侧改题号检测：同提交号既有行当前指向的题目键（洛谷比赛 T 号 → 赛后正式 P 号等）
   const findSubmittedProblem = db.prepare(
-    `SELECT p.id, p.problem_key AS problemKey
+    `SELECT p.id, p.platform, p.problem_key AS problemKey, s.id AS submissionId, s.remote_external_id
        FROM submissions s JOIN problems p ON p.id = s.problem_id
       WHERE s.user_id = ? AND s.platform = ? AND s.account = ? AND s.external_id = ?`,
   );
+  function submittedProblem(platform: PlatformId, externalId: string): SubmittedProblem | undefined {
+    return findSubmittedProblem.get(userId, platform, account, externalId) as SubmittedProblem | undefined;
+  }
+
+  /** 在写题前排除迟到的 T 号和身份矛盾的转发，避免创建空题或改动已有题下的其他提交。 */
+  function checkReplay(
+    s: NormalizedSubmission, platform: PlatformId, isForward: boolean, remoteId: string | null,
+  ): { previous?: SubmittedProblem; linked?: LinkedOrigin } | null {
+    const { problemKey, platform: site } = s.problem;
+    const temporary = site === 'luogu' && /^T\d+$/.test(problemKey);
+    if (!isForward && !temporary) return {};
+
+    const previous = submittedProblem(platform, s.externalId);
+    const linked = isForward
+      ? linkedOrigin.get(userId, account, s.externalId, site) as LinkedOrigin | undefined
+      : undefined;
+    // 首次同步就拿到正式题时还没有 T 号墓碑。另一原站号的转发仍应独立保留。
+    if (temporary && previous?.platform === 'luogu' && /^P\d+$/.test(previous.problemKey)) return null;
+    if (temporary && !previous && linked && /^P\d+$/.test(linked.problemKey)
+      && (!remoteId || remoteId === linked.external_id)) return null;
+    if (!isForward) return { previous };
+
+    if (previous && previous.platform !== site) return null;
+    const storedRemote = validRemoteId(previous?.remote_external_id);
+    if (previous && storedRemote && remoteId && storedRemote !== remoteId) {
+      // 未合并的 run 只有一行，不能用矛盾的详情改写原行。重启后的缺号重放也要遵守这条限制。
+      recordConflict.run(previous.id, userId, account, s.externalId);
+      return null;
+    }
+    // 原站已认领的行与独立转发行也可能分别保存了互相矛盾的原站号。
+    const conflict = linked && storedRemote && storedRemote !== linked.external_id;
+    const old = previous ?? linked;
+    if (!remoteId && old && old.problemKey !== problemKey
+      && (conflict || hasConflict.get(old.id, userId, account, s.externalId))) return null;
+
+    return { previous, linked: conflict ? undefined : linked };
+  }
+
   // 墓碑匹配口径（含「等价类还有活行时只挡精确同键」）见 tombstones.ts：与题库入库共用一份
   const tombstones = createTombstoneMatcher(db);
   const clearDeletedMark = db.prepare(
@@ -167,19 +228,38 @@ export function insertNormalized(
      LIMIT 1`,
   );
 
-  /**
-   * 转发站（VJudge）同步进来的行 ↔ 它在原站的提交号。
-   *
-   * 判定必须跨平台、跨账号：`(user_id, platform, account, external_id)` 唯一键在
-   * 「VJudge 账号转发出去的那次提交」与「原 OJ 账号自己那次提交」之间毫无交集 ——
-   * platform 不同、external_id 也不同，INSERT OR IGNORE 会老老实实插出第二行。
-   * 结果就是同一次提交被算成两次（提交数翻倍、AC 率被腰斩、热力图一天两点）。
-   */
+  // 原站和转发站账号可以不同。必须同时对上用户、原站、题目和原站提交号。
   const findRemoteSubmission = db.prepare(
-    `SELECT 1 FROM submissions
-      WHERE user_id = ? AND platform = ? AND external_id = ?
-      LIMIT 1`,
+    `SELECT id FROM submissions
+      WHERE user_id = ? AND platform = ? AND problem_id = ? AND external_id = ?
+      ORDER BY id LIMIT 1`,
   );
+  function matchOrigin(s: NormalizedSubmission, problemId: number, remoteId: string): boolean {
+    const origin = findRemoteSubmission.get(userId, s.problem.platform, problemId, remoteId);
+    if (!origin) return false;
+    link(userId, account, s.externalId, origin.id);
+    removeConfirmedForward.run(userId, account, s.externalId, problemId, remoteId);
+    return true;
+  }
+
+  function redirectProblem(
+    s: NormalizedSubmission,
+    previous: { id: number; problemKey: string },
+    problemId: number,
+    remoteId: string | null,
+  ): void {
+    mergeProblemRow(db, {
+      platform: s.problem.platform,
+      fromId: previous.id,
+      fromKey: previous.problemKey,
+      toId: problemId,
+      toKey: s.problem.problemKey,
+    });
+    // 同批迟到的旧题号也要看到新墓碑。旧题下其他已核实的转发可能刚刚对上原站行。
+    tombstones.forget(s.problem.platform);
+    if (remoteId) backfillRemote.run(remoteId, userId, account, s.externalId, problemId);
+    reconcileVjudgeForwards(db, problemId);
+  }
 
   let imported = 0;
   let skipped = 0;
@@ -187,6 +267,10 @@ export function insertNormalized(
   db.exec('BEGIN');
   try {
     if (opts.clearPlatform) {
+      if (opts.clearPlatform === 'vjudge') {
+        db.prepare('DELETE FROM vjudge_submission_links WHERE user_id = ?').run(userId);
+        db.prepare('DELETE FROM vjudge_problem_conflicts WHERE user_id = ?').run(userId);
+      }
       db.prepare('DELETE FROM submissions WHERE user_id = ? AND platform = ?').run(
         userId,
         opts.clearPlatform,
@@ -194,6 +278,17 @@ export function insertNormalized(
       // 全平台重置：旧数据留下的删除墓碑一并清空，否则后续提交会被静默丢弃
       db.prepare('DELETE FROM deleted_problems WHERE platform = ?').run(opts.clearPlatform);
       tombstones.forget(opts.clearPlatform);
+    }
+    if (sourcePlatform === 'vjudge') {
+      for (const s of opts.rechecks ?? []) {
+        const remoteId = validRemoteId(s.remoteExternalId);
+        if (!remoteId || !validRemoteId(s.externalId) || s.problem.platform === 'vjudge') continue;
+        const problem = findProblem.get(s.problem.platform, s.problem.problemKey);
+        // 补抓期间可能删题、解绑或已被原站认领。仅核对仍在原题下、此次确实补到号的行。
+        if (problem && backfillRemote.run(remoteId, userId, account, s.externalId, problem.id).changes) {
+          matchOrigin(s, Number(problem.id), remoteId);
+        }
+      }
     }
     for (const s of subs) {
       const isManual = String(s.externalId).startsWith('manual:');
@@ -207,6 +302,16 @@ export function insertNormalized(
           continue;
         }
       }
+      const sourcePlatformOfRow = sourcePlatform ?? s.problem.platform;
+      const isForward = sourcePlatformOfRow === 'vjudge' && s.problem.platform !== 'vjudge'
+        && validRemoteId(s.externalId) !== null;
+      const remoteId = isForward ? validRemoteId(s.remoteExternalId) : null;
+      const replay = checkReplay(s, sourcePlatformOfRow, isForward, remoteId);
+      if (!replay) {
+        skipped += 1;
+        continue;
+      }
+      const { previous, linked } = replay;
       const source = isManual ? 'manual' : 'sync';
       (isManual ? upsertManual : upsertSync).run(
         s.problem.platform,
@@ -245,48 +350,55 @@ export function insertNormalized(
           continue;
         }
       }
-      const sourcePlatformOfRow = sourcePlatform ?? s.problem.platform;
-      const remoteId = s.remoteExternalId;
-      // 转发站去重（VJudge ⇄ 原站）。同一次提交在两站各有一条记录，两个同步顺序都得挡住：
-      // 1) 原站先入库 —— 这条 VJudge 记录在原站已经有对应提交 → 跳过，不插第二行；
-      // 2) VJudge 先入库 —— 现在原站同步到了，把库里那条转发记录升级成原站身份，也不新增。
-      // 升级方向有意「原站优先」：原站记录带 language / context / 真实提交页与完整旁证，
-      // VJudge 的转发记录只有判定和时刻。两条路径都以原站提交号为凭据，时间差与题号写法
-      // 都不影响判定。
-      if (remoteId !== undefined && sourcePlatformOfRow !== s.problem.platform) {
-        // 方向一：VJudge 转发行 → 原站已入库？
-        if (findRemoteSubmission.get(userId, s.problem.platform, remoteId)) {
+      if (linked) {
+        if (!remoteId && linked.id === problem.id) {
           skipped += 1;
           continue;
         }
-      } else if (sourcePlatformOfRow === s.problem.platform && !FORWARDING_PLATFORMS.has(sourcePlatformOfRow)) {
-        // 方向二：原站行 → 库里先有的是 VJudge 那条转发行？有就把那条升级成原站身份。
-        // 两个匹配口径：已回填过 remote_external_id 的走精确匹配；v0.17 之前入库的老行
-        // 还没有这一列，退回「同题目行 + 时间邻近」——接上之后顺手把它回填。
-        const at = Date.parse(s.submittedAt);
-        const forwarded = Number.isFinite(at)
-          ? (findForwardedRow.get(
-              userId,
-              problem.id,
-              s.verdict,
-              s.externalId,
-              new Date(at - FORWARD_PAIR_WINDOW_MS).toISOString(),
-              new Date(at + FORWARD_PAIR_WINDOW_MS).toISOString(),
-              s.submittedAt,
-            ) as { id: number } | undefined)
-          : undefined;
-        if (forwarded) {
-          adoptForwardedRow.run(
-            s.problem.platform,
-            s.externalId,
-            resolveSubmissionUrl(s.problem.platform, s.externalId, s.submissionUrl),
-            normalizeLanguageCell(s.language),
-            s.verdict,
-            forwarded.id,
-          );
-          stampRemote.run(s.externalId, forwarded.id);
+        // 已合并的 run 没有独立的 VJudge 行。它先改发正式题号时，沿已核实的关联
+        // 迁移临时题，不能把 VJudge 的判定、时间或账号写回原站提交。
+        if (s.problem.platform === 'luogu' && /^P\d+$/.test(s.problem.problemKey) && /^T\d+$/.test(linked.problemKey)
+          && (!remoteId || linked.external_id === remoteId)) {
+          redirectProblem(s, linked, problem.id, remoteId);
           imported += 1;
           continue;
+        }
+      }
+      if (remoteId !== null) {
+        // 同一 run 原先落在临时题下时，先走下方改号流程，再按正式题核对。
+        if (!previous || previous.id === problem.id) {
+          if (previous?.remote_external_id === null) backfillRemote.run(remoteId, userId, account, s.externalId, problem.id);
+          if (matchOrigin(s, problem.id, remoteId)) {
+            skipped += 1;
+            continue;
+          }
+        }
+      } else if (sourcePlatformOfRow === s.problem.platform && !FORWARDING_PLATFORMS.has(sourcePlatformOfRow)
+        && !isManual && validRemoteId(s.externalId) !== null) {
+        const matches = findForwardedRows.all(userId, problem.id, s.externalId)
+          .filter((row) => validRemoteId(row.external_id) !== null);
+        if (matches.length > 0) {
+          const existing = previous ?? submittedProblem(sourcePlatformOfRow, s.externalId);
+          const originId = existing?.submissionId ?? matches[0].id;
+          if (!existing) {
+            adoptForwardedRow.run(
+              s.problem.platform, account, s.externalId,
+              resolveSubmissionUrl(s.problem.platform, s.externalId, s.submissionUrl),
+              normalizeLanguageCell(s.language), s.verdict, s.submittedAt, s.context ?? null, originId,
+            );
+          }
+          if (!existing || existing.id === problem.id) {
+            for (const row of matches) {
+              link(userId, row.account, row.external_id, originId);
+              if (row.id !== originId) {
+                removeConfirmedForward.run(userId, row.account, row.external_id, problem.id, s.externalId);
+              }
+            }
+          }
+          if (!existing) {
+            imported += 1;
+            continue;
+          }
         }
       }
       const r = insertSub.run(
@@ -301,7 +413,7 @@ export function insertNormalized(
         s.externalId,
         s.context ?? null,
         resolveSubmissionUrl(sourcePlatformOfRow, s.externalId, s.submissionUrl),
-        remoteId ?? null,
+        remoteId,
       );
       if (r.changes > 0) imported += 1;
       else {
@@ -318,22 +430,9 @@ export function insertNormalized(
         // 平台侧改题号（洛谷比赛题赛后 T 号转正式 P 号等）：既有行被 INSERT OR IGNORE
         // 冻结在失效的旧题行上（链接打不开、标题退化为题号），把旧题行并入新键行、
         // 提交重定向过去——旧键行从此不再下发，记墓碑防止迟到的旧键提交拽回死链
-        const submitted = findSubmittedProblem.get(
-          userId,
-          sourcePlatform ?? s.problem.platform,
-          account,
-          s.externalId,
-        ) as { id: number; problemKey: string } | undefined;
-        if (submitted && submitted.problemKey !== s.problem.problemKey) {
-          mergeProblemRow(db, {
-            platform: s.problem.platform,
-            fromId: submitted.id,
-            fromKey: submitted.problemKey,
-            toId: problem.id,
-            toKey: s.problem.problemKey,
-          });
-          // 合并写入了新墓碑：失效该平台的墓碑缓存，让本批后续行看到一致状态
-          tombstones.forget(s.problem.platform);
+        const submitted = previous ?? submittedProblem(sourcePlatformOfRow, s.externalId);
+        if (submitted && submitted.platform === s.problem.platform && submitted.problemKey !== s.problem.problemKey) {
+          redirectProblem(s, submitted, problem.id, remoteId);
           effective = true;
         }
         // verdict 实际变化（评测中→终态、平台重判）同样是有效写入

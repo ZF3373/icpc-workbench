@@ -87,7 +87,7 @@ export function statsRoutes(db: Db): Router {
         `SELECT s.platform AS platform, s.account AS account,
                 COUNT(*) AS attempts,
                 SUM(CASE WHEN s.verdict = 'AC' THEN 1 ELSE 0 END) AS ac,
-                COUNT(DISTINCT CASE WHEN s.verdict = 'AC' THEN p.problem_key END) AS solved,
+                COUNT(DISTINCT CASE WHEN s.verdict = 'AC' THEN p.identity END) AS solved,
                 MAX(s.submitted_at) AS lastSubmittedAt
            FROM submissions s JOIN problems p ON p.id = s.problem_id
           WHERE s.user_id = ? AND s.account <> ''

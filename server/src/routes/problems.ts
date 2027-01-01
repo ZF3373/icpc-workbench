@@ -44,6 +44,8 @@ import { throttledFetch } from '../net/hostThrottle.ts';
 interface ProblemRow {
   id: number;
   platform: PlatformId;
+  /** 题目身份（与笔记 / 复习 / 统计同一口径；前端批量查笔记摘要的键） */
+  identity: string;
   problem_key: string;
   title: string;
   difficulty: number | null;
@@ -342,7 +344,7 @@ export function problemsRoutes(db: Db, fetchFn: typeof fetch = throttledFetch): 
       WHERE 1 = 1
   `;
   const coreSelect = `
-      SELECT p.id, p.platform, p.problem_key, p.title, p.difficulty, p.url,
+      SELECT p.id, p.platform, p.identity, p.problem_key, p.title, p.difficulty, p.url,
              p.native_difficulty, p.difficulty_scale, p.difficulty_source, p.gap_state, p.gap_checked_at,
              ${knowledgeTagsCoalesceSql()},
              COALESCE(s.sub_attempts, 0) AS attempts,

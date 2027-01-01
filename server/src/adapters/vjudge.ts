@@ -4,6 +4,7 @@ import { pagedFetch } from './pagination.ts';
 import { recordsJson, recordTime } from './remoteRecords.ts';
 import { SyncError, type PlatformAdapter } from './types.ts';
 import { vjudgeIdentity, vjudgeProblemUrl } from './vjudgeIdentity.ts';
+import { validRemoteId } from './vjudgeRemoteId.ts';
 import { agentAlive, fetchPageViaAgent } from './qojAgent.ts';
 
 interface Row {
@@ -92,9 +93,9 @@ export async function fetchVjudgeRemoteRunId(
   try {
     const r = await fetchPage(`https://vjudge.net/solution/data/${id}`, timeoutMs);
     if (r.status !== 200 || isChallengeBody(r.body)) return null;
-    const json = JSON.parse(r.body) as { remoteRunId?: unknown };
-    const remote = json.remoteRunId === undefined || json.remoteRunId === null ? '' : String(json.remoteRunId).trim();
-    return remote === '' ? null : remote;
+    const json = JSON.parse(r.body) as { runId?: unknown; remoteRunId?: unknown };
+    if (json.runId !== undefined && validRemoteId(json.runId) !== id) return null;
+    return validRemoteId(json.remoteRunId);
   } catch {
     // 单条查不到不是错误：这是去重的**增强**路径，拿不到时退回原行为（按 VJudge 自己的
     // runId 落一行），绝不能因为一次请求失败就把整次同步判成失败。
@@ -104,20 +105,18 @@ export async function fetchVjudgeRemoteRunId(
 
 /** 单条远程提交号查询的缓存上限（进程内，按 runId）：重发/补全会让同一行多次出现 */
 const REMOTE_ID_CACHE_LIMIT = 20_000;
-const remoteIdCache = new Map<string, string | null>();
+const remoteIdCache = new Map<string, string>();
 /** 远程提交号查询的并发度：实测 VJudge 单条 100–200ms，4 路并发下一整页 20 行约 3–5s */
 const REMOTE_ID_CONCURRENCY = 4;
 
 /**
- * 给一批尚未入库的 VJudge 记录补上「原站提交号」（原地写 `remoteExternalId`）。
+ * 给一批新增或待核实的 VJudge 记录补上原站提交号（原地写 `remoteExternalId`）。
  *
- * 为什么在同步层做、而且只做一次：原站提交号是**唯一**能把「VJudge 转发出去的那次提交」
+ * 为什么在同步层做：原站提交号是**唯一**能把「VJudge 转发出去的那次提交」
  * 与「原站自己那次提交」认成同一条的凭据 —— 两站的时间会差几秒到几分钟（实测 0–30s，
  * 偶尔因为转发排队更久），题号写法也可能不同，只有提交号是同一份。
  *
- * 只查**本次新增**的行：`knownExternalIds` 里已有的 runId 说明它早已入库，那次判定在
- * 第一次入库时就做完了，再问一遍纯属浪费（重度用户一次同步几十条，每条一次请求）。
- * 也只有「本应用已接入的原 OJ」要查：本应用没有的 OJ 落 `vjudge/{OJ}-{题号}` 身份，
+ * 只查「本应用已接入的原 OJ」：本应用没有的 OJ 落 `vjudge/{OJ}-{题号}` 身份，
  * 根本不存在与另一个平台撞行的可能。
  *
  * 查不到（OJ 不回传 / 请求失败）就保持 undefined，写入层退回原行为 —— 去重是增强，
@@ -134,7 +133,7 @@ export async function enrichVjudgeRemoteIds(
   const viaAgent = fetchPage === undefined;
   if (viaAgent && !agentAlive('vjudge')) return;
   const transport = fetchPage ?? ((url, ms) => fetchPageViaAgent(url, ms, 'vjudge'));
-  const targets: Array<{ runId: number; row: NormalizedSubmission }> = [];
+  const targets: Array<{ runId: string; row: NormalizedSubmission }> = [];
   for (const row of rows) {
     const id = String(row.externalId ?? '');
     // 只有「转发到了别的 OJ」的行才需要：题目平台与原站不同，才可能与原站记录撞车
@@ -142,10 +141,10 @@ export async function enrichVjudgeRemoteIds(
     if (row.problem.platform === 'vjudge') continue;
     const cached = remoteIdCache.get(id);
     if (cached !== undefined) {
-      if (cached) row.remoteExternalId = cached;
+      row.remoteExternalId = cached;
       continue;
     }
-    targets.push({ runId: Number(id), row });
+    targets.push({ runId: id, row });
   }
   if (targets.length === 0) return;
   let cursor = 0;
@@ -154,9 +153,11 @@ export async function enrichVjudgeRemoteIds(
       const target = targets[cursor++];
       if (!target) return;
       const remote = await fetchVjudgeRemoteRunId(target.runId, transport);
+      // 网络失败或尚未分配原站号不能永久缓存，否则同进程后续同步无法补齐。
+      if (!remote) continue;
       if (remoteIdCache.size >= REMOTE_ID_CACHE_LIMIT) remoteIdCache.clear();
-      remoteIdCache.set(String(target.runId), remote);
-      if (remote) target.row.remoteExternalId = remote;
+      remoteIdCache.set(target.runId, remote);
+      target.row.remoteExternalId = remote;
     }
   };
   await Promise.all(Array.from({ length: Math.min(REMOTE_ID_CONCURRENCY, targets.length) }, worker));
@@ -166,8 +167,21 @@ export function createVjudgeAdapter(fetchFn: HttpInit = fetch, pageTransport?: V
   const http = asHttpClient(fetchFn);
   return {
     platform: 'vjudge', knownIdsFilter: true,
+    // 直接注册适配器时也要提供同步钩子。详情复用记录页的传输通道，列表分页仍不发详情请求。
+    enrichSubmissions: (rows) => enrichVjudgeRemoteIds(rows, pageTransport?.fetchPage.bind(pageTransport)),
     async fetchUserSubmissions(rawHandle, opts) {
       const handle = vjudgeHandle(rawHandle);
+      function normalize(row: Row): NormalizedSubmission | null {
+        const submittedAt = recordTime(row.time);
+        const verdict = verdictOf(row.status);
+        if (row.processing || !verdict || !submittedAt || !row.runId) return null;
+        // 已接入的 OJ 映射回原题。其他 OJ 保留 VJudge 题号和链接，避免丢失唯一的提交来源。
+        const identity = vjudgeIdentity(row.oj, row.probNum);
+        if (!identity) return null;
+        return { externalId: String(row.runId), submittedAt, verdict, language: row.language,
+          problem: { platform: identity.platform, problemKey: identity.problemKey,
+            title: identity.problemKey, url: identity.url, tags: [] } };
+      }
       const rows = await pagedFetch<Row>({
         pageSize: 20, perSyncMax: 60, since: opts?.windowSince,
         knownExternalIds: opts?.knownExternalIds, maxSubmissions: opts?.maxSubmissions,
@@ -183,27 +197,8 @@ export function createVjudgeAdapter(fetchFn: HttpInit = fetch, pageTransport?: V
           return { rows, rawCount: data.data.length };
         },
         externalIdOf: row => String(row.runId),
-        normalize(row) {
-          const submittedAt = recordTime(row.time);
-          const verdict = verdictOf(row.status);
-          if (row.processing || !verdict || !submittedAt || !row.runId) return null;
-          // 题目身份：本应用**有**的 OJ 映射回原 OJ（保留 vjudge 身份会让同一道题
-          // 在库里变成两行：同步落 vjudge/洛谷-P1001、URL 导入落 luogu/P1001，同步来的 AC
-          // 在复习条目上永远不显示、统计里各算一次）；本应用**没有**的 OJ（SPOJ / HDU /
-          // Toph / CSES …）落 vjudge 身份并用 VJudge 的链接与题号 —— VJudge 是这些 OJ
-          // 唯一可用的数据源，丢掉不等于没有，旧实现直接丢弃，用户的 AC 永远进不了库。
-          // 只有 oj / 题号本身缺失才跳过（那是真的没有身份，不是没有平台）。
-          const identity = vjudgeIdentity(row.oj, row.probNum);
-          if (!identity) return null;
-          return { externalId: String(row.runId), submittedAt, verdict, language: row.language,
-            problem: { platform: identity.platform, problemKey: identity.problemKey,
-              title: identity.problemKey, url: identity.url, tags: [] } };
-        },
+        normalize,
       });
-      // 远程提交号（去重凭据）留给写入层按「新增行」去取：同步层的 knownExternalIds 只认得
-      // VJudge 自己的 runId，看不到「这一份提交在原站已经入库了」——那正是同一次提交被落成
-      // 两行的原因（见 importService 的 remoteExternalId 去重）。这里不做额外请求，保持
-      // fetchUserSubmissions 的「只分页、不逐条打详情页」性质。
       return rows;
     },
     // 只在**缺 url** 时兜底（调用方一般直接用行上存的 url）。落到这里的键可能是

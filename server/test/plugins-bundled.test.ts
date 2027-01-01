@@ -25,7 +25,12 @@ import {
   readBundledIndex,
   seedBundledPlugins,
 } from '../src/plugins/bundled.ts';
-import { listInstalledPlugins, setPluginEnabled, uninstallPlugin, installFromLocalPath } from '../src/plugins/index.ts';
+import { listInstalledPlugins, setPluginEnabled, uninstallPlugin, installFromLocalPath, loadPlugin, unloadPlugin } from '../src/plugins/index.ts';
+import { getPlatform, registerPlatform, unregisterPlatform } from '../src/platform/index.ts';
+import { insertNormalized } from '../src/import/importService.ts';
+import { syncPlatform } from '../src/adapters/sync.ts';
+import { popJob, resolveJob, resetAgentForTests } from '../src/adapters/qojAgent.ts';
+import { registerHostIntervals, unregisterHostIntervals } from '../src/net/hostThrottle.ts';
 
 const repoServer = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BUNDLED_DIR = path.join(repoServer, 'assets', 'bundled-plugins');
@@ -33,6 +38,57 @@ const BUNDLED_DIR = path.join(repoServer, 'assets', 'bundled-plugins');
 function tmpData(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'icpc-bundled-test-'));
 }
+
+test('随包 VJudge 插件：详情错行时独立保留，增量补抓成功后仅留原站提交', async () => {
+  const db = createDb(':memory:');
+  const dataDir = tmpData();
+  const previous = getPlatform('vjudge');
+  const pluginId = 'icpc-oj-vjudge';
+  const runId = 8500095;
+  const at = Date.UTC(2026, 11, 4, 12);
+  let lookups = 0;
+  // 以本地响应驱动实际插件和同步入口，模拟重试时 VJudge 列表已翻不到旧行。
+  popJob('vjudge');
+  const timer = setInterval(() => {
+    const job = popJob('vjudge');
+    if (!job) return;
+    const body = job.url.includes('/status/data')
+      ? { data: lookups ? [] : [
+          { runId, time: at, oj: '洛谷', probNum: 'P1908', status: 'Accepted', processing: false, userName: 'forwarder' },
+        ] }
+      : { runId: ++lookups === 1 ? runId + 1 : runId, remoteRunId: '987654' };
+    resolveJob(job.id, 200, JSON.stringify(body));
+  }, 5);
+  try {
+    unregisterPlatform('vjudge');
+    if (previous) unregisterHostIntervals(previous.hosts);
+    const install = await seedBundledPlugins(db, dataDir, { dir: BUNDLED_DIR, only: new Set([pluginId]) });
+    assert.deepEqual(install.failed, []);
+    const record = listInstalledPlugins(db, dataDir).find((p) => p.id === pluginId)!;
+    assert.ok(await loadPlugin(db, dataDir, record));
+    insertNormalized(db, 1, [{
+      externalId: '987654', submittedAt: new Date(at).toISOString(), verdict: 'AC',
+      problem: { platform: 'luogu', problemKey: 'P1908', title: 'P1908', tags: [] },
+    }], { account: 'native' });
+    for (const attempts of [2, 1, 1]) {
+      const result = await syncPlatform(db, 'vjudge', 'forwarder');
+      assert.deepEqual(result.errors, []);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM submissions').get()?.n, attempts);
+    }
+    assert.equal(lookups, 2);
+    assert.equal(db.prepare('SELECT account FROM submissions').get()?.account, 'native');
+  } finally {
+    clearInterval(timer);
+    resetAgentForTests();
+    unloadPlugin(pluginId);
+    if (previous) {
+      registerPlatform(previous);
+      registerHostIntervals(previous.hosts);
+    }
+    db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
 
 test('随应用附带的插件清单：12 个官方 OJ + 1 个功能插件，包与 sha256 都在位', () => {
   const index = readBundledIndex(BUNDLED_DIR);

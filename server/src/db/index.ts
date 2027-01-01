@@ -155,15 +155,13 @@ function migrate(db: Db): void {
   if (!submissionCols.has('submission_url')) db.exec('ALTER TABLE submissions ADD COLUMN submission_url TEXT');
   // v0.17: 转发站（VJudge）去重——记下这条记录在**原站**的提交号。VJudge 把请求转发给
   // 已绑定的原 OJ 时，原站也会留下一条记录，两边各同步一次就是两条（见 schema.sql 该列注释）。
-  // 老库在这里补列；老数据由 fixVjudgeRemoteDuplicates 回填并归并（见 db/vjudgeRemoteFix.ts）。
+  // 老库在这里补列。缺号的旧行保留，待同步取回原站号后再核对。
   if (!submissionCols.has('remote_external_id')) db.exec('ALTER TABLE submissions ADD COLUMN remote_external_id TEXT');
-  db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_submissions_remote ON submissions(user_id, remote_external_id)',
-  );
   // v0.8: 多账号支持——submissions 增加 account 列且唯一键扩为 (user_id, platform, account, external_id)；
   // platform_accounts 唯一键从 (user_id, platform) 扩为 (user_id, platform, handle)。
   // SQLite 无法修改约束，两表都需要重建（先补 context 列再重建，保证老库两步迁移一步到位）。
   if (!submissionCols.has('account')) rebuildSubmissionsForMultiAccount(db);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_submissions_remote ON submissions(user_id, remote_external_id)');
   rebuildAccountsForMultiAccount(db);
   // 按账号增量过滤的索引：新库（schema 已有 account）与迁移后的老库都在这里补齐
   db.exec('CREATE INDEX IF NOT EXISTS idx_submissions_user_account ON submissions(user_id, platform, account)');
@@ -188,8 +186,7 @@ function migrate(db: Db): void {
   fixVjudgeProblemIdentities(db);
   // v0.14 数据修复：复习条目按**题目身份**去重（同一道题多行时只留一条，见 dedupeReviewItemsByIdentity）
   dedupeReviewItemsByIdentity(db);
-  // v0.17 数据修复：VJudge 转发出去的同一次提交在库里存成了两行（原站 + VJudge），
-  // 并在归并时回填 remote_external_id（见 db/vjudgeRemoteFix.ts）
+  // 仅凭已记录的原站提交号核对 VJudge 转发关系，启动时不联网也不按时间推断。
   fixVjudgeRemoteDuplicates(db);
   // v0.16: FSRS 排期（issue #76）需要记住「这题的记忆稳定度/难度」与「这次排期是谁算的」。
   // 全部可空：老库的历史行保持 NULL 语义 = 还没在 FSRS 模式下复习过，
@@ -548,6 +545,7 @@ function rebuildSubmissionsForMultiAccount(db: Db): void {
      * 「换表结构但不丢数据」，多带一列比事后猜有没有值更安全。
      */
     submission_url: string | null;
+    remote_external_id: string | null;
   }>;
   // 建表 → 拷数据 → 换名 → 重建索引，整段收进**同一个事务**。SQLite 的 DDL 本身是事务性的，
   // 而原实现把 CREATE TABLE 放在 BEGIN 之前、把 DROP/RENAME 放在 COMMIT 之后，于是：
@@ -594,6 +592,7 @@ function rebuildSubmissionsForMultiAccount(db: Db): void {
         r.external_id,
         r.context,
         r.submission_url,
+        r.remote_external_id,
       );
     }
     db.exec('DROP TABLE submissions');

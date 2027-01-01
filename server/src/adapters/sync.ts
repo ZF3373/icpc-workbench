@@ -1,11 +1,9 @@
-import type { PlatformId, SyncResult, Verdict } from '../../../shared/src/index.ts';
+import type { NormalizedSubmission, PlatformId, SyncResult, Verdict } from '../../../shared/src/index.ts';
 import type { Db } from '../db/index.ts';
 import { isPlatformEnabled } from '../db/settings.ts';
 import { DEFAULT_USER_ID } from '../constants.ts';
 import { insertNormalized } from '../import/importService.ts';
 import { getAdapter } from './registry.ts';
-import { getPlatform } from '../platform/index.ts';
-import { enrichVjudgeRemoteIds } from './vjudge.ts';
 import { effectiveCredentials } from './accountCreds.ts';
 import { ManualImportRequiredError, SyncError, type FetchOptions, type SyncErrorCode } from './types.ts';
 import { cancelAutoContinue, scheduleAutoContinue } from './syncScheduler.ts';
@@ -114,7 +112,36 @@ function loadKnownSubmissions(
       maxSubmittedAt = r.submitted_at;
     }
   }
+  if (platform === 'vjudge') {
+    // 已确认转发的 run 不再单独占 submissions 行，仍要参加增量分页早停。
+    for (const row of db.prepare(
+      'SELECT run_id FROM vjudge_submission_links WHERE user_id = ? AND account = ?',
+    ).all(userId, account)) ids.add(String(row.run_id));
+  }
   return { ids, verdicts, problemKeys, missingContext, maxSubmittedAt };
+}
+
+/**
+ * 补抓已入库但缺原站号的转发。独立于分页，避免已知页早停漏掉旧记录或占用新增额度。
+ * 仅在同题已有原站提交时重试，每次最多一批。随机抽取避免长期缺号的记录挡住其他行。
+ */
+function pendingVjudgeForwards(db: Db, userId: number, account: string): NormalizedSubmission[] {
+  const pending = db.prepare(
+    `SELECT f.external_id, f.verdict, f.submitted_at, p.platform, p.problem_key, p.title
+       FROM submissions f JOIN problems p ON p.id = f.problem_id
+      WHERE f.user_id = ? AND f.platform = 'vjudge' AND f.account = ? AND f.remote_external_id IS NULL
+        AND p.platform <> 'vjudge' AND f.external_id GLOB '[0-9]*' AND EXISTS (
+          SELECT 1 FROM submissions o WHERE o.problem_id = f.problem_id AND o.user_id = f.user_id
+            AND o.platform = p.platform AND o.external_id IS NOT NULL AND o.external_id NOT LIKE 'manual:%'
+        )
+      ORDER BY random() LIMIT 4`,
+  ).all(userId, account) as Array<{
+    external_id: string; verdict: Verdict; submitted_at: string; platform: string; problem_key: string; title: string;
+  }>;
+  return pending.map((row) => ({
+    externalId: row.external_id, verdict: row.verdict, submittedAt: row.submitted_at,
+    problem: { platform: row.platform, problemKey: row.problem_key, title: row.title, tags: [] },
+  }));
 }
 
 /** 读取单次同步上限设置（sync.maxSubmissions），越界回退默认值 */
@@ -447,17 +474,10 @@ async function runSyncPlatform(
       maxSubmissions,
     });
     const rows = await adapter.fetchUserSubmissions(handle, fetchOpts);
-    // 转发站去重（VJudge）：在已绑定的原 OJ 上提交时，VJudge 只是把请求转发出去，
-    // 原站也会留下一条记录。两边都绑了账号、各同步一次，同一次提交就入库两次
-    // （提交数翻倍、AC 率被腰斩、热力图一天两点）。原站提交号是唯一能把它们认成同一条的
-    // 凭据 —— 列表接口不下发它，每条新增记录要单独问一次 /solution/data/{runId}
-    //（公开可读）。只问本次新增的转发行，已入库的行不再重复请求。
-    // 插件平台走适配器上的同名钩子（插件自己知道要不要补、怎么补）；内置 VJudge 仍走模块函数。
-    if (getPlatform(platform)?.origin.kind === 'plugin') {
-      await getPlatform(platform)?.caps.adapter?.enrichSubmissions?.(rows);
-    } else if (platform === 'vjudge') {
-      await enrichVjudgeRemoteIds(rows);
-    }
+    // VJudge 列表不下发原站号。新增及待核对的转发记录在写入事务前补抓，失败时保留各自的记录。
+    const rechecks = platform === 'vjudge' && knownSubs && adapter.enrichSubmissions
+      ? pendingVjudgeForwards(db, userId, handle) : [];
+    await adapter.enrichSubmissions?.(rechecks.length ? rows.concat(rechecks) : rows);
     setSyncPhase(platform, 'saving');
     truncated = fetchOpts.truncated === true;
     waitedMs = fetchOpts.waitedMs ?? 0;
@@ -466,7 +486,7 @@ async function runSyncPlatform(
     // 多账号按账号隔离入库：不同账号数据共存，重复由唯一键去重，不再有任何清库路径。
     // sourcePlatform = 本次同步的平台：VJudge 是转发站，题目已映射回原 OJ，
     // 但提交本身来自 VJudge 账号 —— 不传的话 VJudge 在平台分布里永远显示 0。
-    const r = insertNormalized(db, userId, rows, { account: handle, sourcePlatform: platform });
+    const r = insertNormalized(db, userId, rows, { account: handle, sourcePlatform: platform, rechecks });
     result.imported = r.imported;
     result.skipped = r.skipped;
     if (!daysWindow && !fullMode && (since || (knownSubs && knownSubs.ids.size > 0))) {

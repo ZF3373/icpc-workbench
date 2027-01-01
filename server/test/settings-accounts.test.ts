@@ -10,6 +10,7 @@ import { createDb, type Db } from '../src/db/index.ts';
 import { settingsRoutes } from '../src/routes/settings.ts';
 import { DEFAULT_CONFIG } from '../src/config.ts';
 import { DEFAULT_USER_ID } from '../src/constants.ts';
+import { insertNormalized } from '../src/import/importService.ts';
 import { decryptSettingValue } from '../src/secretStore.ts';
 
 let db: Db;
@@ -140,6 +141,49 @@ test('disable / re-enable an account', async () => {
     });
     assert.equal(on.status, 200);
   });
+});
+
+test('VJudge 改名和解绑同步更新转发关联和改题冲突，保留原站提交', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icpc-vjudge-acct-'));
+  const db = createDb(path.join(dir, 'icpc.db'));
+  const app = express();
+  app.use(express.json());
+  app.use('/api/settings', settingsRoutes(db, DEFAULT_CONFIG));
+  const srv = await listenForTest(app);
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/settings/accounts`;
+  const change = async (route: string, handle: string, newHandle?: string) => {
+    const res = await fetch(base + route, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ platform: 'vjudge', handle, newHandle }),
+    });
+    assert.equal(res.status, 200);
+  };
+  try {
+    await change('', 'forwarder');
+    const row = {
+      externalId: '12711', verdict: 'AC' as const, submittedAt: '2026-12-10T10:00:00.000Z',
+      problem: { platform: 'luogu', problemKey: 'P1001', title: 'P1001', tags: [] },
+    };
+    insertNormalized(db, 1, [row], { account: 'native' });
+    const run = { ...row, externalId: '89101' };
+    const pending = { ...row, externalId: '89102' };
+    insertNormalized(db, 1, [
+      { ...run, remoteExternalId: row.externalId },
+      { ...pending, problem: { ...pending.problem, problemKey: 'T10001' }, remoteExternalId: '12712' },
+      { ...pending, remoteExternalId: row.externalId },
+    ], { account: 'forwarder', sourcePlatform: 'vjudge' });
+    await change('/rename', 'forwarder', 'renamed');
+    assert.equal(insertNormalized(db, 1, [run, pending], { account: 'renamed', sourcePlatform: 'vjudge' }).skipped, 2);
+    assert.equal(db.prepare('SELECT account FROM vjudge_problem_conflicts').get()?.account, 'renamed');
+    await change('/remove', 'renamed');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM vjudge_submission_links').get()?.n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM vjudge_problem_conflicts').get()?.n, 0);
+    assert.deepEqual(db.prepare('SELECT account FROM submissions').all().map((r) => r.account), ['native']);
+  } finally {
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
 
 test('remove account deletes its submissions, creates a restore point, other accounts untouched', async () => {

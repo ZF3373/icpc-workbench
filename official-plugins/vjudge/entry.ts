@@ -32,7 +32,7 @@ export function createPlatform(ctx: PluginContext): PluginPlatformModule {
   return {
     adapter: {
       ...adapter,
-      // 入库前补原站提交号（只查本次新增的转发行；助手窗口不在线时直接跳过，不拖慢同步）
+      // 入库前补原站提交号（新增及少量待核对的转发行，助手窗口不在线时跳过）
       enrichSubmissions: (rows: PluginSubmission[]) =>
         enrichVjudgeRemoteIds(rows as unknown as NormalizedSubmission[]),
     } as unknown as PluginPlatformModule['adapter'],

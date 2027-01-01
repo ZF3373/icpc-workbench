@@ -79,7 +79,7 @@ export function computeTrend(
     bump(byWeek, wk, isAc);
     if (isAc) {
       if (!solvedByWeek.has(wk)) solvedByWeek.set(wk, new Set());
-      solvedByWeek.get(wk)!.add(`${r.platform}:${r.problem_key}`);
+      solvedByWeek.get(wk)!.add(r.identity);
       if (r.difficulty !== null && Number.isFinite(r.difficulty)) {
         if (!acDifficultyByWeek.has(wk)) acDifficultyByWeek.set(wk, []);
         acDifficultyByWeek.get(wk)!.push(r.difficulty);

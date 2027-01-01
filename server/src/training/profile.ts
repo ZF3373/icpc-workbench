@@ -3,7 +3,6 @@ import { canonicalTag, TAG_SYNONYM_GROUPS } from '../../../shared/src/index.ts';
 import type { DifficultyExclusion, TopicEvidence, TrainingPreferences, TrainingProfile } from '../../../shared/src/trainingProfile.ts';
 import { fetchRows, safeTags, type StatsFilter } from '../analysis/stats.ts';
 import { filterNoiseTags } from '../analysis/tags.ts';
-import { problemIdentity } from '../problems/identity.ts';
 import { estimateBreakdown, getAbilityOverride } from '../today/ability.ts';
 
 const SETTINGS_KEY = 'training.preferences';
@@ -76,7 +75,7 @@ export function profileTraining(db: Db, userId: number, scope: StatsFilter = {},
   const excluded = new Set<string>();
   for (const row of fetchRows(db, userId, scope)) {
     if (row.verdict === 'SKIPPED') continue;
-    const identity = problemIdentity({ platform: row.platform, problemKey: row.problem_key });
+    const identity = row.identity;
     const difficulty = row.difficulty !== null && row.difficulty > 0 ? row.difficulty : null;
     const native = identity.startsWith(row.platform + ':');
     const accepted = row.verdict === 'AC';

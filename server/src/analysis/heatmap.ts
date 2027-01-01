@@ -8,7 +8,7 @@ export interface HeatmapDay {
   date: string;
   attempts: number;
   ac: number;
-  /** 当天 AC 的去重题数（platform:problem_key），热力格子用这个着色 */
+  /** 当天 AC 的去重题数（题目身份 problems.identity），热力格子用这个着色 */
   solved: number;
 }
 
@@ -17,6 +17,7 @@ export interface HeatmapResult {
   to: string;
   totalAttempts: number;
   totalAc: number;
+  /** 全窗口去重，同题跨天 AC 仍只算一道；每日格子分别保留当天的练习。 */
   totalSolved: number;
   days: HeatmapDay[];
 }
@@ -69,6 +70,7 @@ export function computeHeatmap(db: Db, userId: number, opts: HeatmapOptions = {}
   if (window < 1 || window > 36_600) throw new Error('统计范围需为正序且不超过 100 年');
 
   const byDay = new Map<string, { attempts: number; ac: number; solved: Set<string> }>();
+  const solvedInWindow = new Set<string>();
   const scope = { platform: opts.platform, account: opts.account };
   // 本地日 from 的零点 = addLocalDays(now, -(window-1))（构造函数即本地零点），
   // 其绝对时刻正是窗口内所有提交的下界；夏令时由 addLocalDays 的归一化处理。
@@ -84,12 +86,13 @@ export function computeHeatmap(db: Db, userId: number, opts: HeatmapOptions = {}
     stat.attempts += 1;
     if (r.verdict === 'AC') {
       stat.ac += 1;
-      stat.solved.add(`${r.platform}:${r.problem_key}`);
+      stat.solved.add(r.identity);
+      solvedInWindow.add(r.identity);
     }
   }
 
   const days: HeatmapDay[] = [];
-  const totals = { attempts: 0, ac: 0, solved: 0 };
+  const totals = { attempts: 0, ac: 0 };
   for (let i = 0; i < window; i++) {
     const date = localDayOf(addLocalDays(startDay, i));
     const stat = byDay.get(date);
@@ -102,14 +105,13 @@ export function computeHeatmap(db: Db, userId: number, opts: HeatmapOptions = {}
     days.push(day);
     totals.attempts += day.attempts;
     totals.ac += day.ac;
-    totals.solved += day.solved;
   }
   return {
     from,
     to,
     totalAttempts: totals.attempts,
     totalAc: totals.ac,
-    totalSolved: totals.solved,
+    totalSolved: solvedInWindow.size,
     days,
   };
 }

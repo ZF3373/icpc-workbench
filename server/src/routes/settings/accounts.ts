@@ -307,6 +307,12 @@ export function accountSettingsRoutes(db: Db, config: AppConfig): Router {
         platform,
         from,
       );
+      if (platform === 'vjudge') {
+        db.prepare('UPDATE vjudge_submission_links SET account = ? WHERE user_id = ? AND account = ?')
+          .run(to, DEFAULT_USER_ID, from);
+        db.prepare('UPDATE vjudge_problem_conflicts SET account = ? WHERE user_id = ? AND account = ?')
+          .run(to, DEFAULT_USER_ID, from);
+      }
       db.prepare('DELETE FROM participated_contests WHERE user_id = ? AND platform = ? AND account = ?').run(
         DEFAULT_USER_ID,
         platform,
@@ -397,6 +403,12 @@ export function accountSettingsRoutes(db: Db, config: AppConfig): Router {
         platform,
         trimmed,
       );
+      if (platform === 'vjudge') {
+        db.prepare('DELETE FROM vjudge_submission_links WHERE user_id = ? AND account = ?')
+          .run(DEFAULT_USER_ID, trimmed);
+        db.prepare('DELETE FROM vjudge_problem_conflicts WHERE user_id = ? AND account = ?')
+          .run(DEFAULT_USER_ID, trimmed);
+      }
       db.prepare('DELETE FROM participated_contests WHERE user_id = ? AND platform = ? AND account = ?').run(
         DEFAULT_USER_ID,
         platform,

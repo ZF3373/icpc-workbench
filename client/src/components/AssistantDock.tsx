@@ -11,12 +11,11 @@
  *   外部页面 nav('/ai?…') 的既有用法不变，只是落点从整页变成悬浮窗
  * - Esc 收起（输入框/弹层自己消费掉的 Esc 不会冒到这里）
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, Tooltip } from 'antd'
 import { CompressOutlined, ExpandOutlined, LoadingOutlined, MinusOutlined, RobotOutlined } from '@ant-design/icons'
 import { useLocation, useNavigate } from 'react-router-dom'
-import Assistant from '../pages/Assistant'
 import ZoomControl from './ZoomControl'
 import ErrorBoundary from './ErrorBoundary'
 import WindowResizeHandles from './WindowResizeHandles'
@@ -40,6 +39,10 @@ import {
   saveDockRect,
   writeDockOpen,
 } from './assistantDockState'
+
+// 助手页含消息流、Markdown/代码高亮等重依赖：悬浮窗收起时只渲染气泡，
+// 第一次展开才加载正文模块；会话状态在 store 里，不影响后续收起/展开。
+const Assistant = lazy(() => import('../pages/Assistant'))
 
 /** 布局像素视口：html zoom 下 innerWidth 是屏幕像素，须换算 */
 function layoutViewport(): { width: number; height: number } {
@@ -308,7 +311,9 @@ export default function AssistantDock() {
         </div>
         <div className="assistant-dock-body">
           <ErrorBoundary>
-            <Assistant />
+            <Suspense fallback={<div className="muted-note" style={{ padding: 16 }}>正在加载 AI 助手…</div>}>
+              <Assistant />
+            </Suspense>
           </ErrorBoundary>
         </div>
         {!expanded && (

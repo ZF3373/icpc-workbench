@@ -31,7 +31,10 @@ const VIEWS: ReadonlySet<string> = new Set<View>(['problem', 'submission']);
 const RESULT_FILTERS: ReadonlySet<string> = new Set<ResultFilter>(['all', 'ac', 'failed']);
 
 interface HistoryFilters {
+  /** 题目所属平台（行为与操作入口的 platform） */
   platform?: PlatformId;
+  /** 提交来源平台（VJudge 转发提交时为 vjudge，与题目平台分开筛选） */
+  sourcePlatform?: PlatformId;
   account?: string;
   result: ResultFilter;
   /** 时间窗下界（含），规范化后的 ISO 时刻 */
@@ -48,6 +51,7 @@ interface HistoryFilters {
 interface ProblemRow {
   id: number;
   platform: PlatformId;
+  identity: string;
   problem_key: string;
   title: string;
   difficulty: number | null;
@@ -63,7 +67,11 @@ interface ProblemRow {
 interface SubmissionRow {
   id: number;
   problem_id: number;
+  /** 题目所属平台 */
   platform: PlatformId;
+  identity: string;
+  /** 这次提交来自哪个平台（VJudge 转发时与原题平台不同） */
+  source_platform: PlatformId;
   problem_key: string;
   title: string;
   verdict: string;
@@ -86,6 +94,9 @@ interface SubmissionRow {
 const toProblemItem = (r: ProblemRow) => ({
   problemId: r.id,
   platform: r.platform,
+  /** 与 platform 同值；显式命名，避免前端把提交来源误当题目平台 */
+  problemPlatform: r.platform,
+  identity: r.identity,
   problemKey: r.problem_key,
   title: r.title,
   difficulty: r.difficulty,
@@ -102,8 +113,15 @@ const toProblemItem = (r: ProblemRow) => ({
 
 const toSubmissionItem = (r: SubmissionRow) => ({
   id: r.id,
+  /** 单次提交 id 的显式别名；rowKey 与提交详情页都以它为准 */
+  submissionId: r.id,
   problemId: r.problem_id,
+  /** 题目所属平台：笔记 / 复习 / 卡点等题目级操作只认它 */
   platform: r.platform,
+  problemPlatform: r.platform,
+  identity: r.identity,
+  /** 实际提交来源平台，仅用于来源展示与平台分布 */
+  sourcePlatform: r.source_platform,
   problemKey: r.problem_key,
   title: r.title,
   verdict: r.verdict,
@@ -113,10 +131,10 @@ const toSubmissionItem = (r: SubmissionRow) => ({
   url: r.url,
   /**
    * 提交详情页地址（issue #69）：库内列优先（同步时由适配器算好），
-   * 老行为 NULL 时按 (platform, external_id) 现算 —— 历史记录不必等下一次同步才能点开。
+   * 老行为 NULL 时按提交来源和提交号现算，避免用 VJudge 的 runId 拼出原站链接。
    * 算不出来（该平台路由未知 / 手动导入）就是 null，前端据此不渲染入口。
    */
-  submissionUrl: r.submission_url ?? (r.external_id ? submissionUrlOf(r.platform, r.external_id) : null),
+  submissionUrl: r.submission_url ?? (r.external_id ? submissionUrlOf(r.source_platform, r.external_id) : null),
   externalId: r.external_id,
   context: r.context,
   account: r.account,
@@ -169,6 +187,9 @@ function parseFilters(query: Record<string, unknown>): HistoryFilters {
   const out: HistoryFilters = { result: 'all', phase: 'all' };
   if (typeof query.platform === 'string' && hasPlatform(query.platform)) {
     out.platform = query.platform as PlatformId;
+  }
+  if (typeof query.sourcePlatform === 'string' && hasPlatform(query.sourcePlatform)) {
+    out.sourcePlatform = query.sourcePlatform as PlatformId;
   }
   if (typeof query.result === 'string' && RESULT_FILTERS.has(query.result)) {
     out.result = query.result as ResultFilter;
@@ -224,8 +245,13 @@ function filterSql(
     }
   }
   if (f.platform !== undefined) {
-    where += ' AND s.platform = ?';
+    // platform 指题目平台（与行内操作入口一致）；只筛提交来源时传 sourcePlatform。
+    where += ' AND p.platform = ?';
     params.push(f.platform);
+  }
+  if (f.sourcePlatform !== undefined) {
+    where += ' AND s.platform = ?';
+    params.push(f.sourcePlatform);
   }
   if (view === 'submission') {
     if (f.result === 'ac') where += " AND s.verdict = 'AC'";
@@ -303,12 +329,13 @@ function attachIntentStats(
  * p.title 等列函数依赖于 GROUP BY 的 p.id，SQLite 允许直接取。
  */
 function problemGroupSql(where: string, having: string): string {
-  return `SELECT p.id, p.platform, p.problem_key, p.title, p.difficulty, p.url, p.tags,
+  return `SELECT p.id, p.platform, p.identity, p.problem_key, p.title, p.difficulty, p.url, p.tags,
     COUNT(s.id) AS attempts,
     COALESCE(SUM(CASE WHEN s.verdict = 'AC' THEN 1 ELSE 0 END), 0) AS ac_count,
     MAX(s.submitted_at) AS last_submitted_at,
     (SELECT ri.id FROM review_items ri
-      WHERE ri.problem_id = p.id AND ri.user_id = ${DEFAULT_USER_ID}) AS review_item_id
+      JOIN problems rp ON rp.id = ri.problem_id
+      WHERE rp.identity = p.identity AND ri.user_id = ${DEFAULT_USER_ID} LIMIT 1) AS review_item_id
     FROM submissions s JOIN problems p ON p.id = s.problem_id${where}
     GROUP BY p.id${having}`;
 }
@@ -349,19 +376,21 @@ export function historyRoutes(db: Db): Router {
       const base = `FROM submissions s JOIN problems p ON p.id = s.problem_id${where}`;
       items = (db
         .prepare(
-          `SELECT s.id, p.id AS problem_id, s.platform, p.problem_key, p.title, s.verdict, s.language, s.submitted_at, p.url, p.tags,
+          `SELECT s.id, p.id AS problem_id, p.platform AS platform, s.platform AS source_platform,
+    p.identity AS identity, p.problem_key, p.title, s.verdict, s.language, s.submitted_at, p.url, p.tags,
     s.external_id, s.submission_url, s.context, s.account,
     (SELECT COUNT(*) FROM submissions s3
       WHERE s3.problem_id = p.id AND s3.user_id = ${DEFAULT_USER_ID} AND s3.verdict = 'AC') AS ac_count,
     (SELECT ri.id FROM review_items ri
-      WHERE ri.problem_id = p.id AND ri.user_id = ${DEFAULT_USER_ID}) AS review_item_id
+      JOIN problems rp ON rp.id = ri.problem_id
+      WHERE rp.identity = p.identity AND ri.user_id = ${DEFAULT_USER_ID} LIMIT 1) AS review_item_id
     ${base} ORDER BY s.submitted_at ${order}, s.id ${order} LIMIT ? OFFSET ?`,
         )
         .all(...params, pageSize, offset) as unknown as SubmissionRow[]).map(toSubmissionItem);
       total = (db.prepare(`SELECT COUNT(*) AS c ${base}`).get(...params) as unknown as { c: number }).c;
       platformAgg = db
-        .prepare(`SELECT s.platform AS platform, COUNT(*) AS submissions, COUNT(DISTINCT s.problem_id) AS problems
-    ${base} GROUP BY s.platform ORDER BY submissions DESC, platform`)
+        .prepare(`SELECT p.platform AS platform, COUNT(*) AS submissions, COUNT(DISTINCT s.problem_id) AS problems
+    ${base} GROUP BY p.platform ORDER BY submissions DESC, platform`)
         .all(...params) as unknown as Array<{ platform: PlatformId; submissions: number; problems: number }>;
     }
 

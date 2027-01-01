@@ -46,6 +46,8 @@ import { BankTab } from './problems/BankTab'
 import { codeOptionsFromTags, intentBadgeSummary } from '../intentOptions'
 import { del, get, patch, post, put } from '../api'
 import { readFlag, writeFlag } from '../persistence.ts'
+import { fetchProblemNotePresence } from '../noteSummaries'
+import { problemIdentityOf } from '../problemIdentity'
 /** GET /api/knowledge/taxonomy 响应（服务端 taxonomy.json 结构） */
 interface TaxonomyDoc {
   version: number
@@ -101,6 +103,8 @@ interface DeletedRow {
 interface ProblemRow {
   id: number
   platform: PlatformId
+  /** 题目身份（服务端下发；旧版服务端缺失时前端按同一口径归一） */
+  identity?: string
   problem_key: string
   title: string
   difficulty: number | null
@@ -188,6 +192,8 @@ export default function Problems() {
    */
   const visibility = useProblemVisibility()
   const [rows, setRows] = useState<ProblemRow[]>([])
+  /** 当前页题目的笔记存在状态（一次批量摘要请求）；null = 接口不可用，按钮回退到逐行读取 */
+  const [notePresence, setNotePresence] = useState<Record<string, boolean> | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   /**
@@ -330,9 +336,18 @@ export default function Problems() {
     params.set('page', String(nextPage))
     params.set('pageSize', String(PAGE_SIZE))
     get<ProblemsPage>(`/api/problems/page?${params.toString()}`)
-      .then((res) => {
+      .then(async (res) => {
+        if (seq !== reqSeq.current) return
+        // 先批量取回整页笔记摘要，再一起提交行与状态：行挂载时已知道有无笔记，
+        // ProblemNoteButton 不再为每行各发一次全文 GET（50 行 → 1 个摘要请求）。
+        const presence = await fetchProblemNotePresence(res.items.map((item) => ({
+          platform: item.platform,
+          problemKey: item.problem_key,
+          identity: item.identity,
+        })))
         if (seq !== reqSeq.current) return
         setRows(res.items)
+        setNotePresence(presence)
         setTotal(res.total)
         setPage(res.page)
         setLoadError(null)
@@ -1238,6 +1253,11 @@ export default function Problems() {
             key={`note-${r.platform}-${r.problem_key}`}
             target={{ platform: r.platform, problemKey: r.problem_key }}
             subject={`[${r.problem_key}] ${r.title}`}
+            initialHasNote={notePresence === null ? undefined : Boolean(notePresence[r.identity ?? problemIdentityOf(r.platform, r.problem_key)])}
+            onSaved={(hasNote) => {
+              const identity = r.identity ?? problemIdentityOf(r.platform, r.problem_key)
+              setNotePresence((prev) => (prev === null ? prev : { ...prev, [identity]: hasNote }))
+            }}
           />
           <ProblemStudyButton platform={r.platform} problemKey={r.problem_key} />
           {/* AI 图解此题：跳到 AI 助手并开启交互讲解（右侧画板逐步演示） */}
@@ -1325,7 +1345,7 @@ export default function Problems() {
         </Space>
       ),
     },
-  ], [sort, menuRowId, message, markAc, addToReview, removeFromReview, removeProblem, openKpEditor, openDiffEditor, visibility, nav])
+  ], [sort, menuRowId, notePresence, message, markAc, addToReview, removeFromReview, removeProblem, openKpEditor, openDiffEditor, visibility, nav])
 
   const diffDistMax = Math.max(1, ...diffDist.map((d) => d.count))
   const platMax = Math.max(1, ...platDist.map((d) => d.count))

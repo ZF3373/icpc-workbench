@@ -37,6 +37,7 @@ import GlobalAssistantBridge from './components/GlobalAssistantBridge';
 import { pushRecentPage } from './recentPages';
 import ZoomControl from './components/ZoomControl';
 import MiniTimerWindow from './components/MiniTimerWindow';
+import { OPEN_STUDY_EVENT, type StudyIdentity } from './studyEvents';
 
 const { Sider, Content } = Layout;
 
@@ -48,6 +49,17 @@ export default function App() {
   const [version, setVersion] = useState('');
   /** 全局命令面板（Cmd/Ctrl + K） */
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** 首次「查看题目」事件发生前不挂载抽屉，避免首页提前拉取笔记编辑器依赖 */
+  const [studyTarget, setStudyTarget] = useState<StudyIdentity | null | undefined>(undefined);
+
+  useEffect(() => {
+    const onOpenStudy = (event: Event): void => {
+      const detail = (event as CustomEvent<StudyIdentity>).detail;
+      if (detail?.platform && detail.problemKey) setStudyTarget(detail);
+    };
+    window.addEventListener(OPEN_STUDY_EVENT, onOpenStudy);
+    return () => window.removeEventListener(OPEN_STUDY_EVENT, onOpenStudy);
+  }, []);
 
   useEffect(() => {
     // 侧边栏版本号取自后端（exe 打包时注入 git tag；源码运行为 dev）
@@ -88,7 +100,9 @@ export default function App() {
     <Layout style={{ minHeight: 'var(--app-viewport-height)' }}>
       <Reminder />
       <ContestReminder />
-      <Suspense fallback={null}><ProblemStudyDrawer /></Suspense>
+      {studyTarget !== undefined && (
+        <Suspense fallback={null}><ProblemStudyDrawer initialTarget={studyTarget} /></Suspense>
+      )}
       {/* 全局同步悬浮卡：切到任何页面都能看到「还在同步」，避免用户误以为卡住而退出 */}
       <SyncProgressBadge />
       <CommandPalette

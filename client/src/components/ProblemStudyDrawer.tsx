@@ -16,10 +16,12 @@ interface StudyState {
   review: { id: number; stage: number; nextDueOn: string } | null;
 }
 
-export default function ProblemStudyDrawer() {
+export default function ProblemStudyDrawer({ initialTarget }: { initialTarget?: StudyIdentity | null }) {
   const visibility = useProblemVisibility();
   const { message, modal } = App.useApp();
-  const [target, setTarget] = useState<StudyIdentity | null>(null);
+  // 宿主在首次打开事件发生后才挂载本组件（避免首屏提前加载 Markdown/CodeMirror），
+  // 因此首次目标经 prop 传入；挂载后的后续打开仍走 OPEN_STUDY_EVENT。
+  const [target, setTarget] = useState<StudyIdentity | null>(initialTarget ?? null);
   const [state, setState] = useState<StudyState | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');

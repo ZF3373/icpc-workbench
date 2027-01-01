@@ -160,6 +160,21 @@ test('migrate: platform_accounts_new 残留（重建中途被杀）不得让应�
   });
 });
 
+test('migrate: 多账号重建保留已有的原站号及反查索引', () => {
+  withTempDb((file) => {
+    createLegacyDb(file);
+    const legacy = new DatabaseSync(file);
+    legacy.exec("ALTER TABLE submissions ADD COLUMN remote_external_id TEXT; UPDATE submissions SET remote_external_id = '12345'");
+    legacy.close();
+    const db = createDb(file);
+    try {
+      assert.equal(db.prepare('SELECT remote_external_id FROM submissions').get()?.remote_external_id, '12345');
+      assert.ok(db.prepare("PRAGMA index_list('submissions')").all().some((idx) => idx.name === 'idx_submissions_remote'));
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    } finally { db.close(); }
+  });
+});
+
 test('migrate: 重建后必须保留 submission_url 列（issue #69 回归）', () => {
   // 评审意见 P1：先 ALTER 补 submission_url、再重建 submissions 时，若重建的
   // CREATE TABLE / INSERT 没有带上这一列，迁移完成后表里就根本没有该列 ——

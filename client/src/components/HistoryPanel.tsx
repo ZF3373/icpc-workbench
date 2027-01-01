@@ -21,6 +21,9 @@ import ProblemNoteButton from './ProblemNoteButton'
 import { shouldHideDifficulty, useProblemVisibility } from '../problemVisibility'
 import type { AccountScope } from '../accountScope'
 import type { StatisticsBounds } from '../statisticsRange'
+import { historyProblemTarget, historyRowKey } from '../historyView'
+import { fetchProblemNotePresence } from '../noteSummaries'
+import { problemIdentityOf } from '../problemIdentity'
 
 type View = 'problem' | 'submission'
 type ResultFilter = 'all' | 'ac' | 'failed'
@@ -28,6 +31,9 @@ type ResultFilter = 'all' | 'ac' | 'failed'
 interface ProblemItem {
   problemId: number
   platform: PlatformId
+  /** 题目所属平台（与 platform 同值；新服务端显式下发） */
+  problemPlatform?: PlatformId
+  identity?: string
   problemKey: string
   title: string
   difficulty: number | null
@@ -46,8 +52,15 @@ interface ProblemItem {
 
 interface SubmissionItem {
   id: number
+  /** 单次提交 id 的显式别名 */
+  submissionId?: number
   problemId?: number
+  /** 题目所属平台：笔记 / 复习 / 卡点等题目级操作只认它 */
   platform: PlatformId
+  problemPlatform?: PlatformId
+  /** 提交来源平台：VJudge 转发时与原题平台不同 */
+  sourcePlatform?: PlatformId
+  identity?: string
   problemKey: string
   title: string
   verdict: string
@@ -157,6 +170,8 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
   // 从赛事中心「查看提交」跳进来时直接落到逐条提交视图：比赛的赛时/赛后只有逐条才有意义
   const [view, setView] = useState<View>(() => (readContestKeyFromUrl() ? 'submission' : 'problem'))
   const [platform, setPlatform] = useState<PlatformId>()
+  /** 提交来源平台（账号作用域里的 platform 也是提交来源，须与题目平台分开） */
+  const [sourcePlatform, setSourcePlatform] = useState<PlatformId>()
   // 平台筛选只列已启用的平台（已停用但库里还有数据的平台保留，旧数据仍可查看）
   const filterPlatforms = useVisiblePlatforms('data')
   const [result, setResult] = useState<ResultFilter>('all')
@@ -170,6 +185,8 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
   const [q, setQ] = useState<string>()
   const [qInput, setQInput] = useState('')
   const [rows, setRows] = useState<HistoryItem[]>([])
+  /** 当前页笔记有无状态（批量摘要）；null = 接口不可用，按钮逐行回退 */
+  const [notePresence, setNotePresence] = useState<Record<string, boolean> | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [platforms, setPlatforms] = useState<PlatformAgg[]>([])
@@ -183,8 +200,9 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
   const params = useMemo(() => {
     const p = new URLSearchParams()
     p.set('view', view)
-    if (scope?.platform) p.set('platform', scope.platform)
-    else if (platform) p.set('platform', platform)
+    if (platform) p.set('platform', platform)
+    if (scope?.platform) p.set('sourcePlatform', scope.platform)
+    else if (sourcePlatform) p.set('sourcePlatform', sourcePlatform)
     if (scope?.account) p.set('account', scope.account)
     if (result !== 'all') p.set('result', result)
     // 时间窗按「用户本地日界」下发为 ISO 时刻：表格里显示的是本地时间，
@@ -203,7 +221,7 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
       if (phase !== 'all') p.set('phase', phase)
     }
     return p
-  }, [view, platform, result, range, q, scope, dateRange, contestKey, phase])
+  }, [view, platform, sourcePlatform, result, range, q, scope, dateRange, contestKey, phase])
 
   // 只允许「最新一次请求」落地：连点筛选/翻页时会有多个请求在途，
   // 晚到的旧响应若照常写回，会把旧视图的行 + 它的 total/page 一起盖上去，
@@ -220,9 +238,17 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
       p.set('page', String(nextPage))
       p.set('pageSize', String(PAGE_SIZE))
       get<HistoryPage>(`/api/history/submissions?${p.toString()}`)
-        .then((res) => {
+        .then(async (res) => {
+          if (seq !== reqSeq.current) return
+          const presence = await fetchProblemNotePresence(res.items.map((item) => {
+            const target = historyProblemTarget(item)
+            return target
+              ? { ...target, identity: item.identity ?? problemIdentityOf(target.platform, target.problemKey) }
+              : { platform: '', problemKey: '' }
+          }))
           if (seq !== reqSeq.current) return
           setRows(res.items)
+          setNotePresence(presence)
           setTotal(res.total)
           setPage(res.page)
           setPlatforms(res.platforms)
@@ -249,6 +275,7 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
 
   const resetFilters = () => {
     setPlatform(undefined)
+    setSourcePlatform(undefined)
     setResult('all')
     setRange(null)
     setContestKey(undefined)
@@ -264,11 +291,10 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
   }
 
   const addToReview = async (r: HistoryItem) => {
+    const target = historyProblemTarget(r)
+    if (!target) return
     try {
-      const res = await post<{ alreadyInQueue: boolean; nextDueOn: string }>('/api/reviews', {
-        platform: r.platform,
-        problemKey: r.problemKey,
-      })
+      const res = await post<{ alreadyInQueue: boolean; nextDueOn: string }>('/api/reviews', target)
       message.success(
         `「${r.problemKey}」${res.alreadyInQueue ? '已在复习队列' : '已加入复习队列'}，下次到期 ${res.nextDueOn}`,
       )
@@ -310,12 +336,14 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
 
   /** 标记 AC（补录没有同步到的通过记录），与题目管理页同口径写 /api/import/manual */
   const markAc = async (r: HistoryItem) => {
+    const target = historyProblemTarget(r)
+    if (!target) return
     try {
       await post('/api/import/manual', {
-        platform: r.platform,
+        platform: target.platform,
         rows: [
           {
-            problemKey: r.problemKey,
+            problemKey: target.problemKey,
             title: r.title,
             verdict: 'AC',
             difficulty: r.difficulty ?? undefined,
@@ -336,17 +364,25 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
    * 记过卡点的题在「卡在哪」按钮右上角挂计数角标（悬停给「卡过 N 次 · 最差卡点」全文），
    * 记录/撤销后 onChanged 重拉当前页，角标随最新聚合走。
    */
-  const actionsCell = (r: HistoryItem) => (
+  const actionsCell = (r: HistoryItem) => {
+    const target = historyProblemTarget(r)
+    const noteIdentity = target ? (r.identity ?? problemIdentityOf(target.platform, target.problemKey)) : null
+    return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
       {/* 题目笔记（issue #71）：写题历史里就近记一笔，不必切回题目管理 */}
-      {r.platform != null && r.problemKey != null && (
+      {target && (
         <ProblemNoteButton
-          target={{ platform: r.platform, problemKey: r.problemKey }}
+          target={target}
           subject={`[${r.problemKey}] ${r.title ?? ''}`}
+          initialHasNote={notePresence === null || noteIdentity === null ? undefined : Boolean(notePresence[noteIdentity])}
+          onSaved={(hasNote) => {
+            if (noteIdentity === null) return
+            setNotePresence((prev) => (prev === null ? prev : { ...prev, [noteIdentity]: hasNote }))
+          }}
         />
       )}
       {/* 查看代码（issue #69）：逐条视图才有单次提交；首次点开会访问 OJ 详情页并缓存 */}
-      {view === 'submission' && r.id != null && r.submissionUrl && (
+      {view === 'submission' && (r.submissionId ?? r.id) != null && r.submissionUrl && (
         <Tooltip title="取这次提交的源码（首次会访问 OJ 提交页，之后直接读本地缓存）">
           <Button
             size="small"
@@ -377,15 +413,14 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
         platform / problemKey 两种视图的行都必带（HistoryItem 的 Partial 只为视图形状差异），
         这里收窄成 undefined 守卫只为过类型；真缺省时整格退化为只有复习按钮
       */}
-      {r.platform != null && r.problemKey != null && (
+      {target && (
         <Badge
           count={r.intentCount ?? 0}
           size="small"
           title={intentBadgeSummary(r.intentCount ?? 0, r.worstIntent) ?? undefined}
         >
           <IntentPopover
-            platform={r.platform}
-            problemKey={r.problemKey}
+            {...target}
             codeOptions={codeOptionsFromTags(r.tags ?? [])}
             onSuccess={(m) => message.success(m)}
             onError={(m) => message.error(m)}
@@ -396,7 +431,8 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
       )}
       {reviewCell(r)}
     </span>
-  )
+    )
+  }
 
   const keyCell = (r: HistoryItem) => (
     <span className="mono">
@@ -411,7 +447,12 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
       width: 140,
       render: (v: string | undefined) => <span className="mono">{v ? fmtTime(v) : '-'}</span>,
     },
-    { title: '平台', dataIndex: 'platform', width: 100, render: (v: PlatformId) => <PlatformTag id={v} /> },
+    {
+      title: '题目平台',
+      dataIndex: 'platform',
+      width: 104,
+      render: (_v, r) => (r.problemPlatform ?? r.platform ? <PlatformTag id={(r.problemPlatform ?? r.platform)!} /> : '-'),
+    },
     { title: '题号', dataIndex: 'problemKey', width: 120, render: (_v, r) => keyCell(r) },
     {
       title: '标题',
@@ -458,10 +499,11 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
    * 用户知道「等一下再点」而不是以为坏了。
    */
   const viewSource = async (r: HistoryItem) => {
-    if (r.id == null) return
+    const submissionId = r.submissionId ?? r.id
+    if (submissionId == null) return
     setSourceLoading(true)
     try {
-      const res = await get<SubmissionSource>(`/api/submissions/${r.id}/source`)
+      const res = await get<SubmissionSource>(`/api/submissions/${submissionId}/source`)
       setSourceView({ title: `[${r.problemKey}] ${r.title ?? ''} · ${r.verdict ?? ''}`, data: res })
     } catch (e) {
       message.error((e as Error).message)
@@ -477,7 +519,18 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
       width: 140,
       render: (v: string | undefined) => <span className="mono">{v ? fmtTime(v) : '-'}</span>,
     },
-    { title: '平台', dataIndex: 'platform', width: 100, render: (v: PlatformId) => <PlatformTag id={v} /> },
+    {
+      title: '题目平台',
+      dataIndex: 'platform',
+      width: 104,
+      render: (_v, r) => (r.problemPlatform ?? r.platform ? <PlatformTag id={(r.problemPlatform ?? r.platform)!} /> : '-'),
+    },
+    {
+      title: '提交来源',
+      dataIndex: 'sourcePlatform',
+      width: 104,
+      render: (_v, r) => (r.sourcePlatform ?? r.platform ? <PlatformTag id={(r.sourcePlatform ?? r.platform)!} /> : '-'),
+    },
     { title: '题号', dataIndex: 'problemKey', width: 120, render: (_v, r) => keyCell(r) },
     { title: '标题', dataIndex: 'title', ellipsis: true },
     {
@@ -539,7 +592,7 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
             <Tag
               key={p.platform}
               className={`history-platform-chip${platform === p.platform ? ' is-active' : ''}`}
-              onClick={() => { if (!scope?.platform) setPlatform(platform === p.platform ? undefined : p.platform) }}
+              onClick={() => setPlatform(platform === p.platform ? undefined : p.platform)}
             >
               {p.platformName} · {p.problems} 题 / {p.submissions} 次
             </Tag>
@@ -564,11 +617,19 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
         </div>
         <Select
           allowClear
-          placeholder="平台"
-          style={{ width: 120 }}
-          value={scope?.platform ?? platform}
-          disabled={Boolean(scope?.platform)}
+          placeholder="题目平台"
+          style={{ width: 136 }}
+          value={platform}
           onChange={setPlatform}
+          options={filterPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))}
+        />
+        <Select
+          allowClear
+          placeholder="提交来源"
+          style={{ width: 136 }}
+          value={scope?.platform ?? sourcePlatform}
+          disabled={Boolean(scope?.platform)}
+          onChange={setSourcePlatform}
           options={filterPlatforms.map((p) => ({ value: p.id, label: platformOptionLabel(p) }))}
         />
         {/* 按比赛 + 阶段筛选（issue #70）：赛事中心「查看提交」跳过来时自动带上 contestKey。
@@ -654,15 +715,14 @@ export default function HistoryPanel({ scope, dateRange, refreshKey = 0 }: {
       )}
 
       <Table<HistoryItem>
-        // rowKey 按数据自身形状派生（problem 行有 problemId，submission 行有 id），
-        // 不依赖 view：视图切换瞬间旧行也不会与新行撞 key
-        rowKey={(r) => (r.problemId != null ? `p-${r.problemId}` : `s-${r.id}`)}
+        // 逐条视图同一道题有多条提交，必须优先用提交 id；按题视图才退回 problemId。
+        rowKey={historyRowKey}
         size="small"
         loading={loading}
         columns={view === 'problem' ? problemCols : submissionCols}
         dataSource={rows}
-        // 操作列加宽（标记 AC + 卡在哪 + 复习）：按题 ~880px、逐条 ~870px，略放宽避免横向滚动抖动
-        scroll={{ x: view === 'problem' ? 880 : 870 }}
+        // 逐条视图新增「提交来源」列；操作列与平台列都留足宽度，避免横向滚动抖动
+        scroll={{ x: view === 'problem' ? 900 : 980 }}
         pagination={{
           current: page,
           pageSize: PAGE_SIZE,

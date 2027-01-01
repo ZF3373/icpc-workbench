@@ -8,13 +8,16 @@
  * 查看卡片（与复习库同一套阅读/写作外壳，见 NoteCardModal / NoteWriterModal）。
  * 有笔记时按钮带一个小圆点，一眼能看出这题/这场记过东西。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { App as AntdApp, Button, Tooltip } from 'antd'
 import { ReadOutlined } from '@ant-design/icons'
 import { get, put } from '../api'
-import NoteCardModal from './NoteCardModal'
-import NoteWriterModal from './NoteWriterModal'
 import type { NoteKind } from '../noteView'
+
+// 查看卡片与写作弹窗分别带 Markdown 渲染和 CodeMirror：只在用户点开时加载，
+// 不随题目列表 / 首页历史一起进入首屏 bundle。
+const NoteCardModal = lazy(() => import('./NoteCardModal'))
+const NoteWriterModal = lazy(() => import('./NoteWriterModal'))
 
 /** GET/PUT /api/notes/* 的响应（服务端 routes/notes.ts） */
 interface NoteResponse {
@@ -34,7 +37,9 @@ export interface NoteTargetProps {
   /** 依附展示：icon = 只显示图标按钮（行内操作列），text = 显示「笔记」文字按钮 */
   variant?: 'icon' | 'text';
   /** 保存成功后回调（列表据此刷新摘要角标） */
-  onSaved?: () => void;
+  onSaved?: (hasNote: boolean) => void;
+  /** 列表批量摘要预取的结果；undefined = 未预取，由按钮按需拉取（兼容旧服务端） */
+  initialHasNote?: boolean;
 }
 
 const isProblemTarget = (t: NoteTargetProps['target']): t is { platform: string; problemKey: string } =>
@@ -47,12 +52,12 @@ function notePath(target: NoteTargetProps['target']): string {
   return `/api/notes/contest/${encodeURIComponent(target.contestKey)}`;
 }
 
-export default function ProblemNoteButton({ target, subject, variant = 'icon', onSaved }: NoteTargetProps) {
+export default function ProblemNoteButton({ target, subject, variant = 'icon', onSaved, initialHasNote }: NoteTargetProps) {
   const { message } = AntdApp.useApp()
   const [text, setText] = useState('');
   const [revision, setRevision] = useState<number>();
-  /** 已读过库（未读完前不显示圆点，避免先闪一下「没笔记」再变成有） */
-  const [loaded, setLoaded] = useState(false);
+  /** 本行读/写后的最新状态；undefined = 尚未读过，沿用批量摘要的 initialHasNote */
+  const [localHasNote, setLocalHasNote] = useState<boolean>();
   const [viewing, setViewing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -61,31 +66,38 @@ export default function ProblemNoteButton({ target, subject, variant = 'icon', o
   const path = notePath(target);
   const kind: NoteKind = isProblemTarget(target) ? 'problem' : 'contest'
 
-  // 只读一次：入口按钮要显示「有没有笔记」的小圆点，但笔记正文可能很大，
-  // 不必每次渲染都拉一遍（切换行时 key 由外层决定，见用法处）
+  // 切换题目时清掉上一行的全文/状态，避免组件实例复用后角标串到另一道题。
   useEffect(() => {
+    setText('');
+    setRevision(undefined);
+    setLocalHasNote(undefined);
+  }, [path]);
+
+  // 列表已批量取回摘要（initialHasNote 已定义）时不再逐行拉全文；
+  // 只有旧服务端 / 摘要请求失败导致 undefined 时，才回退到原来的单条摘要读取。
+  useEffect(() => {
+    if (initialHasNote !== undefined) return;
     let alive = true;
-    setLoaded(false);
     get<NoteResponse>(path)
       .then((r) => {
         if (!alive) return;
         setText(r.text ?? '');
         setRevision(r.revision);
-        setLoaded(true);
+        setLocalHasNote(r.hasNote ?? (r.text ?? '').trim() !== '');
       })
       .catch(() => {
         // 读失败按「没有笔记」处理：入口仍可点，写入时才会报错
-        if (alive) setLoaded(true);
+        if (alive) setLocalHasNote(false);
       });
     return () => { alive = false; };
-  }, [path]);
+  }, [path, initialHasNote]);
 
   const open = useCallback(async () => {
     try {
       const latest = await get<NoteResponse>(path);
       setText(latest.text ?? '');
       setRevision(latest.revision);
-      setLoaded(true);
+      setLocalHasNote(latest.hasNote ?? (latest.text ?? '').trim() !== '');
       if (latest.hasNote) setViewing(true);
       else { setDraft(''); setEditing(true); }
     } catch (cause) {
@@ -99,9 +111,10 @@ export default function ProblemNoteButton({ target, subject, variant = 'icon', o
       const r = await put<NoteResponse>(path, { text: draft, revision });
       setText(r.text ?? '');
       setRevision(r.revision);
+      setLocalHasNote(r.hasNote ?? (r.text ?? '').trim() !== '');
       setEditing(false);
       message.success(r.hasNote ? '笔记已保存' : '笔记已清空');
-      onSaved?.();
+      onSaved?.(r.hasNote ?? (r.text ?? '').trim() !== '');
     } catch (e) {
       message.error((e as Error).message);
     } finally {
@@ -109,16 +122,17 @@ export default function ProblemNoteButton({ target, subject, variant = 'icon', o
     }
   };
 
-  const hasNote = loaded && text.trim() !== '';
+  const hasNote = localHasNote ?? initialHasNote ?? false;
+  const loaded = localHasNote !== undefined || initialHasNote !== undefined;
   const label = kind === 'problem' ? '题目笔记' : '比赛笔记';
 
   return (
     <>
-      <Tooltip title={hasNote ? `查看/编辑${label}` : `添加${label}（Markdown，与复习队列无关）`}>
+      <Tooltip title={!loaded ? label : hasNote ? `查看/编辑${label}` : `添加${label}（Markdown，与复习队列无关）`}>
         <Button
           size="small"
           type="text"
-          className={hasNote ? 'note-dot-btn is-written' : 'note-dot-btn'}
+          className={loaded && hasNote ? 'note-dot-btn is-written' : 'note-dot-btn'}
           icon={<ReadOutlined />}
           aria-label={hasNote ? `查看${label}` : `添加${label}`}
           onClick={open}
@@ -128,35 +142,39 @@ export default function ProblemNoteButton({ target, subject, variant = 'icon', o
       </Tooltip>
 
       {viewing && (
-        <NoteCardModal
-          kind={kind}
-          subject={subject ?? null}
-          text={text}
-          onEdit={() => {
-            setViewing(false);
-            setDraft(text);
-            setEditing(true);
-          }}
-          onClose={() => setViewing(false)}
-        />
+        <Suspense fallback={null}>
+          <NoteCardModal
+            kind={kind}
+            subject={subject ?? null}
+            text={text}
+            onEdit={() => {
+              setViewing(false);
+              setDraft(text);
+              setEditing(true);
+            }}
+            onClose={() => setViewing(false)}
+          />
+        </Suspense>
       )}
 
       {editing && (
-        <NoteWriterModal
-          kind={kind}
-          subject={subject ?? null}
-          value={draft}
-          onChange={setDraft}
-          saving={saving}
-          onSave={() => void save()}
-          onClose={() => setEditing(false)}
-          maxLength={20000}
-          placeholder={
-            kind === 'problem'
-              ? '从题面发现的关键性质、最初的卡点、纠偏过程、下次先看什么……（Markdown，可直接粘贴 / 拖入截图）'
-              : '选题与换题的判断、赛场策略、赛后复盘结论……（Markdown）'
-          }
-        />
+        <Suspense fallback={null}>
+          <NoteWriterModal
+            kind={kind}
+            subject={subject ?? null}
+            value={draft}
+            onChange={setDraft}
+            saving={saving}
+            onSave={() => void save()}
+            onClose={() => setEditing(false)}
+            maxLength={20000}
+            placeholder={
+              kind === 'problem'
+                ? '从题面发现的关键性质、最初的卡点、纠偏过程、下次先看什么……（Markdown，可直接粘贴 / 拖入截图）'
+                : '选题与换题的判断、赛场策略、赛后复盘结论……（Markdown）'
+            }
+          />
+        </Suspense>
       )}
     </>
   );
